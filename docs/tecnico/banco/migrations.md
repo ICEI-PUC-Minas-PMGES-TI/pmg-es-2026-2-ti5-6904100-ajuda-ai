@@ -59,7 +59,8 @@ Migrations não publicam GLBs nem importam conteúdo administrativo.
   A unicidade parcial impede duplicar um par ativo; FKs apontam para programa,
   participações, execução e configuração. O rollback recusa dados sem
   `MIGRATION_DOWN_DESCARTAR_DADOS=true`.
-- `ChatEventosOutbox` (`1795600000000`): outbox de eventos do chat. Mensagens
+- `ChatMensagensImagem` (`1796200000000`): adiciona a chave privada da imagem às mensagens de chat.
+- `ChatEventosOutbox` (`1796300000000`): outbox de eventos do chat. Mensagens
   e recibos criam um evento na mesma transação; a API publica depois do commit.
   O rollback é recusado enquanto houver eventos não publicados.
 - `VerificacaoAcademicaParticipacoes`: `participacoes.verificacao` (jsonb)

@@ -38,7 +38,6 @@ class _TelaConversasState extends State<TelaConversas>
   int _pedido = 0;
   Timer? _timer;
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
-  final Set<int> _imagensRenovadas = {};
   @override
   void initState() {
     super.initState();
@@ -251,6 +250,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       _conectado = false;
   String? _erro, _clientId, _conteudo;
   int _tentativas = 0;
+  final Set<int> _imagensRenovadas = {};
   int get _id => (widget.chat['id'] as num).toInt();
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
   @override
