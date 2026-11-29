@@ -4,22 +4,29 @@ import {
   IsIn,
   IsInt,
   IsOptional,
-  IsString,
   Matches,
   Max,
-  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
-import { ELEGIBILIDADES_XP, type ElegibilidadeXp } from './regras-xp.entity.js';
+import {
+  ACOES_XP,
+  ELEGIBILIDADES_XP,
+  type ElegibilidadeXp,
+} from './regras-xp.entity.js';
+
+const ACAO_INVALIDA = `acao deve ser uma destas: ${ACOES_XP.join(', ')}`;
 
 export class AtualizarRegraXpDto {
+  /** Só ENCONTRO_REALIZADO usa (CAMPOS_DA_ACAO); o service recusa nas outras. */
+  @IsOptional()
   @IsInt()
   @Min(1)
-  valorXp!: number;
+  valorXp?: number | null;
 
+  @IsOptional()
   @IsIn(ELEGIBILIDADES_XP)
-  elegibilidade!: ElegibilidadeXp;
+  elegibilidade?: ElegibilidadeXp;
 
   @IsOptional()
   @IsInt()
@@ -29,16 +36,15 @@ export class AtualizarRegraXpDto {
 
   @ValidateIf((_, valor) => valor !== undefined)
   @IsArray()
-  @IsString({ each: true })
-  @MaxLength(40, { each: true })
-  @Matches(/\S/, { each: true })
+  @IsIn(ACOES_XP, {
+    each: true,
+    message: `cada item de combinavelCom deve ser uma destas: ${ACOES_XP.join(', ')}`,
+  })
   combinavelCom?: string[];
 }
 
 export class CriarRegraXpDto extends AtualizarRegraXpDto {
-  @IsString()
-  @MaxLength(40)
-  @Matches(/\S/)
+  @IsIn(ACOES_XP, { message: ACAO_INVALIDA })
   acao!: string;
 
   @ValidateIf((_, valor) => valor !== undefined && valor !== null)

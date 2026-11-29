@@ -8,6 +8,7 @@ export const TIPOS_NOTIFICACAO = [
   'CANDIDATURA_APROVADA',
   'CANDIDATURA_NAO_APROVADA',
   'VINCULO_CONFIRMADO',
+  'CONQUISTA_DESBLOQUEADA',
   'CONVITE_ENCONTRO',
   'ENCONTRO_ALTERADO',
   'ENCONTRO_CANCELADO',
@@ -90,6 +91,29 @@ export function notificacaoResgate(
       : `Seu resgate de ${resgate.nome} foi cancelado e as moedas voltaram para a sua carteira.`,
     link: `/lojinha/resgates/${resgate.id}`,
     chave: `resgate-${desfecho}:${resgate.id}`,
+  };
+}
+
+/**
+ * Conquista desbloqueada (F32). Um aviso por desbloqueio: a chave repete o
+ * contexto do UNIQUE (`conquistas_desbloqueios`), então o mesmo desbloqueio
+ * nunca avisa duas vezes e o de outro semestre avisa de novo.
+ */
+export function notificacaoConquista(conquista: {
+  id: string;
+  nome: string;
+  contexto: string;
+  xp: number;
+}): NovaNotificacao {
+  return {
+    tipo: 'CONQUISTA_DESBLOQUEADA',
+    titulo: 'Conquista desbloqueada!',
+    mensagem:
+      conquista.xp > 0
+        ? `${conquista.nome} · +${conquista.xp} XP`
+        : conquista.nome,
+    link: '/conquistas',
+    chave: `conquista:${conquista.id}:${conquista.contexto}`,
   };
 }
 
@@ -222,6 +246,19 @@ export function notificacaoEncontroAlterado(
     mensagem: `O encontro${antes} passou para ${encontro.local}, ${quandoDoEncontro(encontro.inicio)}. Confirme de novo se você vai.`,
     link: `/encontros/${encontro.id}`,
     chave: `encontro-alterado:${encontro.id}:${alteradoEm}`,
+  };
+}
+
+export function notificacaoEncontroEditado(
+  encontro: EncontroParaAviso,
+  alteradoEm: string,
+): NovaNotificacao {
+  return {
+    tipo: 'ENCONTRO_ALTERADO',
+    titulo: 'Encontro atualizado',
+    mensagem: `Seu padrinho mudou a descrição do encontro de ${quandoDoEncontro(encontro.inicio)} em ${encontro.local}. Abra para ver o que mudou.`,
+    link: `/encontros/${encontro.id}`,
+    chave: `encontro-editado:${encontro.id}:${alteradoEm}`,
   };
 }
 

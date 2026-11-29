@@ -8,8 +8,8 @@ function schemaUsuarios(queryRunner: QueryRunner): string {
 
 const m = `"${SCHEMA_MAPA}"`;
 
-export class CriaEncontros1795400000000 implements MigrationInterface {
-  name = 'CriaEncontros1795400000000';
+export class CriaEncontros1796600000000 implements MigrationInterface {
+  name = 'CriaEncontros1796600000000';
 
   async up(qr: QueryRunner): Promise<void> {
     const u = schemaUsuarios(qr);

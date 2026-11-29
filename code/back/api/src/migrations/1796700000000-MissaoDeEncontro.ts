@@ -5,8 +5,8 @@ const g = `"${SCHEMA_GAMIFICACAO}"`;
 const anteriores =
   "'PUCSTOPS', 'EVENTO', 'FEED_PUBLICACOES', 'FEED_COMENTARIOS', 'FEED_CURTIDAS', 'CHAT_MENSAGENS', 'CODIGO'";
 
-export class MissaoDeEncontro1795600000000 implements MigrationInterface {
-  name = 'MissaoDeEncontro1795600000000';
+export class MissaoDeEncontro1796700000000 implements MigrationInterface {
+  name = 'MissaoDeEncontro1796700000000';
 
   async up(qr: QueryRunner): Promise<void> {
     await qr.query(

@@ -34,6 +34,7 @@ class Encontro {
       localAtivo = json['local']['ativo'] == true,
       inicio = DateTime.parse(json['inicio'] as String),
       fim = DateTime.parse(json['fim'] as String),
+      agenda = json['agenda'] as String? ?? '',
       checkinAbre = DateTime.parse(json['checkinAbre'] as String),
       checkinFecha = DateTime.parse(json['checkinFecha'] as String),
       descricao = json['descricao'] as String?,
@@ -43,6 +44,7 @@ class Encontro {
       podeConfirmar = json['podeConfirmarPresenca'] == true,
       podeResponder = json['podeResponder'] == true,
       podeRemarcar = json['podeRemarcar'] == true,
+      podeAlterar = json['podeAlterar'] == true,
       meuConvite = json['meuConvite'] is Map<String, dynamic>
           ? ConviteEncontro.fromJson(json['meuConvite'] as Map<String, dynamic>)
           : null,
@@ -59,6 +61,10 @@ class Encontro {
   final bool localAtivo;
   final DateTime inicio;
   final DateTime fim;
+
+  /// Versão da agenda que esta tela mostra; vai junto da resposta ao convite
+  /// para a API recusar um aceite dado sobre um horário já remarcado.
+  final String agenda;
   final DateTime checkinAbre;
   final DateTime checkinFecha;
   final String? descricao;
@@ -68,14 +74,58 @@ class Encontro {
   final bool podeConfirmar;
   final bool podeResponder;
   final bool podeRemarcar;
+
+  /// Editar: só o organizador, até o início do encontro.
+  final bool podeAlterar;
   final ConviteEncontro? meuConvite;
   final List<ConviteEncontro> convites;
 
   bool get presente =>
       souOrganizador ? organizadorPresente : meuConvite?.presente == true;
 
+  /// A API decide no carregamento; com a tela aberta, o prazo de resposta
+  /// (o fim da janela de check-in) continua valendo pelo relógio.
+  bool podeResponderEm(DateTime agora) =>
+      podeResponder && !agora.isAfter(checkinFecha);
+
+  bool podeAlterarEm(DateTime agora) => podeAlterar && agora.isBefore(inicio);
+
+  /// Situação do meu convite. Pendente com o prazo encerrado vira
+  /// "Sem resposta": não há mais o que responder.
+  String? rotuloDoMeuConviteEm(DateTime agora) {
+    final convite = meuConvite;
+    if (convite == null) return null;
+    if (convite.resposta == 'pendente' && !podeResponderEm(agora)) {
+      return 'Sem resposta';
+    }
+    return convite.rotulo;
+  }
+
+  /// Próximo instante em que o que a tela oferece muda sozinho.
+  DateTime? proximaMudancaDepois(DateTime agora) {
+    final momentos = [checkinAbre, inicio, checkinFecha]
+      ..removeWhere((m) => !m.isAfter(agora))
+      ..sort();
+    return momentos.isEmpty ? null : momentos.first;
+  }
+
   bool janelaAberta(DateTime agora) =>
       !agora.isBefore(checkinAbre) && !agora.isAfter(checkinFecha);
+}
+
+/// Código que o padrinho mostra aos apadrinhados; muda a cada minuto.
+class CodigoPresenca {
+  CodigoPresenca.fromJson(Map<String, dynamic> json)
+    : codigo = json['codigo'] as String,
+      validoAte = DateTime.parse(json['validoAte'] as String);
+
+  final String codigo;
+  final DateTime validoAte;
+
+  /// "123 456": mais fácil de ler em voz alta e de digitar.
+  String get formatado => codigo.length == 6
+      ? '${codigo.substring(0, 3)} ${codigo.substring(3)}'
+      : codigo;
 }
 
 class EncontrosApi {
@@ -150,29 +200,60 @@ class EncontrosApi {
     ) as Map<String, dynamic>,
   );
 
-  Future<Encontro> responder(String token, String id, String resposta) async =>
-      Encontro.fromJson(
-        await _pedir(token, 'POST', '${_encontro(id)}/responder', {
-          'resposta': resposta,
-        }) as Map<String, dynamic>,
-      );
+  Future<Encontro> responder(
+    String token,
+    String id,
+    String resposta, {
+    required String agenda,
+  }) async => Encontro.fromJson(
+    await _pedir(token, 'POST', '${_encontro(id)}/responder', {
+      'resposta': resposta,
+      'agenda': agenda,
+    }) as Map<String, dynamic>,
+  );
 
   Future<Encontro> cancelar(String token, String id) async => Encontro.fromJson(
     await _pedir(token, 'POST', '${_encontro(id)}/cancelar')
         as Map<String, dynamic>,
   );
 
+  Future<CodigoPresenca> codigoPresenca(String token, String id) async =>
+      CodigoPresenca.fromJson(
+        await _pedir(token, 'GET', '${_encontro(id)}/codigo')
+            as Map<String, dynamic>,
+      );
+
+  Map<String, Object?> _coordenadas(CampusUserLocation? posicao) => {
+    if (posicao != null) ...{
+      'latitude': posicao.latitude,
+      'longitude': posicao.longitude,
+      'accuracy': posicao.accuracy,
+    },
+  };
+
+  Future<void> verificarChegada(
+    String token,
+    String id,
+    CampusUserLocation posicao, {
+    required String agenda,
+  }) async {
+    await _pedir(token, 'POST', '${_encontro(id)}/chegada', {
+      ..._coordenadas(posicao),
+      'agenda': agenda,
+    });
+  }
+
   Future<int> confirmar(
     String token,
     String id,
-    CampusUserLocation? posicao,
-  ) async {
+    CampusUserLocation? posicao, {
+    required String agenda,
+    String? codigo,
+  }) async {
     final json = await _pedir(token, 'POST', '${_encontro(id)}/presenca', {
-      if (posicao != null) ...{
-        'latitude': posicao.latitude,
-        'longitude': posicao.longitude,
-        'accuracy': posicao.accuracy,
-      },
+      ..._coordenadas(posicao),
+      'agenda': agenda,
+      'codigo': ?codigo,
     });
     return json['xpGanho'] as int;
   }

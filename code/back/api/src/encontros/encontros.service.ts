@@ -15,6 +15,7 @@ import {
   notificacaoConviteEncontro,
   notificacaoEncontroAlterado,
   notificacaoEncontroCancelado,
+  notificacaoEncontroEditado,
 } from '../notificacoes/notificacoes.js';
 import { NotificacoesService } from '../notificacoes/notificacoes.service.js';
 import { ParticipacoesService } from '../participacoes/participacoes.service.js';
@@ -27,13 +28,22 @@ import {
   type ConviteDto,
   DURACAO_ENCONTRO_MAX_HORAS,
   type EncontroDto,
+  encontroEncerrado,
+  fimDoCheckin,
+  periodoNoCiclo,
   type EstadoEncontroDto,
   ID_ENCONTRO,
   type RespostaConvite,
+  versaoDaAgenda,
   type TipoAlteracaoEncontro,
   recusa,
+  sqlContagemDeRemarcacoes,
+  sqlCorteDoHistorico,
+  sqlOcorrenciaVisivel,
+  sqlVinculadoAoOrganizador,
   type StatusEncontro,
-  TOLERANCIA_FIM_ENCONTRO_MIN,
+  TRAVA_AGENDA_ORGANIZADOR,
+  travarProgramaDoEncontro,
 } from './encontros.js';
 
 const m = `"${SCHEMA_MAPA}"`;
@@ -70,8 +80,19 @@ interface LinhaEncontro {
   status: StatusEncontro;
   cancelado_em: Date | null;
   realizado: boolean;
+  /** Quem consulta ainda é apadrinhado vinculado ao organizador. */
+  vinculado: boolean;
   convites: ConviteDto[];
   historico: LinhaAlteracao[];
+}
+
+interface EncontroSobreposto {
+  id: string;
+  pucstop_id: string;
+  inicio: Date;
+  fim: Date;
+  descricao: string | null;
+  convidados: number[];
 }
 
 interface EstadoSalvo {
@@ -87,6 +108,7 @@ interface LinhaAlteracao {
   autorId: number;
   autorNome: string;
   em: string;
+  aposVinculo: boolean;
   anterior: EstadoSalvo;
   novo: EstadoSalvo | null;
   respostasAnteriores: Array<{
@@ -99,6 +121,7 @@ interface LinhaAlteracao {
 
 interface EncontroTravado {
   id: string;
+  programa: string;
   organizador_id: number;
   pucstop_id: string;
   inicio: Date;
@@ -125,12 +148,18 @@ export class EncontrosService {
     return (
       `SELECT e."id", e."programa", e."organizador_id", e."pucstop_id", e."inicio", e."fim", ` +
       `e."descricao", e."status", e."cancelado_em", ` +
-      `uo."nome" AS "organizador_nome", po."confirmado_em" AS "organizador_presenca", ` +
+      `uo."nome" AS "organizador_nome", ` +
+      `CASE WHEN ${sqlOcorrenciaVisivel('po."confirmado_em"')} THEN po."confirmado_em" END AS "organizador_presenca", ` +
       `e."local_nome" AS "pucstop_nome", ps."ativo" AS "pucstop_ativo", ` +
-      `(r."encontro_id" IS NOT NULL) AS "realizado", ` +
+      `(r."encontro_id" IS NOT NULL AND COALESCE(${sqlOcorrenciaVisivel('r."realizado_em"')}, false)) AS "realizado", ` +
+      `COALESCE(vinculo."ativo", false) AS "vinculado", ` +
       `(SELECT COALESCE(jsonb_agg(jsonb_build_object(` +
       `'usuarioId', uc."id", 'nome', uc."nome", 'resposta', c."resposta", ` +
-      `'respondidoEm', c."respondido_em", 'presenteEm', pc."confirmado_em"` +
+      // Presença de apadrinhado sem código, que ainda não contou, não aparece
+      // como presente: ele pode (e precisa) confirmar de novo com o código.
+      `'respondidoEm', c."respondido_em", 'presenteEm', ` +
+      `CASE WHEN (pc."confirmada_por_codigo" OR pc."contabilizada_em" IS NOT NULL) ` +
+      `AND ${sqlOcorrenciaVisivel('pc."confirmado_em"')} THEN pc."confirmado_em" END` +
       `) ORDER BY uc."nome"), '[]'::jsonb) ` +
       `FROM ${u}."encontro_convites" c ` +
       `JOIN ${u}."usuarios" uc ON uc."id" = c."apadrinhado_id" ` +
@@ -139,8 +168,9 @@ export class EncontrosService {
       `WHERE c."encontro_id" = e."id") AS "convites", ` +
       `(SELECT COALESCE(jsonb_agg(jsonb_build_object(` +
       `'tipo', a."tipo", 'autorId', a."autor_id", 'autorNome', ua."nome", 'em', a."criado_em", ` +
-      `'anterior', a."anterior", 'novo', a."novo", 'respostasAnteriores', a."respostas_anteriores"` +
-      `) ORDER BY a."criado_em", a."id"), '[]'::jsonb) ` +
+      `'anterior', a."anterior", 'novo', a."novo", 'respostasAnteriores', a."respostas_anteriores", ` +
+      `'aposVinculo', COALESCE(a."id" >= limite."primeira_alteracao", false)` +
+      `) ORDER BY a."id"), '[]'::jsonb) ` +
       `FROM ${u}."encontro_alteracoes" a ` +
       `JOIN ${u}."usuarios" ua ON ua."id" = a."autor_id" ` +
       `WHERE a."encontro_id" = e."id") AS "historico" ` +
@@ -149,7 +179,14 @@ export class EncontrosService {
       `JOIN ${m}."pucstops" ps ON ps."id" = e."pucstop_id" ` +
       `LEFT JOIN ${u}."encontro_realizacoes" r ON r."encontro_id" = e."id" ` +
       `LEFT JOIN ${u}."encontro_presencas" po ON po."encontro_id" = e."id" ` +
-      `AND po."usuario_id" = e."organizador_id" `
+      `AND po."usuario_id" = e."organizador_id" ` +
+      `LEFT JOIN ${u}."encontro_convites" meu ON meu."encontro_id" = e."id" AND meu."apadrinhado_id" = $1 ` +
+      sqlCorteDoHistorico(u) +
+      // A trava do encontro ordena os IDs. Também esconde edições antigas
+      // gravadas fora da ordem dos timestamps de início das transações.
+      `LEFT JOIN LATERAL (SELECT min(a."id") AS "primeira_alteracao" ` +
+      `FROM ${u}."encontro_alteracoes" a WHERE a."encontro_id" = e."id" ` +
+      `AND a."criado_em" >= corte."em") limite ON true `
     );
   }
 
@@ -160,11 +197,56 @@ export class EncontrosService {
     );
   }
 
-  private paraDto(linha: LinhaEncontro, usuarioId: number): EncontroDto {
+  /**
+   * Quem perdeu o vínculo vê o encontro como estava antes da primeira
+   * alteração feita depois disso: data, local, descrição, situação, a própria
+   * resposta e o histórico até ali. O que mudou depois não chega a ele.
+   */
+  private comoEraParaQuemSaiu(
+    linha: LinhaEncontro,
+    usuarioId: number,
+  ): LinhaEncontro {
+    if (linha.organizador_id === usuarioId || linha.vinculado) return linha;
+    const depois = linha.historico.filter((a) => a.aposVinculo);
+    if (!depois.length) return linha;
+    const estado = depois[0].anterior;
+    const reabertura = depois.find((a) => a.tipo === 'remarcacao');
+    const respostaAntes = reabertura?.respostasAnteriores.find(
+      (r) => r.usuarioId === usuarioId,
+    );
+    return {
+      ...linha,
+      inicio: new Date(estado.inicio),
+      fim: new Date(estado.fim),
+      pucstop_id: estado.pucstopId,
+      pucstop_nome: estado.local,
+      descricao: estado.descricao,
+      status: 'agendado',
+      cancelado_em: null,
+      historico: linha.historico.filter((a) => !a.aposVinculo),
+      convites: linha.convites.map((c) =>
+        c.usuarioId !== usuarioId || !reabertura
+          ? c
+          : {
+              ...c,
+              resposta: respostaAntes?.resposta ?? 'pendente',
+              respondidoEm: respostaAntes?.respondidoEm
+                ? paraIso(respostaAntes.respondidoEm)
+                : null,
+            },
+      ),
+    };
+  }
+
+  private paraDto(original: LinhaEncontro, usuarioId: number): EncontroDto {
+    const linha = this.comoEraParaQuemSaiu(original, usuarioId);
     const souOrganizador = linha.organizador_id === usuarioId;
     const meuConvite =
       linha.convites.find((c) => c.usuarioId === usuarioId) ?? null;
     const agendado = linha.status === 'agendado';
+    const podeAlterar =
+      agendado && souOrganizador && linha.inicio.getTime() > Date.now();
+    const checkinFecha = fimDoCheckin(linha.fim);
     return {
       id: linha.id,
       programa: linha.programa,
@@ -180,6 +262,12 @@ export class EncontrosService {
       },
       inicio: linha.inicio.toISOString(),
       fim: linha.fim.toISOString(),
+      agenda: versaoDaAgenda(
+        linha.inicio,
+        linha.fim,
+        linha.pucstop_id,
+        linha.historico.filter((a) => a.tipo === 'remarcacao').length,
+      ),
       descricao: linha.descricao,
       status: linha.status,
       canceladoEm: linha.cancelado_em?.toISOString() ?? null,
@@ -207,29 +295,35 @@ export class EncontrosService {
       checkinAbre: new Date(
         linha.inicio.getTime() - CHECKIN_ANTECEDENCIA_MIN * 60_000,
       ).toISOString(),
-      checkinFecha: new Date(
-        linha.fim.getTime() + TOLERANCIA_FIM_ENCONTRO_MIN * 60_000,
-      ).toISOString(),
+      checkinFecha: checkinFecha.toISOString(),
       podeConfirmarPresenca:
         agendado &&
         (souOrganizador
           ? !linha.organizador_presenca
-          : meuConvite?.resposta === 'aceito' && !meuConvite.presenteEm),
-      podeResponder: agendado && meuConvite !== null && !meuConvite.presenteEm,
-      podeRemarcar:
+          : linha.vinculado &&
+            meuConvite?.resposta === 'aceito' &&
+            !meuConvite.presenteEm),
+      podeResponder:
         agendado &&
-        souOrganizador &&
+        linha.vinculado &&
+        meuConvite !== null &&
+        !meuConvite.presenteEm &&
+        Date.now() <= checkinFecha.getTime(),
+      podeRemarcar:
+        podeAlterar &&
         !linha.organizador_presenca &&
         !linha.convites.some((c) => c.presenteEm),
+      podeAlterar,
     };
   }
 
   async apadrinhadosVinculados(
     padrinhoId: number,
     programa = ParticipacoesService.programaAtual(),
+    executor: Pick<EntityManager, 'query'> = this.dataSource,
   ): Promise<Array<{ id: number; nome: string }>> {
     const u = this.u;
-    return (await this.dataSource.query(
+    return (await executor.query(
       `SELECT DISTINCT ua."id", ua."nome" FROM ${u}."participacoes" pp ` +
         `JOIN ${u}."usuarios" up ON lower(pp."usuario_id") = lower(up."email") ` +
         `JOIN ${u}."programas" pg ON pg."codigo" = pp."programa" ` +
@@ -238,19 +332,45 @@ export class EncontrosService {
         `JOIN ${u}."participacoes" pa ON pa."id" = mv."apadrinhado_participacao_id" ` +
         `JOIN ${u}."usuarios" ua ON lower(pa."usuario_id") = lower(ua."email") ` +
         `WHERE up."id" = $1 AND pp."programa" = $2 AND pp."papel" = 'padrinho'
+          AND pg."etapa_atual" <> 'encerramento'
           AND pp."termino_em" IS NULL AND pa."termino_em" IS NULL
           ORDER BY ua."nome", ua."id"`,
       [padrinhoId, programa],
     )) as Array<{ id: number; nome: string }>;
   }
 
-  private exigirPeriodo(inicioIso: string, fimIso: string): [Date, Date] {
+  private exigirPeriodo(
+    inicioIso: string,
+    fimIso: string,
+    programa: string,
+  ): [Date, Date] {
     const inicio = new Date(inicioIso);
     const fim = new Date(fimIso);
+    if (Number.isNaN(inicio.getTime()) || Number.isNaN(fim.getTime())) {
+      throw recusa(
+        'periodo-invalido',
+        'Data ou horário inválido: use data e hora com fuso (ex.: 2026-12-03T18:00:00Z).',
+      );
+    }
     if (fim <= inicio) {
       throw recusa(
         'periodo-invalido',
         'O fim do encontro precisa ser depois do início.',
+      );
+    }
+    if (encontroEncerrado(fim)) {
+      throw recusa(
+        'periodo-invalido',
+        'Esse horário já passou: escolha um encontro que ainda vai acontecer.',
+      );
+    }
+    // A presença só vale no semestre do encontro (encontros-presenca): um
+    // encontro marcado para o semestre seguinte teria o check-in bloqueado.
+    if (!periodoNoCiclo(programa, inicio, fim)) {
+      throw recusa(
+        'periodo-invalido',
+        `O encontro precisa acontecer dentro do semestre ${programa}.`,
+        { programa },
       );
     }
     if (
@@ -288,58 +408,86 @@ export class EncontrosService {
     dados: CriarEncontroDto,
   ): Promise<EncontroDto> {
     const programa = ParticipacoesService.programaAtual();
-    const [inicio, fim] = this.exigirPeriodo(dados.inicio, dados.fim);
+    const [inicio, fim] = this.exigirPeriodo(dados.inicio, dados.fim, programa);
     const u = this.u;
 
-    const vinculados = await this.apadrinhadosVinculados(
-      organizadorId,
-      programa,
-    );
-    const foraDoVinculo = dados.apadrinhadoIds.filter(
-      (id) => !vinculados.some((aluno) => aluno.id === id),
-    );
-    if (foraDoVinculo.length) {
-      throw recusa(
-        'nao-vinculado',
-        'Só dá para convidar apadrinhados vinculados a você neste semestre.',
-        { apadrinhadoIds: foraDoVinculo },
-      );
-    }
-
-    const encontro = await this.dataSource.transaction(async (manager) => {
-      const pucstopId = await this.exigirPucStopAtivo(manager, dados.pucstopId);
-      const [criado] = (await manager.query(
-        `INSERT INTO ${u}."encontros" ` +
-          `("programa", "organizador_id", "pucstop_id", "inicio", "fim", "descricao") ` +
-          `VALUES ($1, $2, $3, $4, $5, $6) RETURNING "id"`,
-        [
-          programa,
+    const descricao = dados.descricao?.trim() || null;
+    const { encontro, repetido } = await this.dataSource.transaction(
+      async (manager) => {
+        await travarProgramaDoEncontro(manager, u, programa);
+        const vinculados = await this.apadrinhadosVinculados(
           organizadorId,
-          pucstopId,
+          programa,
+          manager,
+        );
+        const foraDoVinculo = dados.apadrinhadoIds.filter(
+          (id) => !vinculados.some((aluno) => aluno.id === id),
+        );
+        if (foraDoVinculo.length) {
+          throw recusa(
+            'nao-vinculado',
+            'Só dá para convidar apadrinhados vinculados a você neste semestre.',
+            { apadrinhadoIds: foraDoVinculo },
+          );
+        }
+        const pucstopId = await this.exigirPucStopAtivo(
+          manager,
+          dados.pucstopId,
+        );
+        await this.travarAgenda(manager, organizadorId);
+        const sobrepostos = await this.sobrepostos(
+          manager,
+          organizadorId,
           inicio,
           fim,
-          dados.descricao?.trim() || null,
-        ],
-      )) as Array<{ id: string }>;
-      const valores = dados.apadrinhadoIds
-        .map((_, i) => `($1, $${i + 2})`)
-        .join(', ');
-      await manager.query(
-        `INSERT INTO ${u}."encontro_convites" ("encontro_id", "apadrinhado_id") VALUES ${valores}`,
-        [criado.id, ...dados.apadrinhadoIds],
-      );
-      const novo = await this.detalhe(organizadorId, criado.id, manager);
-      await this.avisar(
-        manager,
-        novo,
-        dados.apadrinhadoIds,
-        notificacaoConviteEncontro,
-      );
-      return novo;
-    });
+          null,
+        );
+        const convidados = [...dados.apadrinhadoIds].sort((a, b) => a - b);
+        const repetido = sobrepostos.find(
+          (outro) =>
+            outro.pucstop_id === pucstopId &&
+            outro.inicio.getTime() === inicio.getTime() &&
+            outro.fim.getTime() === fim.getTime() &&
+            outro.descricao === descricao &&
+            outro.convidados.join(',') === convidados.join(','),
+        );
+        // Reenvio do mesmo agendamento (toque duplo, nova tentativa após
+        // falha de rede): devolve o encontro já criado, sem novo aviso.
+        if (repetido) {
+          return {
+            encontro: await this.detalhe(organizadorId, repetido.id, manager),
+            repetido: true,
+          };
+        }
+        this.exigirSemSobreposicao(sobrepostos);
+        const [criado] = (await manager.query(
+          `INSERT INTO ${u}."encontros" ` +
+            `("programa", "organizador_id", "pucstop_id", "inicio", "fim", "descricao") ` +
+            `VALUES ($1, $2, $3, $4, $5, $6) RETURNING "id"`,
+          [programa, organizadorId, pucstopId, inicio, fim, descricao],
+        )) as Array<{ id: string }>;
+        const valores = dados.apadrinhadoIds
+          .map((_, i) => `($1, $${i + 2})`)
+          .join(', ');
+        await manager.query(
+          `INSERT INTO ${u}."encontro_convites" ("encontro_id", "apadrinhado_id") VALUES ${valores}`,
+          [criado.id, ...dados.apadrinhadoIds],
+        );
+        const novo = await this.detalhe(organizadorId, criado.id, manager);
+        await this.avisar(
+          manager,
+          novo,
+          dados.apadrinhadoIds,
+          notificacaoConviteEncontro,
+        );
+        return { encontro: novo, repetido: false };
+      },
+    );
 
     this.logger.log(
-      `encontro criado id=${encontro.id} organizador=${organizadorId} convidados=${dados.apadrinhadoIds.length}`,
+      repetido
+        ? `agendamento repetido id=${encontro.id} organizador=${organizadorId}`
+        : `encontro criado id=${encontro.id} organizador=${organizadorId} convidados=${dados.apadrinhadoIds.length}`,
     );
     return encontro;
   }
@@ -349,13 +497,24 @@ export class EncontrosService {
     quando: 'futuros' | 'anteriores' = 'futuros',
   ): Promise<EncontroDto[]> {
     const futuros = quando === 'futuros';
+    // Para quem perdeu o vínculo o encontro aparece como era (o horário
+    // atual pode ser outro): esses entram sempre e são filtrados depois.
     const linhas = (await this.dataSource.query(
       `${this.selecao()} WHERE ${this.filtroParticipante()} ` +
-        `AND e."fim" ${futuros ? '>=' : '<'} now() ` +
+        `AND (e."fim" ${futuros ? '>=' : '<'} now() OR (e."organizador_id" <> $1 ` +
+        `AND NOT ${sqlVinculadoAoOrganizador(this.u, '$1::int')})) ` +
         `ORDER BY e."inicio" ${futuros ? 'ASC' : 'DESC'}`,
       [usuarioId],
     )) as LinhaEncontro[];
-    return linhas.map((linha) => this.paraDto(linha, usuarioId));
+    const agora = Date.now();
+    return linhas
+      .map((linha) => this.paraDto(linha, usuarioId))
+      .filter((encontro) => Date.parse(encontro.fim) >= agora === futuros)
+      .sort((a, b) =>
+        futuros
+          ? Date.parse(a.inicio) - Date.parse(b.inicio)
+          : Date.parse(b.inicio) - Date.parse(a.inicio),
+      );
   }
 
   async detalhe(
@@ -374,6 +533,78 @@ export class EncontrosService {
     return this.paraDto(linha, usuarioId);
   }
 
+  private async travarAgenda(
+    manager: Pick<EntityManager, 'query'>,
+    organizadorId: number,
+  ): Promise<void> {
+    await manager.query(`SELECT pg_advisory_xact_lock($1, $2)`, [
+      TRAVA_AGENDA_ORGANIZADOR,
+      organizadorId,
+    ]);
+  }
+
+  /** Encontros agendados do organizador que se sobrepõem ao período. */
+  private async sobrepostos(
+    manager: Pick<EntityManager, 'query'>,
+    organizadorId: number,
+    inicio: Date,
+    fim: Date,
+    ignorar: string | null,
+  ): Promise<EncontroSobreposto[]> {
+    const u = this.u;
+    return (await manager.query(
+      `SELECT e."id", e."pucstop_id", e."inicio", e."fim", e."descricao", ` +
+        `ARRAY(SELECT c."apadrinhado_id" FROM ${u}."encontro_convites" c ` +
+        `WHERE c."encontro_id" = e."id" ORDER BY c."apadrinhado_id") AS "convidados" ` +
+        `FROM ${u}."encontros" e WHERE e."organizador_id" = $1 AND e."status" = 'agendado' ` +
+        `AND tstzrange(e."inicio", e."fim") && tstzrange($2, $3) ` +
+        `AND e."id" IS DISTINCT FROM $4::uuid ORDER BY e."inicio"`,
+      [organizadorId, inicio, fim, ignorar],
+    )) as EncontroSobreposto[];
+  }
+
+  /**
+   * Um padrinho não está em dois encontros ao mesmo tempo. Sem isso, um
+   * agendamento repetido viraria dois encontros, cada um com crédito próprio.
+   */
+  private exigirSemSobreposicao(sobrepostos: EncontroSobreposto[]): void {
+    if (!sobrepostos.length) return;
+    throw recusa(
+      'encontro-sobreposto',
+      'Você já tem um encontro marcado neste horário. Edite esse encontro ou escolha outro horário.',
+      { encontroId: sobrepostos[0].id },
+    );
+  }
+
+  /**
+   * Só quem ainda está vinculado recebe as alterações. Quem perdeu o vínculo
+   * fica marcado no convite na primeira alteração, como alternativa quando
+   * o horário de encerramento do vínculo estiver ausente. A marca usa o
+   * instante da alteração gravada sob a trava do encontro.
+   */
+  private async vinculadosEntre(
+    manager: Pick<EntityManager, 'query'>,
+    encontro: { id: string; organizadorId: number; programa: string },
+    convidados: number[],
+  ): Promise<number[]> {
+    const vinculados = (
+      await this.apadrinhadosVinculados(
+        encontro.organizadorId,
+        encontro.programa,
+        manager,
+      )
+    ).map((aluno) => aluno.id);
+    await manager.query(
+      `UPDATE ${this.u}."encontro_convites" SET "vinculo_encerrado_em" = CASE ` +
+        `WHEN "apadrinhado_id" = ANY($2::int[]) THEN NULL ` +
+        `ELSE COALESCE("vinculo_encerrado_em", (SELECT a."criado_em" ` +
+        `FROM ${this.u}."encontro_alteracoes" a WHERE a."encontro_id" = $1 ` +
+        `ORDER BY a."id" DESC LIMIT 1)) END WHERE "encontro_id" = $1`,
+      [encontro.id, vinculados],
+    );
+    return convidados.filter((id) => vinculados.includes(id));
+  }
+
   private async travarComoOrganizador(
     manager: EntityManager,
     usuarioId: number,
@@ -384,7 +615,7 @@ export class EncontrosService {
     }
     const u = this.u;
     const [encontro] = (await manager.query(
-      `SELECT "id", "organizador_id", "pucstop_id", "inicio", "fim", "descricao", "status" ` +
+      `SELECT "id", "programa", "organizador_id", "pucstop_id", "inicio", "fim", "descricao", "status" ` +
         `FROM ${u}."encontros" WHERE "id" = $1 FOR UPDATE`,
       [id],
     )) as EncontroTravado[];
@@ -399,6 +630,20 @@ export class EncontrosService {
     }
     if (encontro.status === 'cancelado') {
       throw recusa('encontro-cancelado', 'Este encontro foi cancelado.');
+    }
+    await travarProgramaDoEncontro(manager, u, encontro.programa);
+    const agora = Date.now();
+    if (encontroEncerrado(encontro.fim, agora)) {
+      throw recusa(
+        'encontro-encerrado',
+        'Este encontro já terminou: não dá mais para editar nem cancelar.',
+      );
+    }
+    if (encontro.inicio.getTime() <= agora) {
+      throw recusa(
+        'encontro-em-andamento',
+        'Este encontro já começou: só encontros futuros podem ser editados ou cancelados.',
+      );
     }
     return encontro;
   }
@@ -430,9 +675,9 @@ export class EncontrosService {
   ): Promise<void> {
     await manager.query(
       `INSERT INTO ${this.u}."encontro_alteracoes" ` +
-        `("encontro_id", "tipo", "autor_id", "anterior", "novo", "respostas_anteriores") ` +
+        `("encontro_id", "tipo", "autor_id", "anterior", "novo", "respostas_anteriores", "criado_em") ` +
         `SELECT e."id", $2::varchar, $3, $4::jsonb, ` +
-        `CASE WHEN $2::varchar = 'cancelamento' THEN NULL ELSE ${ESTADO_DO_ENCONTRO} END, $5::jsonb ` +
+        `CASE WHEN $2::varchar = 'cancelamento' THEN NULL ELSE ${ESTADO_DO_ENCONTRO} END, $5::jsonb, clock_timestamp() ` +
         `FROM ${this.u}."encontros" e WHERE e."id" = $1`,
       [id, tipo, autorId, JSON.stringify(anterior), JSON.stringify(respostas)],
     );
@@ -464,7 +709,11 @@ export class EncontrosService {
         );
         const inicioIso = dados.inicio ?? encontro.inicio.toISOString();
         const fimIso = dados.fim ?? encontro.fim.toISOString();
-        const [inicio, fim] = this.exigirPeriodo(inicioIso, fimIso);
+        const [inicio, fim] = this.exigirPeriodo(
+          inicioIso,
+          fimIso,
+          encontro.programa,
+        );
         const pucstopId = dados.pucstopId
           ? await this.exigirPucStopAtivo(manager, dados.pucstopId)
           : encontro.pucstop_id;
@@ -477,6 +726,29 @@ export class EncontrosService {
           throw recusa(
             'encontro-com-presenca',
             'Alguém já confirmou presença: não dá para mudar data ou local. Cancele e marque outro.',
+          );
+        }
+        if (mudouQuandoOuOnde) {
+          await this.travarAgenda(manager, encontro.organizador_id);
+          this.exigirSemSobreposicao(
+            await this.sobrepostos(
+              manager,
+              encontro.organizador_id,
+              inicio,
+              fim,
+              id,
+            ),
+          );
+        }
+
+        const agora = Date.now();
+        if (encontro.inicio.getTime() <= agora) {
+          throw recusa('encontro-em-andamento', 'Este encontro já começou.');
+        }
+        if (inicio.getTime() <= agora) {
+          throw recusa(
+            'periodo-invalido',
+            'Escolha um horário de início futuro para o encontro.',
           );
         }
 
@@ -497,7 +769,8 @@ export class EncontrosService {
             [id],
           );
         }
-        if (mudouQuandoOuOnde || descricao !== encontro.descricao) {
+        const mudouDescricao = descricao !== encontro.descricao;
+        if (mudouQuandoOuOnde || mudouDescricao) {
           await this.registrarAlteracao(
             manager,
             id,
@@ -508,17 +781,27 @@ export class EncontrosService {
           );
         }
         const atualizado = await this.detalhe(usuarioId, id, manager);
-        if (mudouQuandoOuOnde) {
+        if (mudouQuandoOuOnde || mudouDescricao) {
           const operacao = randomUUID();
           await this.avisar(
             manager,
             atualizado,
-            atualizado.convites.map((c) => c.usuarioId),
+            await this.vinculadosEntre(
+              manager,
+              {
+                id,
+                organizadorId: encontro.organizador_id,
+                programa: encontro.programa,
+              },
+              atualizado.convites.map((c) => c.usuarioId),
+            ),
             (aviso) =>
-              notificacaoEncontroAlterado(aviso, operacao, {
-                inicio: new Date(antes.estado.inicio),
-                local: antes.estado.local,
-              }),
+              mudouQuandoOuOnde
+                ? notificacaoEncontroAlterado(aviso, operacao, {
+                    inicio: new Date(antes.estado.inicio),
+                    local: antes.estado.local,
+                  })
+                : notificacaoEncontroEditado(aviso, operacao),
           );
         }
         return { encontro: atualizado, reabriu: mudouQuandoOuOnde };
@@ -535,7 +818,17 @@ export class EncontrosService {
     email: string,
   ): Promise<EncontroDto> {
     const encontro = await this.dataSource.transaction(async (manager) => {
-      await this.travarComoOrganizador(manager, usuarioId, id);
+      const travado = await this.travarComoOrganizador(manager, usuarioId, id);
+      const [realizacao] = (await manager.query(
+        `SELECT 1 FROM ${this.u}."encontro_realizacoes" WHERE "encontro_id" = $1`,
+        [id],
+      )) as unknown[];
+      if (realizacao) {
+        throw recusa(
+          'encontro-realizado',
+          'Este encontro já foi realizado e não pode mais ser cancelado.',
+        );
+      }
       const antes = await this.estadoAtual(manager, id);
       await this.registrarAlteracao(
         manager,
@@ -554,7 +847,15 @@ export class EncontrosService {
       await this.avisar(
         manager,
         cancelado,
-        cancelado.convites.map((c) => c.usuarioId),
+        await this.vinculadosEntre(
+          manager,
+          {
+            id,
+            organizadorId: travado.organizador_id,
+            programa: travado.programa,
+          },
+          cancelado.convites.map((c) => c.usuarioId),
+        ),
         notificacaoEncontroCancelado,
       );
       return cancelado;
@@ -574,22 +875,30 @@ export class EncontrosService {
     const u = this.u;
     await this.dataSource.transaction(async (manager) => {
       const [travado] = (await manager.query(
-        `SELECT "id" FROM ${u}."encontros" WHERE "id" = $1 FOR UPDATE`,
+        `SELECT "programa" FROM ${u}."encontros" WHERE "id" = $1 FOR UPDATE`,
         [id],
-      )) as unknown[];
+      )) as Array<{ programa: string }>;
       if (!travado) throw new NotFoundException('Encontro não encontrado.');
+      await travarProgramaDoEncontro(manager, u, travado.programa);
       const [encontro] = (await manager.query(
-        `SELECT e."status", c."resposta", ` +
+        `SELECT e."status", e."inicio", e."fim", e."pucstop_id", c."resposta", ` +
+          `${sqlContagemDeRemarcacoes(u)} AS "remarcacoes", ` +
           `(SELECT 1 FROM ${u}."encontro_presencas" p ` +
-          `WHERE p."encontro_id" = e."id" AND p."usuario_id" = $2) AS "presenca" ` +
+          `WHERE p."encontro_id" = e."id" AND p."usuario_id" = $2) AS "presenca", ` +
+          `${sqlVinculadoAoOrganizador(u, '$2::int')} AS "vinculado" ` +
           `FROM ${u}."encontros" e ` +
           `JOIN ${u}."encontro_convites" c ON c."encontro_id" = e."id" AND c."apadrinhado_id" = $2 ` +
           `WHERE e."id" = $1`,
         [id, usuarioId],
       )) as Array<{
         status: StatusEncontro;
+        inicio: Date;
+        fim: Date;
+        pucstop_id: string;
+        remarcacoes: number;
         resposta: string;
         presenca: number | null;
+        vinculado: boolean;
       }>;
       if (!encontro) throw new NotFoundException('Encontro não encontrado.');
       if (encontro.status === 'cancelado') {
@@ -599,6 +908,35 @@ export class EncontrosService {
         throw recusa(
           'encontro-em-andamento',
           'Você já confirmou presença neste encontro: a resposta não muda mais.',
+        );
+      }
+      // O convite salvo não basta: quem perdeu o vínculo guarda o histórico,
+      // mas não responde mais (o check-in já recusaria a presença).
+      if (!encontro.vinculado) {
+        throw recusa(
+          'nao-vinculado',
+          'Seu vínculo com quem marcou este encontro terminou: o convite não aceita mais resposta.',
+        );
+      }
+      // Prazo de resposta (F30 deixou em aberto): até a janela de check-in
+      // fechar. Depois disso aceitar não permite mais confirmar presença.
+      if (Date.now() > fimDoCheckin(encontro.fim).getTime()) {
+        throw recusa(
+          'encontro-encerrado',
+          'A confirmação de presença deste encontro já fechou: não dá mais para responder ao convite.',
+        );
+      }
+      const agenda = versaoDaAgenda(
+        encontro.inicio,
+        encontro.fim,
+        encontro.pucstop_id,
+        encontro.remarcacoes,
+      );
+      if (dados.agenda !== agenda) {
+        throw recusa(
+          'agenda-alterada',
+          'O encontro foi remarcado. Confira a nova data e o local antes de responder.',
+          { agenda },
         );
       }
       await manager.query(

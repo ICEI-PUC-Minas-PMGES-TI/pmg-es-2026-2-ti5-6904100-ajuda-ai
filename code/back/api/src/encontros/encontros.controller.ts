@@ -22,6 +22,7 @@ import {
   CriarEncontroDto,
   EditarEncontroDto,
   ListarEncontrosQuery,
+  LocalizacaoEncontroDto,
   ResponderConviteDto,
 } from './encontros.dto.js';
 import { EncontrosService } from './encontros.service.js';
@@ -125,6 +126,32 @@ export class EncontrosController {
       await usuarioDoToken(this.dataSource, requisicao.user),
       id,
       dados,
+    );
+  }
+
+  /** Código de presença para o padrinho mostrar aos apadrinhados. */
+  @Get(':id/codigo')
+  async codigoDePresenca(
+    @Req() requisicao: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.presencas.codigoParaApadrinhados(
+      await usuarioDoToken(this.dataSource, requisicao.user),
+      id,
+    );
+  }
+
+  @Post(':id/chegada')
+  @HttpCode(200)
+  async verificarChegada(
+    @Req() requisicao: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() leitura: LocalizacaoEncontroDto,
+  ) {
+    return this.presencas.verificarChegada(
+      await usuarioDoToken(this.dataSource, requisicao.user),
+      id,
+      leitura ?? {},
     );
   }
 

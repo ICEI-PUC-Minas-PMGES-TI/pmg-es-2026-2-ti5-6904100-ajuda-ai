@@ -5,29 +5,62 @@ import { useToast } from '../../components/Toast';
 
 const ELEGIBILIDADE = { todos: 'Todos', padrinho: 'Padrinhos', apadrinhado: 'Apadrinhados' };
 
+// Mesma lista que a API aceita (ACOES_XP): uma ação fora dela nunca seria aplicada.
+export const ACOES_XP = {
+  ENCONTRO_REALIZADO: 'Encontro realizado',
+  MISSAO_ENCONTRO: 'Missão de encontro',
+  MISSAO_PUCSTOPS: 'Missão de PucStops',
+  VISITA_PUCSTOP: 'Visita a um PucStop',
+};
+
+const acaoSuportada = (acao) => Object.hasOwn(ACOES_XP, acao);
+export const nomeDaAcao = (acao) => acaoSuportada(acao) ? ACOES_XP[acao] : acao;
+
+// O que cada ação usa da regra (CAMPOS_DA_ACAO na API). A combinação só é
+// consultada entre encontro e missão de encontro, e entre visita e missão de PucStops.
+const AVISO_MISSAO = 'A missão paga o XP com que foi publicada. A regra define quem pode receber e quantas vezes.';
+export const CAMPOS_DA_ACAO = {
+  ENCONTRO_REALIZADO: { valor: true, elegibilidadeELimite: true, combinaCom: 'MISSAO_ENCONTRO', somaCom: 'Soma com o XP da missão de encontro' },
+  MISSAO_ENCONTRO: { valor: false, elegibilidadeELimite: true, combinaCom: 'ENCONTRO_REALIZADO', somaCom: 'Soma com o XP do encontro realizado', aviso: AVISO_MISSAO },
+  MISSAO_PUCSTOPS: { valor: false, elegibilidadeELimite: true, combinaCom: 'VISITA_PUCSTOP', somaCom: 'Soma com o XP das próximas visitas ao PucStop', aviso: AVISO_MISSAO },
+  VISITA_PUCSTOP: { valor: false, elegibilidadeELimite: false, combinaCom: 'MISSAO_PUCSTOPS', somaCom: 'As próximas visitas somam com o XP da missão de PucStops', aviso: 'Cada PucStop paga o próprio XP. A combinação é definida na hora da visita.' },
+};
+
+const camposDe = (acao) => acaoSuportada(acao) ? CAMPOS_DA_ACAO[acao] : { valor: true, elegibilidadeELimite: true, combinaCom: null };
+
+/** Corpo da regra só com os campos que a ação usa: a API recusa os demais. */
+export function corpoDaRegra(acao, dados) {
+  const campos = camposDe(acao);
+  const limite = dados.get('limiteRepeticoes');
+  return {
+    ...(campos.valor && { valorXp: Number(dados.get('valorXp')) }),
+    ...(campos.elegibilidadeELimite && {
+      elegibilidade: dados.get('elegibilidade'),
+      limiteRepeticoes: limite === '' || limite === null ? null : Number(limite),
+    }),
+    combinavelCom: dados.getAll('combinavelCom'),
+  };
+}
+
 function FormularioRegra({ regra, onSalvar, onFechar }) {
   const versao = regra?.versao;
+  const [acao, setAcao] = useState(regra?.acao ?? Object.keys(ACOES_XP)[0]);
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
+  const campos = camposDe(acao);
 
   async function salvar(evento) {
     evento.preventDefault();
     if (ocupado) return;
     const dados = new FormData(evento.currentTarget);
-    const limite = dados.get('limiteRepeticoes');
-    const corpo = {
-      valorXp: Number(dados.get('valorXp')),
-      elegibilidade: dados.get('elegibilidade'),
-      limiteRepeticoes: limite === '' ? null : Number(limite),
-      combinavelCom: dados.get('combinavelCom').split(',').map((acao) => acao.trim()).filter(Boolean),
-    };
+    const corpo = corpoDaRegra(acao, dados);
     setOcupado(true);
     setErro('');
     try {
       const salva = regra
         ? await api.editarRegraXp(regra.id, corpo)
         : await api.criarRegraXp({
-          acao: dados.get('acao').trim(),
+          acao,
           programa: dados.get('programa').trim() || null,
           ...corpo,
         });
@@ -39,28 +72,45 @@ function FormularioRegra({ regra, onSalvar, onFechar }) {
   }
 
   return (
-    <Modal titulo={regra ? `Editar ${regra.acao} · ${regra.programa ?? 'Todos os ciclos'}` : 'Nova regra de XP'}
+    <Modal titulo={regra ? `Editar ${nomeDaAcao(regra.acao)} · ${regra.programa ?? 'Todos os ciclos'}` : 'Nova regra de XP'}
       descricao={regra ? `Salvar cria a versão ${regra.versaoAtual + 1}.` : 'A regra começa inativa.'}
       onFechar={ocupado ? undefined : onFechar}>
       <form className="pucstop-form" onSubmit={salvar}>
-        {!regra && <label>Ação<input name="acao" required maxLength={40} placeholder="ENCONTRO_REALIZADO" /></label>}
+        {!regra && (
+          <label>Ação
+            <select name="acao" value={acao} onChange={(e) => setAcao(e.target.value)}>
+              {Object.entries(ACOES_XP).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+            </select>
+          </label>
+        )}
         {!regra && (
           <label>Ciclo
             <input name="programa" pattern="\d{4}/[12]" placeholder="Todos os ciclos (ex. 2026/2)" />
           </label>
         )}
-        <label>Valor em XP<input name="valorXp" type="number" min={1} required defaultValue={versao?.valorXp} /></label>
-        <label>Elegibilidade
-          <select name="elegibilidade" defaultValue={versao?.elegibilidade ?? 'todos'}>
-            {Object.entries(ELEGIBILIDADE).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
-          </select>
-        </label>
-        <label>Limite de repetições por ciclo
-          <input name="limiteRepeticoes" type="number" min={1} defaultValue={versao?.limiteRepeticoes ?? ''} placeholder="Sem limite" />
-        </label>
-        <label>Ações combináveis, separadas por vírgula
-          <input name="combinavelCom" defaultValue={versao?.combinavelCom.join(', ')} />
-        </label>
+        {campos.aviso && <p className="field-hint">{campos.aviso}</p>}
+        {campos.valor && (
+          <label>Valor em XP<input name="valorXp" type="number" min={1} required defaultValue={versao?.valorXp ?? ''} /></label>
+        )}
+        {campos.elegibilidadeELimite && (
+          <>
+            <label>Elegibilidade
+              <select name="elegibilidade" defaultValue={versao?.elegibilidade ?? 'todos'}>
+                {Object.entries(ELEGIBILIDADE).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+              </select>
+            </label>
+            <label>Limite de repetições por ciclo
+              <input name="limiteRepeticoes" type="number" min={1} defaultValue={versao?.limiteRepeticoes ?? ''} placeholder="Sem limite" />
+            </label>
+          </>
+        )}
+        {campos.combinaCom && (
+          <label className="pucstop-check">
+            <input key={campos.combinaCom} type="checkbox" name="combinavelCom" value={campos.combinaCom}
+              defaultChecked={versao?.combinavelCom.includes(campos.combinaCom)} />
+            {campos.somaCom}
+          </label>
+        )}
         {erro && <p className="dash-inline-error" role="alert">{erro}</p>}
         <button className="mini-btn primary" type="submit" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Salvar regra'}</button>
       </form>
@@ -118,21 +168,27 @@ export default function RegrasXpPage() {
         <div className="users-table-wrap">
           <table className="users-table">
             <thead><tr><th>Ação</th><th>Ciclo</th><th>Versão</th><th>XP</th><th>Elegibilidade</th><th>Status</th><th>Ações</th></tr></thead>
-            <tbody>{regras.map((regra) => (
-              <tr key={regra.id}>
-                <td data-label="Ação">{regra.acao}</td>
-                <td data-label="Ciclo">{regra.programa ?? 'Todos'}</td>
-                <td data-label="Versão">{regra.versaoAtual}</td>
-                <td data-label="XP">{regra.versao.valorXp}</td>
-                <td data-label="Elegibilidade">{ELEGIBILIDADE[regra.versao.elegibilidade]}</td>
-                <td data-label="Status"><span className={`status-pill ${regra.ativo ? 'green' : 'muted'}`}>{regra.ativo ? 'Ativa' : 'Inativa'}</span></td>
-                <td className="user-actions">
-                  <button className="mini-btn" type="button" disabled={ocupado} onClick={() => abrir(regra, true)}>Editar</button>
-                  <button className="mini-btn" type="button" disabled={ocupado} onClick={() => abrir(regra, false)}>Histórico</button>
-                  <button className="mini-btn" type="button" disabled={ocupado} onClick={() => alterarStatus(regra)}>{regra.ativo ? 'Desativar' : 'Ativar'}</button>
-                </td>
-              </tr>
-            ))}</tbody>
+            <tbody>{regras.map((regra) => {
+              const suportada = acaoSuportada(regra.acao);
+              const status = suportada ? (regra.ativo ? 'Ativa' : 'Inativa') : 'Ação não suportada';
+              return (
+                <tr key={regra.id}>
+                  <td data-label="Ação">{nomeDaAcao(regra.acao)}</td>
+                  <td data-label="Ciclo">{regra.programa ?? 'Todos'}</td>
+                  <td data-label="Versão">{regra.versaoAtual}</td>
+                  <td data-label="XP">{regra.versao.valorXp ?? '—'}</td>
+                  <td data-label="Elegibilidade">{camposDe(regra.acao).elegibilidadeELimite ? ELEGIBILIDADE[regra.versao.elegibilidade] : '—'}</td>
+                  <td data-label="Status"><span className={`status-pill ${suportada && regra.ativo ? 'green' : 'muted'}`}>{status}</span></td>
+                  <td className="user-actions">
+                    {suportada && <button className="mini-btn" type="button" disabled={ocupado} onClick={() => abrir(regra, true)}>Editar</button>}
+                    <button className="mini-btn" type="button" disabled={ocupado} onClick={() => abrir(regra, false)}>Histórico</button>
+                    {(suportada || regra.ativo) && (
+                      <button className="mini-btn" type="button" disabled={ocupado} onClick={() => alterarStatus(regra)}>{regra.ativo ? 'Desativar' : 'Ativar'}</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
           </table>
         </div>
       )}
@@ -142,13 +198,15 @@ export default function RegrasXpPage() {
         carregar();
       }} />}
       {historico && (
-        <Modal titulo={`Histórico de ${historico.acao}`} onFechar={() => setHistorico(null)}>
+        <Modal titulo={`Histórico de ${nomeDaAcao(historico.acao)}`} onFechar={() => setHistorico(null)}>
           <ul>
             {historico.versoes.map((v) => (
               <li key={v.id}>
-                <strong>Versão {v.versao} · {v.valorXp} XP</strong>
-                <p>{ELEGIBILIDADE[v.elegibilidade]} · {v.limiteRepeticoes ?? 'Sem limite de repetições'}</p>
-                {v.combinavelCom.length > 0 && <p>Combinável com {v.combinavelCom.join(', ')}</p>}
+                <strong>Versão {v.versao}{v.valorXp !== null && ` · ${v.valorXp} XP`}</strong>
+                {camposDe(historico.acao).elegibilidadeELimite && (
+                  <p>{ELEGIBILIDADE[v.elegibilidade]} · {v.limiteRepeticoes ?? 'Sem limite de repetições'}</p>
+                )}
+                {v.combinavelCom.length > 0 && <p>Combinável com {v.combinavelCom.map(nomeDaAcao).join(', ')}</p>}
                 <p>{new Date(v.criadoEm).toLocaleString('pt-BR')} {v.criadoPor && `· ${v.criadoPor}`}</p>
               </li>
             ))}

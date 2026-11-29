@@ -6,6 +6,10 @@ import 'services/pucstops_api.dart';
 import 'sessao_usuario.dart';
 import 'tela_encontros.dart';
 
+/// Último dia do semestre de [data] (1º: até 30/06; 2º: até 31/12).
+DateTime fimDoSemestre(DateTime data) =>
+    data.month <= 6 ? DateTime(data.year, 6, 30) : DateTime(data.year, 12, 31);
+
 class TelaEncontroNovo extends StatefulWidget {
   const TelaEncontroNovo({super.key, required this.api, this.encontro});
 
@@ -58,11 +62,14 @@ class _TelaEncontroNovoState extends State<TelaEncontroNovo> {
 
   Future<void> _escolherData(bool inicio) async {
     final atual = inicio ? _inicio : _fim;
+    final hoje = DateUtils.dateOnly(DateTime.now());
+    // A presença só vale no semestre do encontro: a API recusa datas fora dele.
+    final semestre = fimDoSemestre(widget.encontro?.inicio ?? hoje);
     final data = await showDatePicker(
       context: context,
       initialDate: atual,
-      firstDate: DateTime(atual.year - 1),
-      lastDate: DateTime(atual.year + 2),
+      firstDate: atual.isBefore(hoje) ? atual : hoje,
+      lastDate: atual.isAfter(semestre) ? atual : semestre,
     );
     if (data == null || !mounted) return;
     final hora = await showTimePicker(

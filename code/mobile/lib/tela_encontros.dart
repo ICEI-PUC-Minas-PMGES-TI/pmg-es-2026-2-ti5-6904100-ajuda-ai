@@ -124,8 +124,8 @@ class _TelaEncontrosState extends State<TelaEncontros> {
                                 'Cancelado'
                               else if (encontro.realizado)
                                 'Realizado'
-                              else if (encontro.meuConvite != null)
-                                encontro.meuConvite!.rotulo,
+                              else
+                                ?encontro.rotuloDoMeuConviteEm(DateTime.now()),
                             ].join('\n'),
                           ),
                           trailing: const Icon(Icons.chevron_right),

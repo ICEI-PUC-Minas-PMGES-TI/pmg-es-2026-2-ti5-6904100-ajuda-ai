@@ -664,7 +664,7 @@ describe('MissoesService.xpDaMissaoDePucStop', () => {
       acao,
       regraId: acao === VISITA ? 1 : 2,
       versao: 1,
-      valorXp: 80,
+      valorXp: null as number | null,
       elegibilidade: 'todos',
       limiteRepeticoes: null,
       combinavelCom: [] as string[],
@@ -675,21 +675,30 @@ describe('MissoesService.xpDaMissaoDePucStop', () => {
   function servico(
     regras: Array<ReturnType<typeof regra>>,
     coletaXp: number,
-    { jaCreditado = 0, usosDaRegra = 0 } = {},
+    {
+      jaCreditado = 0,
+      usosDaRegra = 0,
+      combinacao = null,
+    }: {
+      jaCreditado?: number;
+      usosDaRegra?: number;
+      combinacao?: { acao: string; regraId: number; versao: number } | null;
+    } = {},
   ) {
     const consultas: Array<[string, unknown[]]> = [];
     const qr = {
       query: async (sql: string, params: unknown[] = []) => {
         consultas.push([sql, params]);
         if (sql.includes('"pucstop_coletas" c'))
-          return [{ id: '41', xp: coletaXp }];
+          return [{ id: '41', xp: coletaXp, combinacao }];
         if (sql.includes('"jaCreditado"')) return [{ jaCreditado }];
-        if (sql.includes(`'regraXpId'`)) return [{ total: usosDaRegra }];
+        if (sql.includes('AS total')) return [{ total: usosDaRegra }];
         return [];
       },
     } as unknown as QueryRunner;
     const regrasXp = {
-      configuracoesVigentes: async () => regras,
+      configuracoesVigentes: async (acoes: string[]) =>
+        regras.filter((r) => acoes.includes(r.acao)),
     } as unknown as ConstructorParameters<typeof MissoesService>[2];
     const s = new MissoesService(
       { options: { schema: 'feed' } } as unknown as DataSource,
@@ -744,30 +753,27 @@ describe('MissoesService.xpDaMissaoDePucStop', () => {
     ['a visita', VISITA, MISSAO],
     ['a missão', MISSAO, VISITA],
   ])(
-    'combinação declarada pela regra d%s soma os dois ganhos',
-    async (_c, acao, outra) => {
-      const { calcular } = servico(
-        [regra(acao, { combinavelCom: [outra] }), regra(outra)],
-        30,
-      );
+    'combinação d%s gravada na coleta soma os dois ganhos',
+    async (_c, acao) => {
+      const { calcular } = servico([], 30, { combinacao: regra(acao) });
       expect((await calcular(1)).xp).toBe(80);
     },
   );
 
-  it('o valor da regra MISSAO_PUCSTOPS substitui o XP da missão', async () => {
+  it('paga o XP publicado da missão mesmo com regra MISSAO_PUCSTOPS ativa (F25)', async () => {
     const { calcular } = servico([regra(MISSAO, { valorXp: 45 })], 30);
     expect(await calcular(1)).toMatchObject({
-      xp: 15,
-      xpConfigurado: 45,
+      xp: 50,
+      xpConfigurado: 80,
       regra: { regraId: 2 },
     });
   });
 
-  it('com combinação, paga o valor da regra uma vez só, sem duplicar', async () => {
+  it('com combinação, paga o XP da missão uma vez só, sem duplicar', async () => {
     const { calcular } = servico(
-      [regra(MISSAO, { valorXp: 45, combinavelCom: [VISITA] })],
+      [regra(MISSAO, { combinavelCom: [VISITA] })],
       30,
-      { jaCreditado: 45 },
+      { jaCreditado: 80, combinacao: regra(MISSAO) },
     );
     expect((await calcular(1)).xp).toBe(0);
   });
@@ -799,12 +805,31 @@ describe('MissoesService.xpDaMissaoDePucStop', () => {
         { usosDaRegra },
       );
       expect((await calcular(1)).xp).toBe(esperado);
-      const [, params] = consultas.find(([sql]) =>
-        sql.includes(`'regraXpId'`),
-      )!;
-      expect(params).toEqual([USUARIO, CICLO, '2']);
+      // Conta pela ação no ciclo (missões de PucStops), não pelo id da regra:
+      // trocar a regra geral pela do ciclo não zera o limite.
+      const [sql, params] = consultas.find(([s]) => s.includes('AS total'))!;
+      expect(sql).toContain('m."requisito" = $3');
+      expect(sql).not.toContain('regraXpId');
+      expect(params).toEqual([USUARIO, CICLO, 'PUCSTOPS']);
     },
   );
+
+  it('grava na evidência a regra de visita que autorizou somar', async () => {
+    const { calcular } = servico([], 30, { combinacao: regra(VISITA) });
+    expect(await calcular(1)).toMatchObject({
+      xp: 80,
+      regra: null,
+      combinacao: { acao: VISITA, regraId: 1, versao: 1 },
+    });
+  });
+
+  it('a consulta do que já foi pago inclui conclusões antigas sem coletaId', async () => {
+    const { calcular, consultas } = servico([], 30);
+    await calcular(1);
+    const [sql] = consultas.find(([s]) => s.includes('"jaCreditado"'))!;
+    expect(sql).toContain(`COALESCE(c."evidencia"->>'coletaId'`);
+    expect(sql).toContain('pc."coletado_em" <= c."criado_em"');
+  });
 
   it('desconta o que outra missão já creditou pela mesma coleta', async () => {
     const { calcular } = servico([], 30, { jaCreditado: 20 });

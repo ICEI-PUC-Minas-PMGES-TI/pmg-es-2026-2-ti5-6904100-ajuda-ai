@@ -2,8 +2,8 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { schemaUsuarios } from '../gamificacao/gamificacao.js';
 import { SCHEMA_MAPA, schemaPostgis, SRID } from '../mapa/postgis.js';
 
-export class LocalDoEncontro1795700000000 implements MigrationInterface {
-  name = 'LocalDoEncontro1795700000000';
+export class LocalDoEncontro1796800000000 implements MigrationInterface {
+  name = 'LocalDoEncontro1796800000000';
 
   async up(qr: QueryRunner): Promise<void> {
     const u = schemaUsuarios(qr.connection);

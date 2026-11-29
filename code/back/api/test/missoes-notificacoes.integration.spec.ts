@@ -52,10 +52,13 @@ import { CoordenacaoService } from '../src/coordenacao/coordenacao.service.js';
 import { FormularioEntity } from '../src/formularios/entities/formulario.entity.js';
 import { FormulariosService } from '../src/formularios/formularios.service.js';
 import { LIMITES } from '../src/gamificacao/economia.js';
+import { travarCarteira } from '../src/gamificacao/gamificacao.js';
+import { creditarGanho } from '../src/gamificacao/ganhos.js';
 import { MissoesAdminController } from '../src/gamificacao/missoes/missoes-admin.controller.js';
 import { MissoesAdminService } from '../src/gamificacao/missoes/missoes-admin.service.js';
 import { MissoesController } from '../src/gamificacao/missoes/missoes.controller.js';
 import {
+  chaveConclusao,
   COMENTARIO_MISSAO_MIN,
   MENSAGEM_MISSAO_MIN,
   RAIO_EVENTO_METROS,
@@ -108,9 +111,12 @@ const DIA = 24 * HORA;
 const iso = (ms: number) => new Date(ms).toISOString().replace('Z', '+00:00');
 
 const MIGRATIONS = Object.entries(
-  import.meta.glob<Record<string, unknown>>('../src/migrations/*.ts', {
-    eager: true,
-  }),
+  // Os `.spec.ts` ficam fora do glob, e não só do filtro: com `eager`, o
+  // import já registraria os testes deles dentro deste arquivo.
+  import.meta.glob<Record<string, unknown>>(
+    ['../src/migrations/*.ts', '!../src/migrations/*.spec.ts'],
+    { eager: true },
+  ),
 )
   .filter(([arquivo]) => !arquivo.endsWith('.spec.ts'))
   .flatMap(([, modulo]) =>
@@ -1943,8 +1949,6 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
       const regra = await regras.criar(
         {
           acao: 'VISITA_PUCSTOP',
-          valorXp: 10,
-          elegibilidade: 'todos',
           combinavelCom: ['MISSAO_PUCSTOPS'],
         },
         'coordenacao@pucminas.br',
@@ -1954,6 +1958,7 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
         const a = await novoAluno();
         const coleta = await coletar(a, totens.CANTINA).expect(201);
         expect(coleta.body.xpGanho).toBeGreaterThan(0);
+        await regras.definirAtivo(regra.id, false);
         const m = await criarMissao({
           titulo: 'Visite a Cantina com XP cumulativo',
           tipo: 'UNICA',
@@ -1963,15 +1968,107 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
         });
         const resultado = await concluir(a, m.id).expect(201);
         expect(resultado.body.xp).toBe(15);
+        const [evidencia] = (await ds.query(
+          `SELECT evidencia FROM gamificacao.missoes_conclusoes WHERE missao_id = $1 AND usuario_id = $2`,
+          [m.id, a.id],
+        )) as Array<{ evidencia: Record<string, unknown> }>;
+        expect(evidencia.evidencia).toMatchObject({
+          combinacaoRegraXpId: regra.id,
+          combinacaoRegraXpVersao: 1,
+          combinacaoAcao: 'VISITA_PUCSTOP',
+        });
       } finally {
         await regras.definirAtivo(regra.id, false);
       }
     });
 
-    it('regra MISSAO_PUCSTOPS ativa define valor e elegibilidade da missão', async () => {
+    it('ativar a combinação depois da coleta não muda o XP daquela visita', async () => {
+      const a = await novoAluno();
+      const m = await criarMissao({
+        titulo: 'Visita anterior à regra de combinação',
+        tipo: 'UNICA',
+        xp: 15,
+        requisito: 'PUCSTOPS',
+        alvoId: totens.CANTINA.id,
+      });
+      await coletar(a, totens.CANTINA).expect(201);
       const regras = new RegrasXpService(ds);
       const regra = await regras.criar(
-        { acao: 'MISSAO_PUCSTOPS', valorXp: 90, elegibilidade: 'padrinho' },
+        { acao: 'VISITA_PUCSTOP', combinavelCom: ['MISSAO_PUCSTOPS'] },
+        'coordenacao@pucminas.br',
+      );
+      await regras.definirAtivo(regra.id, true);
+      try {
+        expect((await itemDe(a, m.id))!.xpPrevisto).toBe(5);
+        expect((await concluir(a, m.id).expect(201)).body.xp).toBe(5);
+      } finally {
+        await regras.definirAtivo(regra.id, false);
+      }
+    });
+
+    it('conclusão antiga, sem coletaId, conta no que a mesma visita já pagou', async () => {
+      const a = await novoAluno();
+      const coleta = await coletar(a, totens.CANTINA).expect(201);
+      const antiga = await criarMissao({
+        titulo: 'Missão antiga da Cantina',
+        tipo: 'UNICA',
+        xp: 15 + coleta.body.xpGanho,
+        requisito: 'PUCSTOPS',
+        alvoId: totens.CANTINA.id,
+      });
+      // Conclusão no formato de antes da F25: crédito pelo mesmo caminho do
+      // código, mas a evidência sem a coleta (a tabela é só de inserção).
+      const qr = ds.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        await travarCarteira(qr, a.id);
+        const ganho = await creditarGanho(qr, {
+          usuarioId: a.id,
+          fonte: 'MISSAO',
+          xp: 15,
+          ciclo: CICLO,
+          referenciaTipo: 'MISSAO',
+          referenciaId: antiga.id,
+          descricao: 'Missão: Missão antiga da Cantina',
+          chaveIdempotencia: chaveConclusao(antiga.id, a.id, CICLO),
+        });
+        await qr.query(
+          `INSERT INTO gamificacao.missoes_conclusoes
+             (missao_id, usuario_id, ciclo, semana, xp_configurado, xp_creditado, movimentacao_id, evidencia)
+           VALUES ($1, $2, $3, NULL, $4, $5, $6, '{"atual": 1, "meta": 1}'::jsonb)`,
+          [
+            antiga.id,
+            a.id,
+            CICLO,
+            15 + coleta.body.xpGanho,
+            ganho.xp,
+            ganho.movimentacao?.movimentacaoId,
+          ],
+        );
+        await qr.commitTransaction();
+        expect(ganho.xp).toBe(15);
+      } finally {
+        if (qr.isTransactionActive) await qr.rollbackTransaction();
+        await qr.release();
+      }
+      const nova = await criarMissao({
+        titulo: 'Missão nova da mesma visita',
+        tipo: 'UNICA',
+        xp: 25 + coleta.body.xpGanho,
+        requisito: 'PUCSTOPS',
+        alvoId: totens.CANTINA.id,
+      });
+
+      expect((await itemDe(a, nova.id))!.xpPrevisto).toBe(10);
+      const segunda = await concluir(a, nova.id).expect(201);
+      expect(segunda.body.xp).toBe(10);
+    });
+
+    it('regra MISSAO_PUCSTOPS define a elegibilidade e a missão paga o XP publicado', async () => {
+      const regras = new RegrasXpService(ds);
+      const regra = await regras.criar(
+        { acao: 'MISSAO_PUCSTOPS', elegibilidade: 'padrinho' },
         'coordenacao@pucminas.br',
       );
       await regras.definirAtivo(regra.id, true);
@@ -1979,7 +2076,7 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
         const m = await criarMissao({
           titulo: 'Colete o Teatro com regra de missão',
           tipo: 'UNICA',
-          xp: 15,
+          xp: 90,
           requisito: 'PUCSTOPS',
           alvoId: totens.TEATRO.id,
         });
@@ -2030,13 +2127,54 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
       }
     });
 
+    it('trocar a regra geral pela do ciclo não reinicia o limite de missões', async () => {
+      const regras = new RegrasXpService(ds);
+      const limite = { acao: 'MISSAO_PUCSTOPS', limiteRepeticoes: 1 };
+      const geral = await regras.criar(limite, 'coordenacao@pucminas.br');
+      await regras.definirAtivo(geral.id, true);
+      let doCiclo: { id: number } | undefined;
+      try {
+        const a = await novoAluno();
+        for (const totem of [totens.BIBLIOTECA, totens.PREDIO24])
+          await coletar(a, totem).expect(201);
+        const missoes = [];
+        for (const [n, totem] of [
+          totens.BIBLIOTECA,
+          totens.PREDIO24,
+        ].entries()) {
+          missoes.push(
+            await criarMissao({
+              titulo: `Colete o totem ${n + 1} trocando a regra`,
+              tipo: 'UNICA',
+              xp: 90,
+              requisito: 'PUCSTOPS',
+              alvoId: totem.id,
+            }),
+          );
+        }
+        const sobGeral = await concluir(a, missoes[0].id).expect(201);
+        expect(sobGeral.body.xp).toBeGreaterThan(0);
+
+        await regras.definirAtivo(geral.id, false);
+        doCiclo = await regras.criar(
+          { ...limite, programa: CICLO },
+          'coordenacao@pucminas.br',
+        );
+        await regras.definirAtivo(doCiclo.id, true);
+        expect((await itemDe(a, missoes[1].id))!.xpPrevisto).toBe(0);
+        const sobCiclo = await concluir(a, missoes[1].id).expect(201);
+        expect(sobCiclo.body.xp).toBe(0);
+      } finally {
+        await regras.definirAtivo(geral.id, false);
+        if (doCiclo) await regras.definirAtivo(doCiclo.id, false);
+      }
+    });
+
     it('limite da regra MISSAO_PUCSTOPS vale com conclusões simultâneas e sem XP duplicado', async () => {
       const regras = new RegrasXpService(ds);
       const missao = await regras.criar(
         {
           acao: 'MISSAO_PUCSTOPS',
-          valorXp: 90,
-          elegibilidade: 'todos',
           limiteRepeticoes: 1,
           combinavelCom: ['VISITA_PUCSTOP'],
         },
@@ -2055,7 +2193,7 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
             await criarMissao({
               titulo: `Colete o totem ${n + 1} com limite`,
               tipo: 'UNICA',
-              xp: 15,
+              xp: 90,
               requisito: 'PUCSTOPS',
               alvoId: totem.id,
             }),

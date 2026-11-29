@@ -3,8 +3,8 @@ import { SCHEMA_GAMIFICACAO } from '../gamificacao/gamificacao.js';
 
 const g = `"${SCHEMA_GAMIFICACAO}"`;
 
-export class RegrasXp1795300000000 implements MigrationInterface {
-  name = 'RegrasXp1795300000000';
+export class RegrasXp1796500000000 implements MigrationInterface {
+  name = 'RegrasXp1796500000000';
 
   async up(qr: QueryRunner): Promise<void> {
     await qr.query(`

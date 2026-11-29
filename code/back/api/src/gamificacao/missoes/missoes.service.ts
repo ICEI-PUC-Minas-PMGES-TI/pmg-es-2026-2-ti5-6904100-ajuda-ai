@@ -69,6 +69,25 @@ const ACAO_DA_MISSAO: Record<string, string> = {
   PUCSTOPS: 'MISSAO_PUCSTOPS',
 };
 
+const REQUISITO_DA_ACAO: Record<string, string> = Object.fromEntries(
+  Object.entries(ACAO_DA_MISSAO).map(([requisito, acao]) => [acao, requisito]),
+);
+
+type CombinacaoXp = Pick<RegraVigente, 'regraId' | 'versao' | 'acao'>;
+
+/** Regra que autorizou somar visita/encontro e missão, para a evidência. */
+function evidenciaDaCombinacao(
+  combinacao: CombinacaoXp | null,
+): Record<string, unknown> {
+  return combinacao
+    ? {
+        combinacaoRegraXpId: combinacao.regraId,
+        combinacaoRegraXpVersao: combinacao.versao,
+        combinacaoAcao: combinacao.acao,
+      }
+    : {};
+}
+
 function acaoDaMissao(requisito: string | null): string | null {
   return (requisito && ACAO_DA_MISSAO[requisito]) ?? null;
 }
@@ -247,7 +266,7 @@ export class MissoesService {
           `ORDER BY m."fim" ASC NULLS LAST, m."criado_em" DESC`,
         [usuarioId, email, semana, ciclo],
       ) as Promise<LinhaMissaoAluno[]>,
-      usoDoCiclo(this.dataSource, usuarioId, ciclo),
+      usoDoCiclo(this.dataSource, usuarioId, ciclo, semana),
     ]);
     const acoesPendentes = [
       ...new Set(
@@ -302,8 +321,8 @@ export class MissoesService {
       const concluida = l.conclusao_id !== null;
       const deEncontro = l.requisito === 'ENCONTRO';
       const acao = acaoDaMissao(l.requisito);
-      const regra = regrasDaMissao.find((r) => r.acao === acao);
-      const xp = acao ? (l.xp_configurado ?? regra?.valorXp ?? l.xp) : l.xp;
+      // Recompensa da versão publicada (F25): a regra não muda o valor.
+      const xp = acao ? (l.xp_configurado ?? l.xp) : l.xp;
       const previsto =
         concluida || (acao !== null && bloqueadas.has(acao))
           ? 0
@@ -414,21 +433,27 @@ export class MissoesService {
     encontroId: string,
     ciclo: string,
     papel: NonNullable<AcessoMissoes['papel']>,
+    agora = new Date(),
   ): Promise<MissaoDeEncontro[]> {
-    const semana = semanaDe(new Date());
+    const semana = semanaDe(agora);
     const publico = sqlMissaoAlcancavel('m', {
       podePublicar: false,
       temPar: true,
       papel,
     });
+    // A missão só entra se este encontro contou para ela: o corte é o
+    // momento em que a presença deste aluno contou (contabilizada_em), o
+    // mesmo que a janela do progresso usa (requisitos.ts). Quem confirma
+    // depois da realização, já na semana seguinte, cumpre a semanal nova.
     return (await qr.query(
       `SELECT m."id", m."titulo", m."tipo", m."xp", m."quantidade", m."ciclo",
         CASE WHEN m."tipo" = 'SEMANAL' THEN $3::text END AS "semana"
        FROM ${g}."missoes" m
-       JOIN ${this.u}."encontro_realizacoes" r ON r."encontro_id" = $5
+       JOIN ${this.u}."encontro_presencas" minha ON minha."encontro_id" = $5
+         AND minha."usuario_id" = $1 AND minha."contabilizada_em" IS NOT NULL
        WHERE m."ciclo" = $4 AND m."requisito" = 'ENCONTRO'
          AND ${sqlMissaoVisivel('m')} AND ${publico}
-         AND r."realizado_em" >= GREATEST(m."inicio", m."publicada_em",
+         AND minha."contabilizada_em" >= GREATEST(m."inicio", m."publicada_em",
            CASE WHEN m."tipo" = 'SEMANAL' THEN $3::date::timestamp AT TIME ZONE 'America/Sao_Paulo' END)
          AND (${sqlProgresso('m', this.u)}) >= m."quantidade"
          AND NOT EXISTS (
@@ -447,14 +472,23 @@ export class MissoesService {
     usuarioId: number,
     encontroId: string,
     missoes: readonly MissaoDeEncontro[],
-    recompensar: boolean,
+    maxRecompensas: number,
     regra: RegraVigente | null,
-  ): Promise<void> {
-    for (const [indice, missao] of missoes.entries()) {
+    combinacao: RegraVigente | null = null,
+  ): Promise<{ xp: number; moedas: number } | null> {
+    let xp = 0;
+    let moedas = 0;
+    let pagas = 0;
+    for (const missao of missoes) {
       const ganho =
-        recompensar && indice === 0
+        pagas < maxRecompensas
           ? await this.creditarMissao(qr, usuarioId, missao, missao.semana)
           : null;
+      if (ganho && ganho.xp > 0) {
+        pagas++;
+        xp += ganho.xp;
+        moedas += ganho.moedas;
+      }
       await this.registrarConclusao(
         qr,
         usuarioId,
@@ -470,9 +504,11 @@ export class MissoesService {
             regraXpId: regra.regraId,
             regraXpVersao: regra.versao,
           }),
+          ...evidenciaDaCombinacao(combinacao),
         },
       );
     }
+    return xp > 0 ? { xp, moedas } : null;
   }
 
   private async regraPermite(
@@ -484,23 +520,38 @@ export class MissoesService {
   ): Promise<boolean> {
     return (
       (regra.elegibilidade === 'todos' || regra.elegibilidade === papel) &&
-      (await this.dentroDoLimiteDaRegra(executor, usuarioId, ciclo, regra))
+      (await this.repeticoesDisponiveisDaRegra(
+        executor,
+        usuarioId,
+        ciclo,
+        regra,
+      )) > 0
     );
   }
 
-  async dentroDoLimiteDaRegra(
+  async repeticoesDisponiveisDaRegra(
     executor: Pick<DataSource, 'query'>,
     usuarioId: number,
     ciclo: string,
     regra: RegraVigente,
-  ): Promise<boolean> {
-    if (regra.limiteRepeticoes === null) return true;
-    const [{ total }] = (await executor.query(
-      `SELECT count(*)::int AS total FROM ${g}."missoes_conclusoes"
-       WHERE "usuario_id" = $1 AND "ciclo" = $2 AND "evidencia"->>'regraXpId' = $3 AND "xp_creditado" > 0`,
-      [usuarioId, ciclo, String(regra.regraId)],
-    )) as Array<{ total: number }>;
-    return total < regra.limiteRepeticoes;
+  ): Promise<number> {
+    if (regra.limiteRepeticoes === null) return Infinity;
+    // O limite é da ação no ciclo, não da regra: trocar a regra geral pela
+    // do ciclo (ou vice-versa) não zera a contagem de recompensas já pagas.
+    const requisito = REQUISITO_DA_ACAO[regra.acao];
+    const [{ total }] = (await (requisito
+      ? executor.query(
+          `SELECT count(*)::int AS total FROM ${g}."missoes_conclusoes" c
+           JOIN ${g}."missoes" m ON m."id" = c."missao_id"
+           WHERE c."usuario_id" = $1 AND c."ciclo" = $2 AND m."requisito" = $3 AND c."xp_creditado" > 0`,
+          [usuarioId, ciclo, requisito],
+        )
+      : executor.query(
+          `SELECT count(*)::int AS total FROM ${g}."missoes_conclusoes"
+           WHERE "usuario_id" = $1 AND "ciclo" = $2 AND "evidencia"->>'regraXpId' = $3 AND "xp_creditado" > 0`,
+          [usuarioId, ciclo, String(regra.regraId)],
+        ))) as Array<{ total: number }>;
+    return Math.max(0, regra.limiteRepeticoes - total);
   }
 
   private async xpDaMissaoDePucStop(
@@ -514,40 +565,53 @@ export class MissoesService {
     xpConfigurado: number;
     coletaId: string;
     regra: RegraVigente | null;
+    combinacao: CombinacaoXp | null;
   }> {
     const [coleta] = (await qr.query(
-      `SELECT c."id"::text AS id, c."xp" FROM ${g}."pucstop_coletas" c
+      `SELECT c."id"::text AS id, c."xp", c."combinacao_xp" AS combinacao FROM ${g}."pucstop_coletas" c
        JOIN ${g}."missoes" m ON m."id" = $2 AND c."ciclo" = m."ciclo"
        WHERE c."usuario_id" = $1 AND (m."pucstops" IS NULL OR c."pucstop_id" = ANY(m."pucstops"))
        ORDER BY c."coletado_em", c."id" LIMIT 1 OFFSET $3`,
       [usuarioId, missao.id, meta - 1],
-    )) as Array<{ id: string; xp: number }>;
-    const acoes = ['VISITA_PUCSTOP', 'MISSAO_PUCSTOPS'] as const;
-    const regras = await this.regrasXp.configuracoesVigentes(
-      acoes,
+    )) as Array<{ id: string; xp: number; combinacao: CombinacaoXp | null }>;
+    const [regra] = await this.regrasXp.configuracoesVigentes(
+      ['MISSAO_PUCSTOPS'],
       qr,
       missao.ciclo,
     );
-    const combina = regras.some((r) =>
-      r.combinavelCom.includes(r.acao === acoes[0] ? acoes[1] : acoes[0]),
-    );
+    const { combinacao } = coleta;
+    // XP já pago por missões baseadas nesta mesma visita. Conclusões de antes
+    // da F25 não gravaram coletaId: a visita delas é refeita pela mesma regra
+    // (a meta-ésima coleta do roteiro até o momento da conclusão).
     const [{ jaCreditado }] = (await qr.query(
-      `SELECT COALESCE(sum("xp_creditado"), 0)::int AS "jaCreditado" FROM ${g}."missoes_conclusoes"
-       WHERE "usuario_id" = $1 AND "ciclo" = $2 AND "evidencia"->>'coletaId' = $3`,
+      `SELECT COALESCE(sum(c."xp_creditado"), 0)::int AS "jaCreditado"
+       FROM ${g}."missoes_conclusoes" c JOIN ${g}."missoes" mc ON mc."id" = c."missao_id"
+       WHERE c."usuario_id" = $1 AND c."ciclo" = $2 AND mc."requisito" = 'PUCSTOPS'
+         AND COALESCE(c."evidencia"->>'coletaId', (
+           SELECT pc."id"::text FROM ${g}."pucstop_coletas" pc
+           WHERE pc."usuario_id" = c."usuario_id" AND pc."ciclo" = c."ciclo"
+             AND (mc."pucstops" IS NULL OR pc."pucstop_id" = ANY(mc."pucstops"))
+             AND pc."coletado_em" <= c."criado_em"
+           ORDER BY pc."coletado_em", pc."id"
+           LIMIT 1 OFFSET GREATEST(COALESCE((c."evidencia"->>'meta')::int, mc."quantidade", 1), 1) - 1
+         )) = $3`,
       [usuarioId, missao.ciclo, coleta.id],
     )) as Array<{ jaCreditado: number }>;
-    const regra = regras.find((r) => r.acao === acoes[1]) ?? null;
-    const xpConfigurado = regra?.valorXp ?? missao.xp;
+    const xpConfigurado = missao.xp;
     const permitida =
       !regra ||
       (await this.regraPermite(qr, usuarioId, missao.ciclo, regra, papel));
     return {
       xp: permitida
-        ? Math.max(0, xpConfigurado - (combina ? 0 : coleta.xp) - jaCreditado)
+        ? Math.max(
+            0,
+            xpConfigurado - (combinacao ? 0 : coleta.xp) - jaCreditado,
+          )
         : 0,
       xpConfigurado,
       coletaId: coleta.id,
-      regra,
+      regra: regra ?? null,
+      combinacao,
     };
   }
 
@@ -562,6 +626,7 @@ export class MissoesService {
       fonte: 'MISSAO',
       xp: missao.xp,
       recorrenteSemanal: semana !== null,
+      ...(semana !== null && { semana }),
       ciclo: missao.ciclo,
       referenciaTipo: semana ? 'MISSAO_SEMANAL' : 'MISSAO',
       referenciaId: missao.id,
@@ -749,6 +814,10 @@ export class MissoesService {
             evidencia.regraXpId = recompensa.regra.regraId;
             evidencia.regraXpVersao = recompensa.regra.versao;
           }
+          Object.assign(
+            evidencia,
+            evidenciaDaCombinacao(recompensa.combinacao),
+          );
         }
       }
 

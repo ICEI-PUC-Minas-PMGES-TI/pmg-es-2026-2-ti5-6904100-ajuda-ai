@@ -68,10 +68,15 @@ export function sqlProgresso(m: string, u: string): string {
     `WHERE lower(pa."usuario_id") = $2 AND pa."programa" = ${m}."ciclo" AND char_length(btrim(x."texto")) >= ${MENSAGEM_MISSAO_MIN} ` +
     `AND ${janela(m, 'x."criada_em"')}) ` +
     `WHEN 'ENCONTRO' THEN (SELECT count(DISTINCT r."encontro_id") FROM ${u}."encontro_realizacoes" r ` +
+    // Só presença que contou na realização: quem perdeu a elegibilidade
+    // antes de o encontro ser validado não soma para a missão. A janela usa
+    // o momento em que a presença do aluno contou, e não o da realização:
+    // quem confirma depois (ainda no check-in) pode cair na semana seguinte.
     `JOIN ${u}."encontro_presencas" pr ON pr."encontro_id" = r."encontro_id" AND pr."usuario_id" = $1 ` +
+    `AND pr."contabilizada_em" IS NOT NULL ` +
     `JOIN ${u}."encontros" e ON e."id" = r."encontro_id" ` +
     `WHERE e."programa" = ${m}."ciclo" ` +
-    `AND ${janela(m, 'r."realizado_em"')}) ` +
+    `AND ${janela(m, 'pr."contabilizada_em"')}) ` +
     `ELSE 0 END`
   );
 }

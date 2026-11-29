@@ -1,8 +1,8 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { schemaUsuarios } from '../gamificacao/gamificacao.js';
 
-export class HistoricoDosEncontros1795800000000 implements MigrationInterface {
-  name = 'HistoricoDosEncontros1795800000000';
+export class HistoricoDosEncontros1796900000000 implements MigrationInterface {
+  name = 'HistoricoDosEncontros1796900000000';
 
   async up(qr: QueryRunner): Promise<void> {
     const u = schemaUsuarios(qr.connection);

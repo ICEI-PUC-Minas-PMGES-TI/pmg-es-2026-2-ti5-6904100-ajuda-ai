@@ -5,34 +5,51 @@ import {
   type MovimentacaoRegistrada,
   SCHEMA_GAMIFICACAO,
 } from './gamificacao.js';
+import { semanaDe } from './missoes/missoes.js';
 
 const g = `"${SCHEMA_GAMIFICACAO}"`;
 
 /** Origem de um ganho de atividade (decide qual teto se aplica). */
-export type FonteGanho = 'TOTEM' | 'MISSAO' | 'ENCONTRO';
+export type FonteGanho = 'TOTEM' | 'MISSAO' | 'CONQUISTA' | 'ENCONTRO';
 
-/** XP de atividades: totens e missões (ajustes e resgates ficam de fora). */
-const TIPOS_ATIVIDADE = `('PUCSTOP_CLAIM', 'MISSAO')`;
+/**
+ * XP de atividades: totens, missões e conquistas (ajustes e resgates ficam
+ * de fora). A conquista entra no teto geral do ciclo como as outras.
+ */
+const TIPOS_ATIVIDADE = `('PUCSTOP_CLAIM', 'MISSAO', 'CONQUISTA')`;
 const efeitoXp = `COALESCE(mv."xp_quantidade", CASE WHEN mv."tipo" = 'RECOMPENSA' THEN 0 ELSE mv."quantidade" END)`;
+
+const TIPO_DA_FONTE = {
+  TOTEM: 'PUCSTOP_CLAIM',
+  MISSAO: 'MISSAO',
+  CONQUISTA: 'CONQUISTA',
+  ENCONTRO: 'MISSAO',
+} as const satisfies Record<FonteGanho, string>;
 
 export interface UsoDoCiclo {
   ciclo: string;
   /** XP de totens creditado neste ciclo. */
   totens: number;
-  /** XP de todas as atividades creditado neste ciclo. */
+  /** XP de todas as atividades (totens, missões, conquistas) creditado neste ciclo. */
   geral: number;
-  /** XP de missões recorrentes nesta semana (Brasília). */
+  /** XP de missões recorrentes na semana (Brasília). */
   missoesSemana: number;
 }
 
 /**
  * Quanto o usuário já ganhou no ciclo (e na semana). Linhas antigas sem
  * `ciclo` contam pelo semestre da data, em Brasília.
+ *
+ * A semana é a mesma que a conclusão grava: a movimentação de missão semanal
+ * leva essa semana no fim da chave de idempotência (`chaveConclusao`, período
+ * AAAA-MM-DD). Antes o corte vinha do `now()` do banco: na virada da semana,
+ * o teto podia olhar uma semana e a conclusão ser registrada na outra.
  */
 export async function usoDoCiclo(
   executor: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
   usuarioId: number,
   ciclo: string,
+  semana: string = semanaDe(new Date()),
 ): Promise<UsoDoCiclo> {
   const [linha] = (await executor.query(
     `SELECT ` +
@@ -41,8 +58,8 @@ export async function usoDoCiclo(
       `AND mv."tipo" IN ${TIPOS_ATIVIDADE} AND COALESCE(mv."ciclo", ${sqlCicloDe('mv."criado_em"')}) = $2) AS geral, ` +
       `(SELECT COALESCE(sum(${efeitoXp}), 0)::int FROM ${g}."xp_movimentacoes" mv WHERE mv."usuario_id" = $1 ` +
       `AND mv."tipo" = 'MISSAO' AND mv."referencia_tipo" = 'MISSAO_SEMANAL' ` +
-      `AND mv."criado_em" >= (date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')) AS semana`,
-    [usuarioId, ciclo],
+      `AND right(mv."chave_idempotencia", 11) = ':' || $3) AS semana`,
+    [usuarioId, ciclo, semana],
   )) as Array<{ totens: number; geral: number; semana: number }>;
   return {
     ciclo,
@@ -59,6 +76,8 @@ export interface GanhoSolicitado {
   xp: number;
   /** Missão recorrente semanal: também consome o teto semanal. */
   recorrenteSemanal?: boolean;
+  /** Semana (segunda-feira, AAAA-MM-DD) gravada na conclusão semanal. */
+  semana?: string;
   ciclo: string;
   referenciaTipo: string;
   referenciaId: string;
@@ -100,7 +119,15 @@ export async function creditarGanho(
   if (pedido.fonte === 'MISSAO' && pedido.xp > LIMITES.porMissao) {
     throw new Error(`Missão limitada a ${LIMITES.porMissao} XP.`);
   }
-  const uso = await usoDoCiclo(qr, pedido.usuarioId, pedido.ciclo);
+  if (pedido.fonte === 'CONQUISTA' && pedido.xp > LIMITES.porConquista) {
+    throw new Error(`Conquista limitada a ${LIMITES.porConquista} XP.`);
+  }
+  const uso = await usoDoCiclo(
+    qr,
+    pedido.usuarioId,
+    pedido.ciclo,
+    pedido.semana,
+  );
   const restantes: Array<[GanhoCreditado['teto'], number]> = [
     ['ciclo', LIMITES.geralPorCiclo - uso.geral],
   ];
@@ -134,7 +161,7 @@ export async function creditarGanho(
     quantidade: moedas,
     xp,
     ciclo: pedido.ciclo,
-    tipo: pedido.fonte === 'TOTEM' ? 'PUCSTOP_CLAIM' : 'MISSAO',
+    tipo: TIPO_DA_FONTE[pedido.fonte],
     referenciaTipo: pedido.referenciaTipo,
     referenciaId: pedido.referenciaId,
     descricao: pedido.descricao,

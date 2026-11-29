@@ -15,7 +15,13 @@ import {
 } from '../gamificacao.js';
 import { ParticipacoesService } from '../../participacoes/participacoes.service.js';
 import type { AtualizarRegraXpDto, CriarRegraXpDto } from './regras-xp.dto.js';
-import type { ElegibilidadeXp, RegraXpEntity } from './regras-xp.entity.js';
+import {
+  ACOES_XP,
+  type AcaoXp,
+  CAMPOS_DA_ACAO,
+  type ElegibilidadeXp,
+  type RegraXpEntity,
+} from './regras-xp.entity.js';
 
 const REGRAS = `"${SCHEMA_GAMIFICACAO}"."regras_xp"`;
 const VERSOES = `"${SCHEMA_GAMIFICACAO}"."regras_xp_versoes"`;
@@ -29,7 +35,7 @@ interface LinhaVersao {
   id: number;
   regra_id: number;
   versao: number;
-  valor_xp: number;
+  valor_xp: number | null;
   elegibilidade: ElegibilidadeXp;
   limite_repeticoes: number | null;
   combinavel_com: string[];
@@ -53,7 +59,7 @@ interface Consulta {
 interface ValorVigente {
   regraId: number;
   versao: number;
-  valorXp: number;
+  valorXp: number | null;
   elegibilidade: ElegibilidadeXp;
 }
 
@@ -92,11 +98,108 @@ export function tetoDaAcao(acao: string): number {
   return acao.startsWith('MISSAO_') ? LIMITES.porMissao : LIMITES.geralPorCiclo;
 }
 
-function validarValor(acao: string, valorXp: number): void {
-  const teto = tetoDaAcao(acao);
-  if (valorXp > teto) {
-    throw new BadRequestException([`valorXp não pode ser maior que ${teto}`]);
+interface VersaoNormalizada {
+  valorXp: number | null;
+  elegibilidade: ElegibilidadeXp;
+  limiteRepeticoes: number | null;
+  combinavelCom: string[];
+}
+
+type VersaoAtual = Pick<
+  LinhaVersao,
+  'valor_xp' | 'elegibilidade' | 'limite_repeticoes' | 'combinavel_com'
+>;
+
+const SEM_VALOR: Record<string, string> = {
+  MISSAO_ENCONTRO: 'a missão paga o XP com que foi publicada',
+  MISSAO_PUCSTOPS: 'a missão paga o XP com que foi publicada',
+  VISITA_PUCSTOP: 'cada PucStop paga o próprio XP',
+};
+
+function exigirAcaoSuportada(acao: string): AcaoXp {
+  const suportada = ACOES_XP.find((item) => item === acao);
+  if (!suportada) {
+    throw new BadRequestException({
+      statusCode: 400,
+      message: 'A ação desta regra de XP não é suportada.',
+      motivo: 'acao-nao-suportada',
+    });
   }
+  return suportada;
+}
+
+/**
+ * Recusa o que o pedido traz e o cálculo da ação não usa: um campo ignorado
+ * em silêncio faria a coordenação achar que configurou algo que não vale.
+ */
+function validarEnvio(acao: AcaoXp, dados: AtualizarRegraXpDto): void {
+  const campos = CAMPOS_DA_ACAO[acao];
+  const erros: string[] = [];
+  const valorXp = dados.valorXp ?? null;
+  if (!campos.valor && valorXp !== null) {
+    erros.push(`${acao} não usa valorXp: ${SEM_VALOR[acao]}`);
+  }
+  if (valorXp !== null && valorXp > tetoDaAcao(acao)) {
+    erros.push(`valorXp não pode ser maior que ${tetoDaAcao(acao)}`);
+  }
+  if (
+    !campos.elegibilidadeELimite &&
+    ((dados.elegibilidade ?? 'todos') !== 'todos' ||
+      (dados.limiteRepeticoes ?? null) !== null)
+  ) {
+    erros.push(
+      `${acao} só configura a combinação com outras ações: sem elegibilidade nem limite de repetições`,
+    );
+  }
+  const semEfeito = (dados.combinavelCom ?? []).filter(
+    (outra) => outra !== campos.combinaCom,
+  );
+  if (semEfeito.length) {
+    erros.push(
+      `${acao} só combina com ${campos.combinaCom}: a combinação com ${semEfeito.join(', ')} não é consultada`,
+    );
+  }
+  if (erros.length) throw new BadRequestException(erros);
+}
+
+/**
+ * Monta a nova versão. Campo omitido na edição copia o da versão atual, mas
+ * só o que a ação usa: valor de missão ou de visita, elegibilidade e limite
+ * da visita e combinações que o cálculo não consulta ficam de fora (podem ter
+ * sido gravados antes dessas regras e nunca tiveram efeito). O histórico
+ * continua com as versões antigas.
+ */
+function mesclarVersao(
+  acao: AcaoXp,
+  dados: AtualizarRegraXpDto,
+  atual: VersaoAtual | null,
+): VersaoNormalizada {
+  const campos = CAMPOS_DA_ACAO[acao];
+  const valorXp = campos.valor
+    ? dados.valorXp !== undefined
+      ? dados.valorXp
+      : (atual?.valor_xp ?? null)
+    : null;
+  if (campos.valor && valorXp === null) {
+    throw new BadRequestException([`valorXp é obrigatório para ${acao}`]);
+  }
+  const usaElegibilidade = campos.elegibilidadeELimite;
+  return {
+    valorXp,
+    elegibilidade: usaElegibilidade
+      ? (dados.elegibilidade ?? atual?.elegibilidade ?? 'todos')
+      : 'todos',
+    limiteRepeticoes: usaElegibilidade
+      ? dados.limiteRepeticoes !== undefined
+        ? dados.limiteRepeticoes
+        : (atual?.limite_repeticoes ?? null)
+      : null,
+    combinavelCom:
+      dados.combinavelCom ??
+      (atual?.combinavel_com ?? []).filter(
+        (outra) => outra === campos.combinaCom,
+      ),
+  };
 }
 
 function exigirId(id: number): void {
@@ -127,7 +230,9 @@ export class RegrasXpService {
   }
 
   async criar(dados: CriarRegraXpDto, criadoPor: string) {
-    validarValor(dados.acao, dados.valorXp);
+    const acao = exigirAcaoSuportada(dados.acao);
+    validarEnvio(acao, dados);
+    const versao = mesclarVersao(acao, dados, null);
     const programa = dados.programa ?? null;
     try {
       return await this.dataSource.transaction(async (manager) => {
@@ -135,7 +240,7 @@ export class RegrasXpService {
         const [existente] = (await manager.query(
           `SELECT "id", "ativo", "versao_atual" FROM ${REGRAS}
             WHERE "acao" = $1 AND "programa" IS NOT DISTINCT FROM $2 FOR UPDATE`,
-          [dados.acao, programa],
+          [acao, programa],
         )) as Array<{ id: number; ativo: boolean; versao_atual: number }>;
         if (existente?.ativo) throw acaoDuplicada();
         if (existente) {
@@ -143,7 +248,7 @@ export class RegrasXpService {
             manager,
             existente.id,
             existente.versao_atual + 1,
-            dados,
+            versao,
             criadoPor,
           );
           return this.detalheComManager(manager, existente.id);
@@ -151,9 +256,9 @@ export class RegrasXpService {
 
         const [{ id }] = (await manager.query(
           `INSERT INTO ${REGRAS} ("acao", "programa", "ativo", "criado_por") VALUES ($1, $2, false, $3) RETURNING "id"`,
-          [dados.acao, programa, criadoPor],
+          [acao, programa, criadoPor],
         )) as Array<{ id: number }>;
-        await this.inserirVersao(manager, id, 1, dados, criadoPor);
+        await this.inserirVersao(manager, id, 1, versao, criadoPor);
         return this.detalheComManager(manager, id);
       });
     } catch (erro) {
@@ -167,24 +272,18 @@ export class RegrasXpService {
     exigirId(id);
     return this.dataSource.transaction(async (manager) => {
       const regra = await this.travarRegra(manager, id);
-      validarValor(regra.acao, dados.valorXp);
+      const acao = exigirAcaoSuportada(regra.acao);
+      validarEnvio(acao, dados);
       const [atual] = (await manager.query(
-        `SELECT "limite_repeticoes", "combinavel_com" FROM ${VERSOES}
-          WHERE "regra_id" = $1 AND "versao" = $2`,
+        `SELECT "valor_xp", "elegibilidade", "limite_repeticoes", "combinavel_com"
+          FROM ${VERSOES} WHERE "regra_id" = $1 AND "versao" = $2`,
         [id, regra.versao_atual],
-      )) as Array<Pick<LinhaVersao, 'limite_repeticoes' | 'combinavel_com'>>;
+      )) as VersaoAtual[];
       await this.inserirVersao(
         manager,
         id,
         regra.versao_atual + 1,
-        {
-          ...dados,
-          limiteRepeticoes:
-            dados.limiteRepeticoes === undefined
-              ? atual.limite_repeticoes
-              : dados.limiteRepeticoes,
-          combinavelCom: dados.combinavelCom ?? atual.combinavel_com,
-        },
+        mesclarVersao(acao, dados, atual ?? null),
         criadoPor,
       );
       return this.detalheComManager(manager, id);
@@ -194,7 +293,8 @@ export class RegrasXpService {
   async definirAtivo(id: number, ativo: boolean) {
     exigirId(id);
     return this.dataSource.transaction(async (manager) => {
-      await this.travarRegra(manager, id);
+      const regra = await this.travarRegra(manager, id);
+      if (ativo) exigirAcaoSuportada(regra.acao);
       await manager.query(
         `UPDATE ${REGRAS} SET "ativo" = $2, "atualizado_em" = now() WHERE "id" = $1`,
         [id, ativo],
@@ -229,7 +329,9 @@ export class RegrasXpService {
   ): Promise<GanhoDoEvento[]> {
     if (!acoes.length) return [];
     const regras = await this.regrasVigentes(acoes, programa);
-    regras.sort((a, b) => b.valorXp - a.valorXp || a.regraId - b.regraId);
+    regras.sort(
+      (a, b) => (b.valorXp ?? 0) - (a.valorXp ?? 0) || a.regraId - b.regraId,
+    );
     const selecionadas: RegraVigente[] = [];
     for (const regra of regras) {
       const combina = selecionadas.every(
@@ -320,7 +422,7 @@ export class RegrasXpService {
     manager: EntityManager,
     regraId: number,
     versao: number,
-    dados: AtualizarRegraXpDto,
+    dados: VersaoNormalizada,
     criadoPor: string,
   ): Promise<void> {
     await manager.query(
@@ -332,8 +434,8 @@ export class RegrasXpService {
         versao,
         dados.valorXp,
         dados.elegibilidade,
-        dados.limiteRepeticoes ?? null,
-        JSON.stringify(dados.combinavelCom ?? []),
+        dados.limiteRepeticoes,
+        JSON.stringify(dados.combinavelCom),
         criadoPor,
       ],
     );

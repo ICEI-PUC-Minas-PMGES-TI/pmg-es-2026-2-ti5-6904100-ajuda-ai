@@ -19,6 +19,7 @@ import {
   travarCarteira,
 } from '../gamificacao.js';
 import { creditarGanho } from '../ganhos.js';
+import { RegrasXpService } from '../regras-xp/regras-xp.service.js';
 import type {
   ColetaPucStopDto,
   ColetarPucStopDto,
@@ -75,6 +76,9 @@ export class PucStopsService {
   constructor(
     private readonly dataSource: DataSource,
     @Optional() private readonly notificacoes?: NotificacoesService,
+    private readonly regrasXp: RegrasXpService = new RegrasXpService(
+      dataSource,
+    ),
   ) {}
 
   private schemaGeo(): Promise<string> {
@@ -226,6 +230,16 @@ export class PucStopsService {
         [usuarioId],
       )) as Array<{ xp_acumulado: number }>;
 
+      const acoes = ['VISITA_PUCSTOP', 'MISSAO_PUCSTOPS'] as const;
+      const regras = await this.regrasXp.configuracoesVigentes(
+        acoes,
+        qr,
+        ciclo,
+      );
+      const combinacao = regras.find((r) =>
+        r.combinavelCom.includes(r.acao === acoes[0] ? acoes[1] : acoes[0]),
+      );
+
       const ganho = await creditarGanho(qr, {
         usuarioId,
         fonte: 'TOTEM',
@@ -237,8 +251,8 @@ export class PucStopsService {
         chaveIdempotencia: `pucstop:${p.id}:usuario:${usuarioId}:ciclo:${ciclo}`,
       });
       const [coleta] = (await qr.query(
-        `INSERT INTO ${g}."pucstop_coletas" ("usuario_id", "pucstop_id", "movimentacao_id", "xp", "xp_configurado", "ciclo") ` +
-          `VALUES ($1, $2, $3, $4, $5, $6) RETURNING "coletado_em"`,
+        `INSERT INTO ${g}."pucstop_coletas" ("usuario_id", "pucstop_id", "movimentacao_id", "xp", "xp_configurado", "ciclo", "combinacao_xp") ` +
+          `VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING "coletado_em"`,
         [
           usuarioId,
           p.id,
@@ -246,6 +260,13 @@ export class PucStopsService {
           ganho.xp,
           p.xp,
           ciclo,
+          combinacao
+            ? JSON.stringify({
+                acao: combinacao.acao,
+                regraId: combinacao.regraId,
+                versao: combinacao.versao,
+              })
+            : null,
         ],
       )) as Array<{ coletado_em: Date }>;
       await qr.commitTransaction();
