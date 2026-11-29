@@ -71,8 +71,12 @@ export function normalizarCodigo(codigo: string): string {
   return codigo.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 }
 
-export function sqlMissaoVisivel(m: string): string {
-  return `${m}."ativa" AND ${m}."requisito" IS NOT NULL AND (${m}."inicio" IS NULL OR ${m}."inicio" <= now()) AND (${m}."fim" IS NULL OR ${m}."fim" > now())`;
+export function sqlMissaoVisivel(m: string, instante = 'now()'): string {
+  return (
+    `${m}."ativa" AND ${m}."requisito" IS NOT NULL ` +
+    `AND (${m}."inicio" IS NULL OR ${m}."inicio" <= ${instante}) ` +
+    `AND (${m}."fim" IS NULL OR ${m}."fim" > ${instante})`
+  );
 }
 
 const mp = `"${SCHEMA_MAPA}"`;

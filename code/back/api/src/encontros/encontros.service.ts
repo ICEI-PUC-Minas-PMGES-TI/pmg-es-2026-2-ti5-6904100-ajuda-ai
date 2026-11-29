@@ -74,6 +74,7 @@ interface LinhaEncontro {
   pucstop_id: string;
   pucstop_nome: string;
   pucstop_ativo: boolean;
+  pucstop_anterior_ativo: boolean | null;
   inicio: Date;
   fim: Date;
   descricao: string | null;
@@ -151,6 +152,7 @@ export class EncontrosService {
       `uo."nome" AS "organizador_nome", ` +
       `CASE WHEN ${sqlOcorrenciaVisivel('po."confirmado_em"')} THEN po."confirmado_em" END AS "organizador_presenca", ` +
       `e."local_nome" AS "pucstop_nome", ps."ativo" AS "pucstop_ativo", ` +
+      `limite."pucstop_ativo" AS "pucstop_anterior_ativo", ` +
       `(r."encontro_id" IS NOT NULL AND COALESCE(${sqlOcorrenciaVisivel('r."realizado_em"')}, false)) AS "realizado", ` +
       `COALESCE(vinculo."ativo", false) AS "vinculado", ` +
       `(SELECT COALESCE(jsonb_agg(jsonb_build_object(` +
@@ -184,9 +186,11 @@ export class EncontrosService {
       sqlCorteDoHistorico(u) +
       // A trava do encontro ordena os IDs. Também esconde edições antigas
       // gravadas fora da ordem dos timestamps de início das transações.
-      `LEFT JOIN LATERAL (SELECT min(a."id") AS "primeira_alteracao" ` +
-      `FROM ${u}."encontro_alteracoes" a WHERE a."encontro_id" = e."id" ` +
-      `AND a."criado_em" >= corte."em") limite ON true `
+      `LEFT JOIN LATERAL (SELECT a."id" AS "primeira_alteracao", anterior."ativo" AS "pucstop_ativo" ` +
+      `FROM ${u}."encontro_alteracoes" a ` +
+      `LEFT JOIN ${m}."pucstops" anterior ON anterior."id" = (a."anterior"->>'pucstopId')::uuid ` +
+      `WHERE a."encontro_id" = e."id" AND a."criado_em" >= corte."em" ` +
+      `ORDER BY a."id" LIMIT 1) limite ON true `
     );
   }
 
@@ -220,6 +224,7 @@ export class EncontrosService {
       fim: new Date(estado.fim),
       pucstop_id: estado.pucstopId,
       pucstop_nome: estado.local,
+      pucstop_ativo: linha.pucstop_anterior_ativo ?? false,
       descricao: estado.descricao,
       status: 'agendado',
       cancelado_em: null,

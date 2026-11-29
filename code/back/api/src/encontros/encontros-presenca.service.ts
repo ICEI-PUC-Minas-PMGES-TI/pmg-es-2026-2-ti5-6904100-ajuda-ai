@@ -189,6 +189,14 @@ export class EncontrosPresencaService {
       if (encontro.presenca && !encontro.presenca_sem_codigo) {
         return await this.jaConfirmada(qr, usuarioId, id);
       }
+      await qr.query(`SELECT pg_advisory_xact_lock($1, $2)`, [
+        TRAVA_PRESENCA_PARTICIPANTE,
+        usuarioId,
+      ]);
+      const missoesAtivas = await this.missoes.travarMissoesAtivasDeEncontro(
+        qr,
+        encontro.programa,
+      );
       // O relógio é lido depois das travas, para uma requisição que esperou
       // não usar a janela ou a semana anterior.
       const agora = new Date();
@@ -209,14 +217,14 @@ export class EncontrosPresencaService {
       const [presenca] = (await qr.query(
         `INSERT INTO ${this.u}."encontro_presencas" ` +
           `("encontro_id", "usuario_id", "distancia_metros", "confirmada_por_codigo", "confirmado_em") ` +
-          `VALUES ($1, $2, $3, $4, clock_timestamp()) ` +
+          `VALUES ($1, $2, $3, $4, $5) ` +
           // Presença antiga sem código (e que não contou) vira presença
           // conferida; qualquer outra já existente fica como está.
           `ON CONFLICT ("encontro_id", "usuario_id") DO UPDATE SET "confirmada_por_codigo" = true, ` +
           `"distancia_metros" = EXCLUDED."distancia_metros", "confirmado_em" = EXCLUDED."confirmado_em" ` +
           `WHERE NOT "encontro_presencas"."confirmada_por_codigo" AND "encontro_presencas"."contabilizada_em" IS NULL ` +
           `AND EXCLUDED."confirmada_por_codigo" RETURNING "confirmado_em"`,
-        [id, usuarioId, distanciaMetros, porCodigo],
+        [id, usuarioId, distanciaMetros, porCodigo, agora],
       )) as Array<{ confirmado_em: Date }>;
       if (!presenca) {
         return await this.jaConfirmada(qr, usuarioId, id);
@@ -226,6 +234,7 @@ export class EncontrosPresencaService {
         qr,
         encontro,
         usuarioId,
+        agora,
       );
       const ganho = realizado
         ? await this.creditarPresentes(
@@ -235,6 +244,7 @@ export class EncontrosPresencaService {
             contabilizar,
             niveis,
             agora,
+            missoesAtivas,
           )
         : null;
 
@@ -457,8 +467,8 @@ export class EncontrosPresencaService {
     const [{ erros }] = (await qr.query(
       `SELECT count(*)::int AS erros FROM ${u}."encontro_tentativas_codigo" ` +
         `WHERE "encontro_id" = $1 AND "usuario_id" = $2 ` +
-        `AND "criado_em" > now() - interval '${JANELA_TENTATIVAS_CODIGO_PRESENCA}'`,
-      [encontro.id, usuarioId],
+        `AND "criado_em" > $3::timestamptz - interval '${JANELA_TENTATIVAS_CODIGO_PRESENCA}'`,
+      [encontro.id, usuarioId, agora],
     )) as Array<{ erros: number }>;
     if (erros >= TENTATIVAS_CODIGO_PRESENCA) {
       throw recusa(
@@ -477,8 +487,8 @@ export class EncontrosPresencaService {
       return;
     }
     await qr.query(
-      `INSERT INTO ${u}."encontro_tentativas_codigo" ("encontro_id", "usuario_id") VALUES ($1, $2)`,
-      [encontro.id, usuarioId],
+      `INSERT INTO ${u}."encontro_tentativas_codigo" ("encontro_id", "usuario_id", "criado_em") VALUES ($1, $2, $3)`,
+      [encontro.id, usuarioId, agora],
     );
     await qr.commitTransaction();
     throw recusa(
@@ -556,7 +566,7 @@ export class EncontrosPresencaService {
    * A mesma pessoa não conta duas vezes pelo mesmo horário: se já tem
    * presença num encontro sobreposto (agendado, ou que já contou), a
    * presença aqui é recusada. Cobre encontros repetidos criados antes da
-   * trava de agenda. A trava por participante serializa os check-ins dele.
+   * trava de agenda. A consulta roda sob a trava do participante.
    */
   private async exigirSemOutraPresenca(
     qr: QueryRunner,
@@ -564,10 +574,6 @@ export class EncontrosPresencaService {
     id: string,
   ): Promise<void> {
     const u = this.u;
-    await qr.query(`SELECT pg_advisory_xact_lock($1, $2)`, [
-      TRAVA_PRESENCA_PARTICIPANTE,
-      usuarioId,
-    ]);
     const [outra] = (await qr.query(
       `SELECT o."encontro_id" FROM ${u}."encontro_presencas" o ` +
         `JOIN ${u}."encontros" eo ON eo."id" = o."encontro_id" ` +
@@ -606,6 +612,7 @@ export class EncontrosPresencaService {
     qr: QueryRunner,
     encontro: EncontroParaPresenca,
     usuarioAtual: number,
+    agora: Date,
   ): Promise<{ realizado: boolean; contabilizar: number[] }> {
     const u = this.u;
     const [jaRealizado] = (await qr.query(
@@ -632,9 +639,9 @@ export class EncontrosPresencaService {
       return { realizado: false, contabilizar: [] };
     }
     const [nova] = (await qr.query(
-      `INSERT INTO ${u}."encontro_realizacoes" ("encontro_id", "realizado_em") VALUES ($1, clock_timestamp())
+      `INSERT INTO ${u}."encontro_realizacoes" ("encontro_id", "realizado_em") VALUES ($1, $2)
        ON CONFLICT ("encontro_id") DO NOTHING RETURNING "encontro_id"`,
-      [encontro.id],
+      [encontro.id, agora],
     )) as Array<{ encontro_id: string }>;
     return {
       realizado: true,
@@ -649,6 +656,7 @@ export class EncontrosPresencaService {
     contabilizar: number[],
     niveis: SubidaDeNivel[],
     agora: Date,
+    missoesAtivas: readonly string[],
   ) {
     const regras = await this.regrasXp.configuracoesVigentes(
       [ACAO_XP_ENCONTRO, ACAO_XP_MISSAO],
@@ -679,6 +687,7 @@ export class EncontrosPresencaService {
         combinacao,
         niveis,
         agora,
+        missoesAtivas,
       );
       if (participante === usuarioAtual) meuGanho = ganho;
     }
@@ -694,6 +703,7 @@ export class EncontrosPresencaService {
     combinacao: RegraDeEncontro | null,
     niveis: SubidaDeNivel[],
     agora: Date,
+    missoesAtivas: readonly string[],
   ) {
     const combinaMissao = combinacao !== null;
     const papel =
@@ -707,6 +717,7 @@ export class EncontrosPresencaService {
       encontro.programa,
       papel,
       agora,
+      missoesAtivas,
     );
     const chave = `encontro:${encontro.id}:usuario:${participante}`;
     const configurada =
@@ -774,6 +785,7 @@ export class EncontrosPresencaService {
             referenciaId: `${encontro.id}:regra:${configurada.regraId}:v${configurada.versao}`,
             descricao: 'Encontro realizado',
             chaveIdempotencia: chave,
+            criadoEm: agora,
           })
         : null;
     const missao = await this.missoes.registrarMissoesDeEncontro(
@@ -784,6 +796,7 @@ export class EncontrosPresencaService {
       pagarMissoes ? maxRecompensas : 0,
       regraMissao,
       combinacao,
+      agora,
     );
     const depois = missao
       ? await this.carteira(qr, participante)

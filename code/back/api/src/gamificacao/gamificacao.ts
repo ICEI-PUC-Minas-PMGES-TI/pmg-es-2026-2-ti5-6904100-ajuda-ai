@@ -115,6 +115,7 @@ export interface NovaMovimentacaoXp {
   descricao: string;
   /** Mesma chave = mesmo evento: o UNIQUE do ledger impede crédito duplo. */
   chaveIdempotencia: string;
+  criadoEm?: Date;
 }
 
 export interface MovimentacaoRegistrada {
@@ -188,8 +189,8 @@ export async function registrarMovimentacao(
   if (saldo < 0) throw new SaldoInsuficienteError('Moedas insuficientes.');
   const [mov] = (await qr.query(
     `INSERT INTO ${g}."xp_movimentacoes" ` +
-      `("usuario_id", "quantidade", "xp_quantidade", "ciclo", "tipo", "referencia_tipo", "referencia_id", "descricao", "chave_idempotencia", "saldo_apos") ` +
-      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "id", "criado_em"`,
+      `("usuario_id", "quantidade", "xp_quantidade", "ciclo", "tipo", "referencia_tipo", "referencia_id", "descricao", "chave_idempotencia", "saldo_apos", "criado_em") ` +
+      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now())) RETURNING "id", "criado_em"`,
     [
       m.usuarioId,
       m.quantidade,
@@ -201,6 +202,7 @@ export async function registrarMovimentacao(
       m.descricao,
       m.chaveIdempotencia,
       saldo,
+      m.criadoEm ?? null,
     ],
   )) as Array<{ id: string; criado_em: Date }>;
   // O XP acumulado é mantido pelo gatilho `acumular_xp` (vale também para

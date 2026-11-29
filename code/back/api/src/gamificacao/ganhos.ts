@@ -83,6 +83,7 @@ export interface GanhoSolicitado {
   referenciaId: string;
   descricao: string;
   chaveIdempotencia: string;
+  criadoEm?: Date;
 }
 
 export interface GanhoCreditado {
@@ -166,6 +167,7 @@ export async function creditarGanho(
     referenciaId: pedido.referenciaId,
     descricao: pedido.descricao,
     chaveIdempotencia: pedido.chaveIdempotencia,
+    criadoEm: pedido.criadoEm,
   });
   return {
     xpConfigurado: pedido.xp,

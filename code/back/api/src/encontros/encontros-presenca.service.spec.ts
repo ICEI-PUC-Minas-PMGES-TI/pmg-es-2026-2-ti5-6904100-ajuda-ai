@@ -189,6 +189,7 @@ function prepararServico(cenario: Cenario = {}) {
   );
   const avisos: number[] = [];
   const missoes = {
+    travarMissoesAtivasDeEncontro: vi.fn(async () => ['missao-ativa']),
     missoesCumpridasPorEncontro: vi.fn(async () => missoesCumpridas),
     registrarMissoesDeEncontro: vi.fn(async (...args: unknown[]) =>
       Number(args[4]) > 0 ? ganhoDaMissao : null,
@@ -701,10 +702,14 @@ describe(EncontrosPresencaService.name, () => {
         status: 422,
         response: { motivo: 'codigo-invalido', tentativasRestantes: 3 },
       });
-      const tentativa = query.mock.calls.findIndex(([sql]) =>
+      const [, parametros] = query.mock.calls.find(([sql]) =>
         sql.includes('INSERT INTO "feed"."encontro_tentativas_codigo"'),
-      );
-      expect(query.mock.calls[tentativa][1]).toEqual([ENCONTRO, APADRINHADO]);
+      )!;
+      expect(parametros).toEqual([ENCONTRO, APADRINHADO, expect.any(Date)]);
+      const [, contagem] = query.mock.calls.find(([sql]) =>
+        sql.includes('AS erros'),
+      )!;
+      expect(contagem).toEqual(parametros);
       expect(qr.commitTransaction).toHaveBeenCalledTimes(1);
       expect(gravouPresenca(query)).toBe(false);
     });

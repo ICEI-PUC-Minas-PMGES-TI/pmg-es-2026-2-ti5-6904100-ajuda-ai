@@ -239,6 +239,7 @@ describe('MissoesService.concluir', () => {
       'Missão: Visite a biblioteca',
       `missao:${ID}:${USUARIO}:${CICLO}`,
       310,
+      null,
     ]);
     const gravada = conclusao(comandos)![1];
     expect(gravada.slice(0, 7)).toEqual([

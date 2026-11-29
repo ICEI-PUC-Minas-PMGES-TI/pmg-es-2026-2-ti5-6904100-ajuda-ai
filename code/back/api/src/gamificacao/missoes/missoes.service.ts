@@ -427,14 +427,32 @@ export class MissoesService {
     return resultado;
   }
 
+  async travarMissoesAtivasDeEncontro(
+    qr: QueryRunner,
+    ciclo: string,
+  ): Promise<string[]> {
+    // A vigência fica definida antes da espera pela carteira. Arquivar ou
+    // prorrogar uma missão selecionada espera o fim do check-in.
+    const linhas = (await qr.query(
+      `SELECT "id" FROM ${g}."missoes"
+        WHERE "ciclo" = $1 AND "requisito" = 'ENCONTRO' AND "ativa"
+          AND "publicada_em" IS NOT NULL
+        ORDER BY "id" FOR SHARE`,
+      [ciclo],
+    )) as Array<{ id: string }>;
+    return linhas.map(({ id }) => id);
+  }
+
   async missoesCumpridasPorEncontro(
     qr: QueryRunner,
     usuarioId: number,
     encontroId: string,
     ciclo: string,
     papel: NonNullable<AcessoMissoes['papel']>,
-    agora = new Date(),
+    agora: Date,
+    missoesAtivas: readonly string[],
   ): Promise<MissaoDeEncontro[]> {
+    if (missoesAtivas.length === 0) return [];
     const semana = semanaDe(agora);
     const publico = sqlMissaoAlcancavel('m', {
       podePublicar: false,
@@ -451,8 +469,8 @@ export class MissoesService {
        FROM ${g}."missoes" m
        JOIN ${this.u}."encontro_presencas" minha ON minha."encontro_id" = $5
          AND minha."usuario_id" = $1 AND minha."contabilizada_em" IS NOT NULL
-       WHERE m."ciclo" = $4 AND m."requisito" = 'ENCONTRO'
-         AND ${sqlMissaoVisivel('m')} AND ${publico}
+       WHERE m."ciclo" = $4 AND m."id" = ANY($6::uuid[])
+         AND ${sqlMissaoVisivel('m', 'minha."contabilizada_em"')} AND ${publico}
          AND minha."contabilizada_em" >= GREATEST(m."inicio", m."publicada_em",
            CASE WHEN m."tipo" = 'SEMANAL' THEN $3::date::timestamp AT TIME ZONE 'America/Sao_Paulo' END)
          AND (${sqlProgresso('m', this.u)}) >= m."quantidade"
@@ -462,8 +480,8 @@ export class MissoesService {
              AND c."semana" IS NOT DISTINCT FROM
                (CASE WHEN m."tipo" = 'SEMANAL' THEN $3::date END)
          )
-       ORDER BY m."xp" DESC, m."id" FOR SHARE OF m`,
-      [usuarioId, '', semana, ciclo, encontroId],
+       ORDER BY m."xp" DESC, m."id"`,
+      [usuarioId, '', semana, ciclo, encontroId, missoesAtivas],
     )) as MissaoDeEncontro[];
   }
 
@@ -474,7 +492,8 @@ export class MissoesService {
     missoes: readonly MissaoDeEncontro[],
     maxRecompensas: number,
     regra: RegraVigente | null,
-    combinacao: RegraVigente | null = null,
+    combinacao: RegraVigente | null,
+    criadoEm: Date,
   ): Promise<{ xp: number; moedas: number } | null> {
     let xp = 0;
     let moedas = 0;
@@ -482,7 +501,13 @@ export class MissoesService {
     for (const missao of missoes) {
       const ganho =
         pagas < maxRecompensas
-          ? await this.creditarMissao(qr, usuarioId, missao, missao.semana)
+          ? await this.creditarMissao(
+              qr,
+              usuarioId,
+              missao,
+              missao.semana,
+              criadoEm,
+            )
           : null;
       if (ganho && ganho.xp > 0) {
         pagas++;
@@ -506,6 +531,7 @@ export class MissoesService {
           }),
           ...evidenciaDaCombinacao(combinacao),
         },
+        criadoEm,
       );
     }
     return xp > 0 ? { xp, moedas } : null;
@@ -620,6 +646,7 @@ export class MissoesService {
     usuarioId: number,
     missao: { id: string; titulo: string; xp: number; ciclo: string },
     semana: string | null,
+    criadoEm?: Date,
   ) {
     return creditarGanho(qr, {
       usuarioId,
@@ -631,6 +658,7 @@ export class MissoesService {
       referenciaTipo: semana ? 'MISSAO_SEMANAL' : 'MISSAO',
       referenciaId: missao.id,
       descricao: `Missão: ${missao.titulo}`.slice(0, 200),
+      criadoEm,
       chaveIdempotencia: chaveConclusao(
         missao.id,
         usuarioId,
@@ -646,10 +674,11 @@ export class MissoesService {
     semana: string | null,
     ganho: GanhoCreditado | null,
     evidencia: Record<string, unknown>,
+    criadoEm?: Date,
   ) {
     const [conclusao] = (await qr.query(
-      `INSERT INTO ${g}."missoes_conclusoes" ("missao_id", "usuario_id", "ciclo", "semana", "xp_configurado", "xp_creditado", "movimentacao_id", "evidencia") ` +
-        `VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8::jsonb) RETURNING "id", "criado_em"`,
+      `INSERT INTO ${g}."missoes_conclusoes" ("missao_id", "usuario_id", "ciclo", "semana", "xp_configurado", "xp_creditado", "movimentacao_id", "evidencia", "criado_em") ` +
+        `VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8::jsonb, COALESCE($9::timestamptz, now())) RETURNING "id", "criado_em"`,
       [
         missao.id,
         usuarioId,
@@ -659,6 +688,7 @@ export class MissoesService {
         ganho?.xp ?? 0,
         ganho?.movimentacao?.movimentacaoId ?? null,
         JSON.stringify(evidencia),
+        criadoEm ?? null,
       ],
     )) as Array<{ id: string; criado_em: Date }>;
     return conclusao;

@@ -86,6 +86,7 @@ function linhaEncontro(extra: Record<string, unknown> = {}) {
     pucstop_id: PUCSTOP,
     pucstop_nome: 'Totem da Praça',
     pucstop_ativo: true,
+    pucstop_anterior_ativo: null,
     inicio,
     fim,
     descricao: null,

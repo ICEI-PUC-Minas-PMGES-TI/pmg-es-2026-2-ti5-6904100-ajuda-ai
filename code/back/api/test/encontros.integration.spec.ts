@@ -17,7 +17,9 @@ import { EncontrosService } from '../src/encontros/encontros.service.js';
 import {
   ACAO_XP_ENCONTRO,
   codigoDePresenca,
+  fimDoCheckin,
   janelaDoCodigo,
+  TRAVA_PRESENCA_PARTICIPANTE,
 } from '../src/encontros/encontros.js';
 import {
   SCHEMA_GAMIFICACAO,
@@ -1001,6 +1003,45 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
     }
   });
 
+  it('exibe o status do PucStop anterior no histórico de quem perdeu o vínculo', async () => {
+    const criado = await encontros.criar(padrinho, {
+      ...dadosDoEncontro(120),
+      apadrinhadoIds: [apadrinhado, terceiro],
+    });
+    const pucstops = new PucStopsAdminService(ds);
+    const novo = await pucstops.criar(
+      {
+        nome: 'Novo local ativo do encontro',
+        latitude: totem.latitude,
+        longitude: totem.longitude,
+        xp: 10,
+        raioMetros: 30,
+      },
+      null,
+    );
+    await definirVinculoDoTerceiro(false);
+    try {
+      await encontros.editar(padrinho, criado.id, { pucstopId: novo.id });
+      await pucstops.definirAtivo(totem.id, false);
+
+      const localAnterior = { ...criado.local, ativo: false };
+      expect((await encontros.detalhe(terceiro, criado.id)).local).toEqual(
+        localAnterior,
+      );
+      expect(
+        (await encontros.listar(terceiro)).find((e) => e.id === criado.id)?.local,
+      ).toEqual(localAnterior);
+      expect((await encontros.detalhe(apadrinhado, criado.id)).local).toEqual({
+        pucstopId: novo.id,
+        nome: novo.nome,
+        ativo: true,
+      });
+    } finally {
+      await pucstops.definirAtivo(totem.id, true);
+      await definirVinculoDoTerceiro(true);
+    }
+  });
+
   it('mantém o local aceito mesmo se o PucStop for movido antes do check-in', async () => {
     const criado = await encontros.criar(padrinho, dadosDoEncontro());
     await responder(apadrinhado, criado.id, 'aceito');
@@ -1296,6 +1337,44 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
     await expect(
       confirmar(apadrinhado, criado.id, noLocal()),
     ).rejects.toMatchObject({ response: { motivo: 'fora-da-janela' } });
+  });
+
+  it('recusa check-in quando o prazo fecha durante a espera pela trava do participante', async () => {
+    const criado = await encontros.criar(padrinho, dadosDoEncontro(5));
+    const limite = fimDoCheckin(new Date(criado.fim)).getTime();
+    const bloqueio = ds.createQueryRunner();
+    await bloqueio.startTransaction();
+    let checkin: ReturnType<EncontrosPresencaService['confirmar']> | undefined;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await bloqueio.query('SELECT pg_advisory_xact_lock($1, $2)', [
+        TRAVA_PRESENCA_PARTICIPANTE,
+        padrinho,
+      ]);
+      vi.setSystemTime(limite - 1000);
+      checkin = presencas.confirmar(padrinho, criado.id, {
+        ...noLocal(),
+        agenda: criado.agenda,
+      });
+      void checkin.catch(() => undefined);
+      await esperarTravaDeEncontro('%pg_advisory_xact_lock($1, $2)%');
+
+      vi.setSystemTime(limite + 1000);
+      await bloqueio.commitTransaction();
+
+      await expect(checkin).rejects.toMatchObject({
+        status: 422,
+        response: { motivo: 'fora-da-janela' },
+      });
+      expect(
+        (await encontros.detalhe(padrinho, criado.id)).organizador.presenteEm,
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      if (bloqueio.isTransactionActive) await bloqueio.rollbackTransaction();
+      await bloqueio.release();
+      await checkin?.catch(() => undefined);
+    }
   });
 
   it('o apadrinhado confirma com o código que o padrinho recebe da API', async () => {
@@ -1684,6 +1763,197 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
       expect(daSemana).toMatchObject({ progresso: { atual: 1, meta: 1 } });
     } finally {
       await adminMissoes.definirAtiva(semanal.id, false);
+    }
+  });
+
+  it('conclui a missão que abre enquanto o check-in espera pela trava do encontro', async () => {
+    const evento = await encontros.criar(padrinho, dadosDoEncontro(5));
+    await responder(apadrinhado, evento.id, 'aceito');
+    await confirmar(apadrinhado, evento.id);
+    const adminMissoes = new MissoesAdminService(ds);
+    const inicio = new Date(Date.now() + 5 * MIN);
+    const missao = await adminMissoes.criar(
+      {
+        titulo: 'Missão que abre durante o check-in',
+        descricao: 'Confirme presença no encontro.',
+        tipo: 'UNICA',
+        xp: 70,
+        requisito: 'ENCONTRO',
+        inicio: inicio.toISOString(),
+        ativar: true,
+      },
+      null,
+    );
+    const bloqueio = ds.createQueryRunner();
+    await bloqueio.startTransaction();
+    let checkin: ReturnType<EncontrosPresencaService['confirmar']> | undefined;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await bloqueio.query(
+        'SELECT id FROM feed.encontros WHERE id = $1 FOR UPDATE',
+        [evento.id],
+      );
+      vi.setSystemTime(inicio.getTime() - 1000);
+      checkin = presencas.confirmar(padrinho, evento.id, {
+        ...noLocal(),
+        agenda: evento.agenda,
+      });
+      void checkin.catch(() => undefined);
+      await esperarTravaDeEncontro();
+
+      const instante = new Date(inicio.getTime() + 1000);
+      vi.setSystemTime(instante);
+      await bloqueio.commitTransaction();
+
+      await expect(checkin).resolves.toMatchObject({
+        encontroRealizado: true,
+        confirmadoEm: instante.toISOString(),
+        xpMissao: 70,
+      });
+      expect(
+        await ds.query(
+          `SELECT p.contabilizada_em, c.xp_creditado, r.realizado_em
+             FROM feed.encontro_presencas p
+             JOIN feed.encontro_realizacoes r USING (encontro_id)
+             JOIN gamificacao.missoes_conclusoes c ON c.usuario_id = p.usuario_id
+             WHERE p.encontro_id = $1 AND p.usuario_id = $2 AND c.missao_id = $3`,
+          [evento.id, padrinho, missao.id],
+        ),
+      ).toEqual([
+        { contabilizada_em: instante, xp_creditado: 70, realizado_em: instante },
+      ]);
+    } finally {
+      vi.useRealTimers();
+      if (bloqueio.isTransactionActive) await bloqueio.rollbackTransaction();
+      await bloqueio.release();
+      await checkin?.catch(() => undefined);
+      await adminMissoes.definirAtiva(missao.id, false);
+    }
+  });
+
+  it.each([true, false])(
+    'preserva as missões ativas enquanto o check-in espera pela carteira (ativa: %s)',
+    async (ativaAoContabilizar) => {
+      const encontro = await encontros.criar(padrinho, dadosDoEncontro(5));
+      await responder(apadrinhado, encontro.id, 'aceito');
+      await confirmar(apadrinhado, encontro.id);
+      const admin = new MissoesAdminService(ds);
+      const missao = await admin.criar(
+        {
+          titulo: 'Missão durante a espera pela carteira',
+          descricao: 'Confirme presença no encontro.',
+          tipo: 'UNICA',
+          xp: 70,
+          requisito: 'ENCONTRO',
+          ativar: true,
+        },
+        null,
+      );
+      if (!ativaAoContabilizar) await admin.definirAtiva(missao.id, false);
+      await ds.query(
+        `INSERT INTO gamificacao.xp_carteiras (usuario_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [padrinho],
+      );
+      const bloqueio = ds.createQueryRunner();
+      await bloqueio.startTransaction();
+      let checkin: ReturnType<EncontrosPresencaService['confirmar']> | undefined;
+      let alteracao: ReturnType<MissoesAdminService['definirAtiva']> | undefined;
+      try {
+        await travarCarteira(bloqueio, padrinho);
+        checkin = confirmar(padrinho, encontro.id);
+        void checkin.catch(() => undefined);
+        await esperarTravaDeEncontro(
+          '%"xp_carteiras" WHERE "usuario_id" = $1 FOR UPDATE%',
+        );
+
+        alteracao = admin.definirAtiva(missao.id, !ativaAoContabilizar);
+        void alteracao.catch(() => undefined);
+        if (ativaAoContabilizar) {
+          await esperarTravaDeEncontro(
+            '%"missoes" WHERE "id" = $1 FOR UPDATE%',
+          );
+        } else {
+          await alteracao;
+        }
+        await bloqueio.commitTransaction();
+
+        const xpEsperado = ativaAoContabilizar ? 70 : 0;
+        await expect(checkin).resolves.toMatchObject({
+          encontroRealizado: true,
+          xpMissao: xpEsperado,
+        });
+        await alteracao;
+        expect(
+          await ds.query(
+            `SELECT xp_creditado FROM gamificacao.missoes_conclusoes
+             WHERE missao_id = $1 AND usuario_id = $2`,
+            [missao.id, padrinho],
+          ),
+        ).toEqual(ativaAoContabilizar ? [{ xp_creditado: xpEsperado }] : []);
+      } finally {
+        if (bloqueio.isTransactionActive) await bloqueio.rollbackTransaction();
+        await bloqueio.release();
+        await Promise.allSettled([checkin, alteracao]);
+        await admin.definirAtiva(missao.id, false);
+      }
+    },
+  );
+
+  it('registra a conclusão e o XP no instante da presença após a espera pela trava', async () => {
+    const encontro = await encontros.criar(padrinho, dadosDoEncontro(5));
+    await responder(apadrinhado, encontro.id, 'aceito');
+    await confirmar(apadrinhado, encontro.id);
+    const admin = new MissoesAdminService(ds);
+    const missao = await admin.criar(
+      {
+        titulo: 'Missão para verificar o horário do extrato',
+        descricao: 'Confirme presença no encontro.',
+        tipo: 'UNICA',
+        xp: 70,
+        requisito: 'ENCONTRO',
+        ativar: true,
+      },
+      null,
+    );
+    const bloqueio = ds.createQueryRunner();
+    await bloqueio.startTransaction();
+    let checkin: ReturnType<EncontrosPresencaService['confirmar']> | undefined;
+    try {
+      await bloqueio.query(
+        'SELECT id FROM feed.encontros WHERE id = $1 FOR UPDATE',
+        [encontro.id],
+      );
+      checkin = confirmar(padrinho, encontro.id);
+      void checkin.catch(() => undefined);
+      await esperarTravaDeEncontro();
+      await new Promise((resolver) => setTimeout(resolver, 60));
+      await bloqueio.commitTransaction();
+
+      const resultado = await checkin;
+      expect(resultado.xpMissao).toBe(70);
+      const instante = new Date(resultado.confirmadoEm);
+      expect(
+        await ds.query(
+          `SELECT p.contabilizada_em, c.criado_em AS concluida_em,
+                  xp.criado_em AS creditado_em
+           FROM feed.encontro_presencas p
+           JOIN gamificacao.missoes_conclusoes c ON c.usuario_id = p.usuario_id
+           JOIN gamificacao.xp_movimentacoes xp ON xp.id = c.movimentacao_id
+           WHERE p.encontro_id = $1 AND p.usuario_id = $2 AND c.missao_id = $3`,
+          [encontro.id, padrinho, missao.id],
+        ),
+      ).toEqual([
+        {
+          contabilizada_em: instante,
+          concluida_em: instante,
+          creditado_em: instante,
+        },
+      ]);
+    } finally {
+      if (bloqueio.isTransactionActive) await bloqueio.rollbackTransaction();
+      await bloqueio.release();
+      await checkin?.catch(() => undefined);
+      await admin.definirAtiva(missao.id, false);
     }
   });
 
