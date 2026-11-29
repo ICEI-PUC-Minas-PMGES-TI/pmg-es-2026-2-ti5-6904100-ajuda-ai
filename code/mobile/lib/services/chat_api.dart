@@ -104,6 +104,13 @@ class ChatApi {
     ) as Map,
   );
 
+  Future<Map<String, dynamic>> renovarImagem(
+    int id,
+    int mensagemId,
+  ) async => Map<String, dynamic>.from(
+    await _request('/chats/$id/mensagens/$mensagemId/imagem') as Map,
+  );
+
   Future<Map<String, dynamic>> enviar(
     int id,
     String texto,

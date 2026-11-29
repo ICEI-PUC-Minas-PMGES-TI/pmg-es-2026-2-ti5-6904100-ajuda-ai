@@ -461,17 +461,29 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await c.operacoes.vincular(100, 1, autor);
     const chat = grupo(c).id;
     const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const clientId = randomUUID();
     const enviarBlob = vi.spyOn(c.armazenamento, 'enviar');
 
     const enviada = await c.servicoChat.enviarImagem(
       chat,
       email(c, 100),
       imagem,
+      clientId,
+    );
+    const repetida = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      imagem,
+      clientId,
     );
 
+    expect(repetida.id).toBe(enviada.id);
+    expect(enviarBlob).toHaveBeenCalledTimes(1);
     expect(enviarBlob).toHaveBeenCalledWith(
       'chat',
-      expect.stringMatching(new RegExp(`^chats/${chat}/.+\\.png$`)),
+      expect.stringMatching(
+        new RegExp(`^chats/${chat}/100/${clientId}-[0-9a-f]{64}\\.png$`),
+      ),
       imagem,
       'image/png',
       { cacheControl: 'private, no-store' },
@@ -482,6 +494,36 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(enviada.imagemUrl).toContain(`https://storage.test/chat/chats/${chat}/`);
     expect(enviada).not.toHaveProperty('imagemChave');
     expect(c.recibos).toHaveLength(1);
+
+    const url = await c.servicoChat.renovarImagem(
+      chat,
+      enviada.id,
+      email(c, 100),
+    );
+    expect(url.imagemUrl).toBe(enviada.imagemUrl);
+    expect(url.expiraEm).toBeInstanceOf(Date);
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
+    ).rejects.toThrow(/encontrada/);
+  });
+
+  it('recusa reutilizar o UUID de imagem para bytes diferentes', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const clientId = randomUUID();
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    await c.servicoChat.enviarImagem(chat, email(c, 100), imagem, clientId);
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.concat([imagem, Buffer.from([1])]),
+        clientId,
+      ),
+    ).rejects.toThrow(/outra imagem/);
+    expect(c.mensagens).toHaveLength(1);
   });
 
   it('recusa conteúdo que não seja PNG, JPEG ou WebP antes do upload', async () => {

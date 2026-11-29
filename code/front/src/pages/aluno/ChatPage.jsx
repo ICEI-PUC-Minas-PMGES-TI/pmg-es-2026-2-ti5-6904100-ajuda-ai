@@ -69,7 +69,8 @@ export function ListaConversas({ conversas, selecionada, onSelecionar }) {
   );
 }
 
-export function MensagensChat({ mensagens, meusIds }) {
+export function MensagensChat({ mensagens, meusIds, onRenovarImagem }) {
+  const [falhasImagem, setFalhasImagem] = useState({});
   return mensagens.map((m) => {
     const minha = meusIds.includes(m.remetenteParticipacaoId);
     return (
@@ -80,19 +81,45 @@ export function MensagensChat({ mensagens, meusIds }) {
         <div className="chat-bubble">
           {!minha && m.remetenteNome && <strong>{m.remetenteNome}</strong>}
           {m.imagemUrl ? (
-            <a
-              href={m.imagemUrl}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Abrir imagem enviada"
-            >
-              <img
-                className="chat-message-image"
-                src={m.imagemUrl}
-                alt="Imagem enviada na conversa"
-                loading="lazy"
-              />
-            </a>
+            <>
+              <a
+                href={m.imagemUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Abrir imagem enviada"
+              >
+                <img
+                  className="chat-message-image"
+                  src={m.imagemUrl}
+                  alt="Imagem enviada na conversa"
+                  loading="lazy"
+                  onError={() => {
+                    setFalhasImagem((atual) => ({
+                      ...atual,
+                      [m.id]: m.imagemUrl,
+                    }));
+                    onRenovarImagem?.(m.id);
+                  }}
+                  onLoad={() =>
+                    setFalhasImagem((atual) => {
+                      if (!(m.id in atual)) return atual;
+                      const proximo = { ...atual };
+                      delete proximo[m.id];
+                      return proximo;
+                    })
+                  }
+                />
+              </a>
+              {falhasImagem[m.id] === m.imagemUrl && (
+                <button
+                  type="button"
+                  className="mini-btn"
+                  onClick={() => onRenovarImagem?.(m.id, true)}
+                >
+                  Tentar abrir imagem novamente
+                </button>
+              )}
+            </>
           ) : (
             <p>{m.texto}</p>
           )}
@@ -125,7 +152,10 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     intencao = useRef(null),
     envioRef = useRef(false),
     listaRef = useRef(null),
-    arquivoRef = useRef(null);
+    arquivoRef = useRef(null),
+    idempotenciaImagem = useRef(null),
+    tentativasReconexao = useRef(0),
+    imagensTentadas = useRef(new Set());
   const atualizarMensagens = useCallback((novas) => {
     mensagensRef.current = mesclarMensagens(mensagensRef.current, novas);
     setMensagens(mensagensRef.current);
@@ -203,6 +233,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     const controller = new AbortController();
     async function conectar() {
       if (cancelado || parar) return;
+      const inicio = Date.now();
       try {
         await streamChatMessages(
           chat.id,
@@ -229,8 +260,14 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
                 event.tipo,
               )
             ) {
+              if (Date.now() - inicio >= 30_000)
+                tentativasReconexao.current = 0;
               setConectado(true);
               carregar();
+            } else if (event.tipo === "chat.heartbeat") {
+              if (Date.now() - inicio >= 30_000)
+                tentativasReconexao.current = 0;
+              setConectado(true);
             }
           },
           controller.signal,
@@ -247,7 +284,13 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       } finally {
         if (!cancelado && !parar) {
           setConectado(false);
-          timer = window.setTimeout(conectar, 3000);
+          if (Date.now() - inicio >= 30_000)
+            tentativasReconexao.current = 0;
+          const espera = [1000, 2000, 4000, 8000, 16000, 30000][
+            Math.min(tentativasReconexao.current, 5)
+          ];
+          tentativasReconexao.current++;
+          timer = window.setTimeout(conectar, espera);
         }
       }
     }
@@ -308,9 +351,26 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     setEnviando(true);
     setErro("");
     try {
-      const mensagem = await api.enviarImagemChat(chat.id, arquivo, email);
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", await arquivo.arrayBuffer()),
+      );
+      const hash = Array.from(digest, (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const tentativa = idempotenciaImagem.current;
+      const clientId =
+        tentativa?.hash === hash ? tentativa.clientId : crypto.randomUUID();
+      idempotenciaImagem.current = { hash, clientId };
+      const mensagem = await api.enviarImagemChat(
+        chat.id,
+        arquivo,
+        email,
+        clientId,
+      );
       if (!vivo.current) return;
       atualizarMensagens([mensagem]);
+      idempotenciaImagem.current = null;
+      imagensTentadas.current.delete(mensagem.id);
       await carregar();
       onAtualizarLista();
     } catch (error) {
@@ -318,6 +378,22 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     } finally {
       envioRef.current = false;
       if (vivo.current) setEnviando(false);
+    }
+  }
+  async function renovarImagem(mensagemId, forcar = false) {
+    if (imagensTentadas.current.has(mensagemId) && !forcar) return;
+    imagensTentadas.current.add(mensagemId);
+    try {
+      const imagem = await api.renovarImagemChat(
+        chat.id,
+        mensagemId,
+        email,
+      );
+      if (!vivo.current) return;
+      const mensagem = mensagensRef.current.find((m) => m.id === mensagemId);
+      if (mensagem) atualizarMensagens([{ ...mensagem, ...imagem }]);
+    } catch (error) {
+      if (vivo.current) bloquear(error);
     }
   }
   const ids = acesso.minhasParticipacoesIds || [acesso.minhaParticipacaoId];
@@ -371,7 +447,11 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         {!carregando && !mensagens.length && (
           <p>Nenhuma mensagem no seu período de participação.</p>
         )}
-        <MensagensChat mensagens={mensagens} meusIds={ids} />
+        <MensagensChat
+          mensagens={mensagens}
+          meusIds={ids}
+          onRenovarImagem={(id, forcar) => renovarImagem(id, forcar)}
+        />
       </div>
       <div className="chat-composer-wrap">
         <p role="status">

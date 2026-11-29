@@ -38,6 +38,7 @@ class _TelaConversasState extends State<TelaConversas>
   int _pedido = 0;
   Timer? _timer;
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
+  final Set<int> _imagensRenovadas = {};
   @override
   void initState() {
     super.initState();
@@ -443,6 +444,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     if (!mounted || !_resumed || !_valida || _acesso['podeEnviar'] != true) {
       return;
     }
+    final iniciouEm = DateTime.now();
     _reconectar?.cancel();
     _eventos = widget.api
         .observar(_id)
@@ -463,9 +465,18 @@ class _TelaConversaChatState extends State<TelaConversaChat>
               _parar();
               _carregar();
             } else if (tipo == 'chat.ready' || tipo == 'chat.changed') {
-              _tentativas = 0;
+              if (DateTime.now().difference(iniciouEm) >=
+                  const Duration(seconds: 30)) {
+                _tentativas = 0;
+              }
               setState(() => _conectado = true);
               _carregar();
+            } else if (tipo == 'chat.heartbeat') {
+              if (DateTime.now().difference(iniciouEm) >=
+                  const Duration(seconds: 30)) {
+                _tentativas = 0;
+              }
+              setState(() => _conectado = true);
             }
           },
           onError: (Object erro) {
@@ -478,6 +489,10 @@ class _TelaConversaChatState extends State<TelaConversaChat>
           },
           onDone: () {
             _eventos = null;
+            if (DateTime.now().difference(iniciouEm) >=
+                const Duration(seconds: 30)) {
+              _tentativas = 0;
+            }
             if (mounted &&
                 _valida &&
                 _resumed &&
@@ -530,6 +545,36 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     } finally {
       if (mounted) setState(() => _enviando = false);
     }
+  }
+
+  Future<void> _renovarImagem(Map<String, dynamic> mensagem) async {
+    final id = (mensagem['id'] as num).toInt();
+    try {
+      final imagem = await widget.api.renovarImagem(_id, id);
+      if (!mounted || !_valida) return;
+      final indice = _mensagens.indexWhere((m) => m['id'] == id);
+      if (indice < 0) return;
+      setState(() {
+        _mensagens[indice] = {..._mensagens[indice], ...imagem};
+      });
+    } catch (erro) {
+      if (mounted && _valida) {
+        setState(() {
+          if (erro is ApiException && [401, 403, 404].contains(erro.statusCode)) {
+            _falha(erro);
+          } else {
+            _erro = '$erro';
+          }
+        });
+      }
+    }
+  }
+
+  void _tentarRenovarImagem(Map<String, dynamic> mensagem) {
+    final id = (mensagem['id'] as num).toInt();
+    _imagensRenovadas.remove(id);
+    _imagensRenovadas.add(id);
+    unawaited(_renovarImagem(mensagem));
   }
 
   @override
@@ -610,10 +655,22 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                                   maxHeight: 240,
                                 ),
                                 child: Image.network(
+                                  key: ValueKey('${m['id']}:$imagemUrl'),
                                   imagemUrl,
                                   fit: BoxFit.contain,
-                                  errorBuilder: (context, error, stackTrace) =>
-                                      const Text('Imagem indisponível.'),
+                                  errorBuilder: (context, error, stackTrace) {
+                                    final id = (m['id'] as num).toInt();
+                                    if (_imagensRenovadas.add(id)) {
+                                      scheduleMicrotask(
+                                        () => _renovarImagem(m),
+                                      );
+                                      return const Text('Atualizando link da imagem...');
+                                    }
+                                    return TextButton(
+                                      onPressed: () => _tentarRenovarImagem(m),
+                                      child: const Text('Tentar abrir imagem'),
+                                    );
+                                  },
                                 ),
                               )
                             else

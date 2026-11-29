@@ -6,6 +6,7 @@ import {
   JoinColumn,
   ManyToOne,
   OneToMany,
+  PrimaryColumn,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn,
@@ -207,4 +208,23 @@ export class ChatDestinatarioEntity {
   entregueEm!: Date | null;
   @Column({ name: 'lida_em', type: 'timestamptz', nullable: true })
   lidaEm!: Date | null;
+}
+
+@Entity({ name: 'chat_event_outbox' })
+@Index('idx_chat_event_outbox_pendente', ['publicadoEm', 'criadoEm'])
+export class ChatEventOutboxEntity {
+  @PrimaryColumn({ type: 'uuid' })
+  id!: string;
+
+  @Column({ name: 'chat_id', type: 'int' })
+  chatId!: number;
+
+  @Column({ type: 'int' })
+  revisao!: number;
+
+  @CreateDateColumn({ name: 'criado_em', type: 'timestamptz' })
+  criadoEm!: Date;
+
+  @Column({ name: 'publicado_em', type: 'timestamptz', nullable: true })
+  publicadoEm!: Date | null;
 }

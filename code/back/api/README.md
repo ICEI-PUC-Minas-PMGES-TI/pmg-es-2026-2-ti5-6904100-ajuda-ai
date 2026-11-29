@@ -72,11 +72,23 @@ depende desse CORS, e esta API não altera a conta.
 
 Mensagens usam o container privado `chat`, com imagens limitadas a 5 MB
 (PNG/JPEG/WebP). O envio passa pela API e não precisa de CORS do Azure. A
-conversa, as mensagens e os eventos pendentes são persistidos no PostgreSQL;
-RabbitMQ publica eventos para atualização ao vivo via SSE autenticado. Configure
-`RABBITMQ_URL` e inicie o serviço local com `docker compose up -d rabbitmq`
-(a partir de `code`). Se o broker estiver indisponível, a API mantém os eventos
-na outbox e os publica após a reconexão; a interface também sincroniza pela API.
+conversa, as mensagens e os recibos são persistidos no PostgreSQL. Mensagem,
+recibos e evento de outbox são gravados na mesma transação; o publicador usa
+RabbitMQ com confirmação e retentativa, e cada instância da API recebe os
+eventos por sua própria fila para notificar o SSE autenticado. Eventos são
+apenas avisos: a web e o app recuperam mensagens/recibos pela API usando cursores,
+sem duplicar mensagens ao receber avisos repetidos. Configure `RABBITMQ_URL` e
+inicie o serviço local com `docker compose up -d rabbitmq` (a partir de `code`).
+Com a URL configurada, a indisponibilidade do broker mantém a outbox pendente
+até a reconexão. Se `RABBITMQ_URL` estiver ausente, configure-a e reinicie a API
+para ativar o publicador.
+
+Uploads incluem `clientId` (UUID) no multipart. Clientes devem reutilizar o mesmo
+UUID ao repetir um envio cujo resultado HTTP ficou incerto; a API devolve a
+mensagem já persistida, recusa reutilizar o UUID com outros bytes e não cria uma
+segunda mensagem. URLs SAS de imagem expiram; use a rota autenticada de renovação
+quando uma imagem antiga deixar de abrir. A rota revalida o período de acesso ao
+histórico antes de emitir uma nova URL, sem persistir a SAS.
 
 ```bash
 npm run start:dev
@@ -103,15 +115,18 @@ A API fica disponível em `http://localhost:3000`.
 | `GET`  | `/chats`                              | Conversas do aluno autenticado, com participantes, última mensagem e não lidas.                                                |
 | `GET`  | `/chats/:id/mensagens`                | Últimas 50 mensagens; aceita `?antesDe=<id>` para histórico anterior.                                                          |
 | `POST` | `/chats/:id/mensagens`                | Envia `{ "texto": "..." }` para uma conversa da qual o aluno participa.                                                       |
-| `POST` | `/chats/:id/imagens`                  | Envia multipart (`arquivo`) PNG/JPEG/WebP de até 5 MB ao storage privado.                                                     |
-| `GET`  | `/chats/:id/events`                   | Fluxo SSE autenticado; RabbitMQ transmite novas mensagens entre instâncias da API.                                             |
+| `POST` | `/chats/:id/imagens`                  | Envia multipart (`arquivo`, `clientId`) PNG/JPEG/WebP de até 5 MB ao storage privado, com idempotência.                       |
+| `GET`  | `/chats/:id/mensagens/:mensagemId/imagem` | Emite URL SAS nova após validar acesso à mensagem e ao histórico.                                                          |
+| `GET`  | `/chats/:id/events`                   | Fluxo SSE autenticado, com avisos RabbitMQ entre instâncias, heartbeat e revalidação de acesso.                                |
 
 O chat é criado na mesma transação que aprova uma sugestão do matching (ou
 confirma um vínculo manual), com as participações de padrinho e apadrinhado.
 Depois de atualizar a API, aplique a migration com `npm run migration:run`;
-nenhuma alteração manual no schema é necessária. O container `chat` precisa
-existir na conta Azure, e a API precisa de permissão de escrita/leitura nesse
-container.
+isso cria `chat_event_outbox`; nenhuma alteração manual no schema é necessária.
+O container privado `chat` precisa existir na conta Azure, e a API precisa de
+permissão de escrita/leitura nesse container. A abertura SSE é limitada a 10
+segundos; a conexão encerra no vencimento do JWT. Os clientes usam retentativa
+progressiva e recuperam deltas de mensagens e recibos ao reconectar.
 
 ### Coordenação (exige JWT com perfil `coordenador`)
 

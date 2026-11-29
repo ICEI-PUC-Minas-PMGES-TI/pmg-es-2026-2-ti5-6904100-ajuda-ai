@@ -17,6 +17,7 @@ import type { AuthenticatedRequest } from '../auth/authenticated-request.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { ChatService } from './chat.service.js';
 import { EnviarMensagemDto } from './dto/enviar-mensagem.dto.js';
+import { EnviarImagemDto } from './dto/enviar-imagem.dto.js';
 
 @Controller('chats')
 @UseGuards(JwtAuthGuard)
@@ -65,6 +66,15 @@ export class ChatController {
     return this.chats.listarRecibos(id, req.user.email, revisao, ate);
   }
 
+  @Get(':id/mensagens/:mensagemId/imagem')
+  renovarImagem(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('mensagemId', ParseIntPipe) mensagemId: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.chats.renovarImagem(id, mensagemId, req.user.email);
+  }
+
   @Sse(':id/events')
   async eventos(
     @Param('id', ParseIntPipe) id: number,
@@ -98,8 +108,14 @@ export class ChatController {
   enviarImagem(
     @Param('id', ParseIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
+    @Body() dto: EnviarImagemDto,
     @UploadedFile() arquivo?: { buffer: Buffer },
   ) {
-    return this.chats.enviarImagem(id, req.user.email, arquivo?.buffer);
+    return this.chats.enviarImagem(
+      id,
+      req.user.email,
+      arquivo?.buffer,
+      dto.clientId,
+    );
   }
 }

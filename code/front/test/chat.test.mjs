@@ -192,11 +192,14 @@ test("API usa JWT do aluno, cursor e UUID de envio sem publicar autoria fornecid
     const id = "63be4551-9576-48ef-9dd8-d0ede2e7ab8e";
     await cliente.api.enviarMensagemChat(7, "Olá", "bia@pucminas.edu.br", id);
     await cliente.api.enviarMensagemChat(7, "Olá", "bia@pucminas.edu.br", id);
+    const idImagem = "7e6bf627-54ca-487e-8f02-dbcfbdc79c17";
     await cliente.api.enviarImagemChat(
       7,
       new Blob(["imagem"], { type: "image/png" }),
       "bia@pucminas.edu.br",
+      idImagem,
     );
+    await cliente.api.renovarImagemChat(7, 1, "bia@pucminas.edu.br");
     assert.ok(pedidos[0].url.includes("programa=2026%2F2"));
     assert.ok(pedidos[1].url.includes("depoisDe=0"));
     assert.ok(
@@ -211,6 +214,8 @@ test("API usa JWT do aluno, cursor e UUID de envio sem publicar autoria fornecid
     assert.ok(pedidos[4].body instanceof FormData);
     assert.equal(pedidos[4].headers.Authorization, "Bearer jwt-aluno");
     assert.equal(pedidos[4].body.get("arquivo").type, "image/png");
+    assert.equal(pedidos[4].body.get("clientId"), idImagem);
+    assert.ok(pedidos[5].url.endsWith("/chats/7/mensagens/1/imagem"));
     await assert.rejects(cliente.api.chats("outra@pucminas.edu.br"), {
       status: 401,
     });

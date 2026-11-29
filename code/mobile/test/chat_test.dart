@@ -276,6 +276,7 @@ void main() {
       final id = novoIdMensagemChat();
       await api.enviar(7, 'Olá', id);
       await api.enviar(7, 'Olá', id);
+      await api.renovarImagem(7, 1);
       expect(
         pedidos.every((p) => p.headers['authorization'] == 'Bearer jwt'),
         isTrue,
@@ -284,6 +285,7 @@ void main() {
       expect(pedidos[1].url.queryParameters['depoisDe'], '0');
       expect(pedidos[2].body, pedidos[3].body);
       expect(jsonDecode(pedidos[2].body), {'texto': 'Olá', 'clientId': id});
+      expect(pedidos[4].url.path, '/chats/7/mensagens/1/imagem');
       expect(
         RegExp(
           r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
