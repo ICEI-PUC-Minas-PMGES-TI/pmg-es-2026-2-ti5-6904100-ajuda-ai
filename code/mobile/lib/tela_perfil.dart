@@ -10,10 +10,12 @@ import 'sessao_usuario.dart';
 import 'status_participacao.dart';
 import 'tela_cadastro_padrinho.dart';
 import 'tela_cadastro_perfil.dart';
+import 'tela_conquistas.dart';
 import 'tela_feed.dart';
 import 'tela_historico.dart';
 import 'tela_login.dart';
 import 'tela_padrinho_definido.dart';
+import 'tela_qa_gamificacao.dart';
 import 'tela_status_candidatura.dart';
 import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
@@ -98,6 +100,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _erro;
   String? _erroFoto;
   bool _detalhesCandidaturaAbertos = false;
+  String? _contaExibida;
 
   late final TextEditingController _nomeController;
   late final TextEditingController _cursoController;
@@ -113,8 +116,8 @@ class _ProfilePageState extends State<ProfilePage> {
   void initState() {
     super.initState();
     diagNav('perfil: initState');
-    _sessao.mudancas.addListener(_aoMudarSessao);
     _dados = _dadosDaSessao();
+    _contaExibida = _sessao.identidade?.email;
     _nomeController = TextEditingController(text: _dados.nome);
     _cursoController = TextEditingController(text: _dados.curso);
     _periodoController = TextEditingController(text: _dados.periodo);
@@ -124,12 +127,9 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     _turnoController = TextEditingController();
     _interessesController = TextEditingController();
-    _sincronizar();
-  }
-
-  void _aoMudarSessao() {
-    Future.microtask(() {
-      if (mounted) setState(() {});
+    _sessao.mudancas.addListener(_participacaoMudou);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sincronizar();
     });
   }
 
@@ -166,6 +166,33 @@ class _ProfilePageState extends State<ProfilePage> {
         setState(() => _erroFoto = 'Não foi possível carregar a foto. $erro');
       }
     }
+  }
+
+  void _participacaoMudou() {
+    if (!mounted) return;
+    final conta = _sessao.identidade?.email;
+    Future.microtask(() {
+      if (!mounted) return;
+      setState(() {
+        if (conta != _contaExibida) {
+          _contaExibida = conta;
+          _editando = false;
+          _salvando = false;
+          for (final controller in [
+            _nomeController,
+            _cursoController,
+            _periodoController,
+            _emailController,
+            _sobreController,
+            _turnoController,
+            _interessesController,
+          ]) {
+            controller.clear();
+          }
+        }
+        if (!_editando) _dados = _dadosDaSessao();
+      });
+    });
   }
 
   Future<void> _escolherFoto() async {
@@ -214,7 +241,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
-    _sessao.mudancas.removeListener(_aoMudarSessao);
+    _sessao.mudancas.removeListener(_participacaoMudou);
     _nomeController.dispose();
     _cursoController.dispose();
     _periodoController.dispose();
@@ -544,7 +571,12 @@ class _ProfilePageState extends State<ProfilePage> {
                 const SizedBox(height: 24),
                 const _Titulo('Acessos rápidos'),
                 const SizedBox(height: 10),
-                AcessosRapidos(itens: _acessosRapidos(status)),
+                // O atalho do painel de QA depende da resposta da API.
+                ValueListenableBuilder<bool>(
+                  valueListenable: _sessao.qaGamificacao,
+                  builder: (context, _, _) =>
+                      AcessosRapidos(itens: _acessosRapidos(status)),
+                ),
                 if (status == StatusParticipacao.apadrinhadoAguardandoMatch ||
                     status == StatusParticipacao.apadrinhadoPendente ||
                     status == StatusParticipacao.padrinhoEmAnalise ||
@@ -604,6 +636,12 @@ class _ProfilePageState extends State<ProfilePage> {
         'Feed do campus',
         () => _abrir(const FeedPage()),
       ),
+    // Coleção de conquistas (F32): obtidas e o que falta, com o critério.
+    ItemAcessoRapido(
+      Icons.emoji_events_outlined,
+      'Minhas conquistas',
+      () => _abrir(const TelaConquistas()),
+    ),
     ItemAcessoRapido(
       Icons.map_outlined,
       'Explorar mapa',
@@ -624,6 +662,13 @@ class _ProfilePageState extends State<ProfilePage> {
       'Ajuda e suporte',
       () => _abrir(const SuporteConfigPage()),
     ),
+    // Só para contas liberadas pela API (GAMIFICACAO_QA_EMAILS).
+    if (_sessao.qaGamificacao.value)
+      ItemAcessoRapido(
+        Icons.science_outlined,
+        'Testes de gamificação',
+        () => _abrir(const TelaQaGamificacao()),
+      ),
   ];
 
   void _candidatarPadrinho(BuildContext context) {
@@ -867,6 +912,8 @@ class _DetalhesCandidatura extends StatelessWidget {
       if (cadastro.disponibilidade?.isNotEmpty == true)
         ('Disponibilidade', cadastro.disponibilidade!),
       if (cadastro.genero?.isNotEmpty == true) ('Gênero', cadastro.genero!),
+      if (cadastro.preferenciaGenero != null)
+        ('Preferência de gênero', cadastro.preferenciaGenero!.descricao),
       if (cadastro.bolsistaProuni != null)
         ('Bolsista ProUni', cadastro.bolsistaProuni! ? 'Sim' : 'Não'),
       if (cadastro.deOutraCidade != null)
@@ -1056,6 +1103,8 @@ class _XpGlobalState extends State<_XpGlobal> {
   void initState() {
     super.initState();
     SessaoUsuario.atual.atualizarXp();
+    // Atalho do painel de QA: a API decide (uma consulta por conta).
+    SessaoUsuario.atual.verificarQaGamificacao();
   }
 
   @override

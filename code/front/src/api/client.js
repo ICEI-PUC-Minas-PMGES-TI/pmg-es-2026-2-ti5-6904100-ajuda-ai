@@ -1,7 +1,32 @@
+import { consumirEventosChat } from './chatStream';
+
 const API_BASE =
   import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:3000';
 
 export const feedEventsUrl = `${API_BASE}/publicacoes/events`;
+export async function streamChatMessages(chatId, email, onEvent, signal) {
+  const token = getAlunoToken(email);
+  if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
+  const controller = new AbortController();
+  const cancelar = () => controller.abort();
+  if (signal?.aborted) cancelar();
+  signal?.addEventListener('abort', cancelar, { once: true });
+  const prazo = setTimeout(cancelar,12000);
+  try {
+    const response = await fetch(`${API_BASE}/chats/${chatId}/events`, { headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` }, signal: controller.signal });
+    clearTimeout(prazo);
+    if (!response.ok) throw Object.assign(new Error('Não foi possível atualizar a conversa.'), { status: response.status });
+    await consumirEventosChat(response, onEvent, controller.signal);
+  } finally {
+    clearTimeout(prazo); signal?.removeEventListener('abort',cancelar); controller.abort();
+  }
+}
+
+function exigirEmailChat(email) {
+  const alvo = email || getAlunoSession()?.email;
+  if (!alvo) throw Object.assign(new Error('Entre na sua conta de aluno.'), {status:401});
+  return alvo;
+}
 
 const TOKEN_KEY = 'ajudaai.accessToken';
 const USER_KEY = 'ajudaai.usuario';
@@ -119,8 +144,8 @@ async function request(path, { method = 'GET', body, token, aluno, anonimo = fal
     });
   } catch (causa) {
     const mensagem = causa?.name === 'AbortError'
-      ? 'O servidor demorou para responder. Verifique se o backend está em execução.'
-      : 'Não foi possível conectar ao servidor. Verifique se o backend está em execução.';
+      ? 'O Ajuda-aí demorou para responder. Tente novamente em instantes.'
+      : 'Não foi possível conectar ao Ajuda-aí. Verifique sua conexão com a internet e tente novamente.';
     const error = new Error(mensagem);
     error.status = 0;
     throw error;
@@ -333,8 +358,8 @@ export const api = {
   liberarMatching(codigo) {
     return request(`/coordenacao/programas/liberar-matching${query({ codigo })}`, { method: 'POST' });
   },
-  executarMatching(programa) {
-    return request('/coordenacao/matching/executar', { method: 'POST', body: { programa } });
+  executarMatching(programa, operacaoId) {
+    return request('/coordenacao/matching/executar', { method: 'POST', body: { programa, operacaoId } });
   },
   execucoesMatching(programa) {
     return request(`/coordenacao/matching/execucoes${query({ programa })}`);
@@ -350,6 +375,33 @@ export const api = {
   },
   recusarSugestaoMatching(id, motivo) {
     return request(`/coordenacao/matching/sugestao/${id}/recusar`, { method: 'POST', body: { motivo } });
+  },
+  paresRecusadosMatching(programa) {
+    return request(`/coordenacao/matching/pares/recusados${query({programa})}`);
+  },
+  chats(email, programa, signal) {
+    return request(`/chats${query({ programa })}`, { aluno: exigirEmailChat(email), signal });
+  },
+  mensagensChat(id, email, { antesDe, depoisDe, signal } = {}) {
+    return request(`/chats/${id}/mensagens${query({ antesDe, depoisDe })}`, { aluno: exigirEmailChat(email), signal });
+  },
+  recibosChat(id, email, depoisDaRevisao, ateMensagemId) {
+    return request(`/chats/${id}/recibos${query({ depoisDaRevisao, ateMensagemId })}`, { aluno: exigirEmailChat(email) });
+  },
+  enviarMensagemChat(id, texto, email, clientId) {
+    return request(`/chats/${id}/mensagens`, { method: 'POST', body: { texto, clientId }, aluno: exigirEmailChat(email) });
+  },
+  gruposMatching(programa) {
+    return request(`/coordenacao/matching/grupos${query({ programa })}`);
+  },
+  destinosMatching(apadrinhadoId, vinculoOrigemId) {
+    return request(`/coordenacao/matching/destinos${query({ apadrinhadoId, vinculoOrigemId })}`);
+  },
+  transferirVinculoMatching(id, dados) {
+    return request(`/coordenacao/matching/vinculos/${id}/transferir`, { method: 'POST', body: dados });
+  },
+  reconsiderarParMatching(id, justificativa) {
+    return request(`/coordenacao/matching/pares/${id}/reconsiderar`, {method: 'POST', body: {justificativa}});
   },
   criteriosMatching(busca) {
     return request(`/coordenacao/matching/criterios${query({ busca })}`);
@@ -430,8 +482,30 @@ export const api = {
     return requestMapa('/coordenacao/pucstops/orcamento');
   },
   /** Progresso do aluno logado: nível, XP acumulado, moedas e tetos (BL-50). */
-  progressoAluno() {
-    return request('/me/xp', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  progressoAluno(email) {
+    return request('/me/xp', { aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /**
+   * A animação do nível foi exibida: não volta a aparecer (só avança, nunca concede XP).
+   * `email` prende a chamada à conta que viu a animação: com outra conta logada
+   * a requisição é recusada (401) em vez de confirmar na sessão errada.
+   */
+  confirmarCelebracaoNivel(nivel, email) {
+    return request('/me/xp/celebracoes', { method: 'POST', body: { nivel }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Pede ao servidor a vez de exibir a animação (só um aparelho recebe `autorizado`). */
+  reivindicarCelebracaoNivel(nivel, dispositivo, email) {
+    return request('/me/xp/celebracoes/reivindicar', { method: 'POST', body: { nivel, dispositivo }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Painel de QA da gamificação: 200 só para contas autorizadas no servidor. */
+  qaGamificacaoAcesso() {
+    return request('/qa/gamificacao/acesso', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Perfil simulado de um nível (cálculo do servidor, nada é gravado). */
+  qaGamificacaoSimulacao(nivel, progresso) {
+    const consulta = new URLSearchParams({ nivel: String(nivel) });
+    if (progresso !== undefined) consulta.set('progresso', String(progresso));
+    return request(`/qa/gamificacao/simulacao?${consulta}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
   },
   /** Área do campus onde o servidor aceita PucStops (limite, bbox e centro). */
   campusPucStops() {
@@ -480,6 +554,44 @@ export const api = {
   /** Só rascunho; a API responde 409 para missão já publicada. */
   excluirMissao(id) {
     return request(`/coordenacao/missoes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /* ===== Conquistas (F32) ===== */
+  /** Coordenação: `estado` opcional (rascunho, publicada, arquivada). */
+  conquistasCoordenacao(estado) {
+    return request(`/coordenacao/conquistas${query({ estado })}`);
+  },
+  /** Condições suportadas: critério, rótulo, escopo e faixa da meta. */
+  criteriosConquista() {
+    return request('/coordenacao/conquistas/criterios');
+  },
+  criarConquista(dados) {
+    return request('/coordenacao/conquistas', { method: 'POST', body: dados });
+  },
+  /** `dados.atualizadoEm` é o que a tela mostrava (409 se outra pessoa editou). */
+  atualizarConquista(id, dados) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'PATCH', body: dados });
+  },
+  publicarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/publicar`, { method: 'POST' });
+  },
+  arquivarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/arquivar`, { method: 'POST' });
+  },
+  /** Só sem uso; com desbloqueios a API responde 409 `conquista-em-uso`. */
+  excluirConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /** Aluno: coleção (obtidas, disponíveis com progresso e as desbloqueadas agora). */
+  conquistasAluno(email = getAlunoSession()?.email) {
+    return request('/me/conquistas', { aluno: email || '__sem_sessao__' });
+  },
+  /**
+   * Confirma que o aviso "Nova!" destes desbloqueios ({ id, contexto }) foi
+   * exibido. `email`: a conta que carregou a coleção (obrigatório). Se a
+   * sessão ativa for de outra conta, o pedido é recusado antes de sair.
+   */
+  confirmarConquistasVistas(vistas, email) {
+    return request('/me/conquistas/vistas', { method: 'POST', body: { vistas }, aluno: email || '__sem_sessao__' });
   },
   /** `antes`: id da última notificação carregada, para buscar as mais antigas. */
   notificacoes(limite, antes) {

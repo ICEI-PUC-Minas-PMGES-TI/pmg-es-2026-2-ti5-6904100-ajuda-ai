@@ -32,4 +32,33 @@ describe('diretório de migrations', () => {
       ).toBe(true);
     }
   });
+
+  /**
+   * Duas migrations com o mesmo timestamp rodam numa ordem que depende do
+   * nome da classe, e uma branch que reaproveita um número já usado na
+   * Sprint fica fora de ordem nos bancos que já a aplicaram. As repetições
+   * abaixo já estão aplicadas nos bancos e não podem mais ser renomeadas;
+   * qualquer outra falha aqui: escolha um timestamp depois do maior da
+   * branch de integração.
+   */
+  it('não repete timestamp (fora as repetições antigas, já aplicadas)', () => {
+    const HISTORICAS = new Set([
+      '1792700000000',
+      '1792800000000',
+      '1794300000000',
+    ]);
+    const porTimestamp = new Map<string, string[]>();
+    for (const arquivo of arquivos) {
+      const timestamp = /^(\d+)-/.exec(arquivo)?.[1];
+      if (!timestamp) continue;
+      porTimestamp.set(timestamp, [
+        ...(porTimestamp.get(timestamp) ?? []),
+        arquivo,
+      ]);
+    }
+    const repetidos = [...porTimestamp]
+      .filter(([t, nomes]) => nomes.length > 1 && !HISTORICAS.has(t))
+      .map(([t, nomes]) => `${t}: ${nomes.join(', ')}`);
+    expect(repetidos).toEqual([]);
+  });
 });

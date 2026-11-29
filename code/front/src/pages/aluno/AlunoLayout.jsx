@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, getAlunoSession, clearAlunoSession, programaAluno, selecionarProgramaAluno } from '../../api/client';
-import {escolherCiclo, resolverAluno} from '../../auth/resolverAluno';
+import {resolverAluno} from '../../auth/resolverAluno';
+import { consultarContextoAluno } from '../../auth/contextoAluno';
 import {
   aplicarAparencia,
   iniciaisDe,
   lerPreferencias,
 } from '../../auth/sessaoAluno';
 import Icon from '../../components/Icon';
+import CelebracaoAutomatica from '../../components/levelup/CelebracaoAutomatica';
 import { formatarData } from './util';
 import {
   ICONE_NOTIFICACAO,
@@ -51,37 +53,101 @@ export default function AlunoLayout() {
   const [codigo, setCodigo] = useState(programaAluno);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  const [erroAtualizacao, setErroAtualizacao] = useState('');
+  const [podeLerFeed, setPodeLerFeed] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
+  // Painel de QA da gamificação: só aparece se o SERVIDOR liberar esta conta.
+  const [qa, setQa] = useState({ email: '', liberado: false, conferido: false });
   const consultaAtual = useRef(0);
+  const confirmada = useRef(false);
+  const emVoo = useRef(null);
   const email = sessao?.email || '';
-  const recarregar = useCallback(async () => {
+  useEffect(() => {
+    if (!email || sessao?.onboardingToken) return undefined;
+    let ativo = true;
+    api.qaGamificacaoAcesso()
+      .then(() => { if (ativo) setQa({ email, liberado: true, conferido: true }); })
+      .catch(() => { if (ativo) setQa({ email, liberado: false, conferido: true }); });
+    return () => { ativo = false; };
+  }, [email, sessao?.onboardingToken]);
+  const qaLiberado = qa.email === email && qa.liberado;
+  const qaConferido = qa.email === email && qa.conferido;
+  const token = sessao?.accessToken;
+  const escopo = `${email}:${token}:${codigo}`;
+  const escopoAtual = useRef(escopo);
+  escopoAtual.current = escopo;
+  const recarregar = useCallback(async ({silencioso = false} = {}) => {
     if (!email) return;
+    const atual = getAlunoSession();
+    if (atual?.email !== email || atual?.accessToken !== token) {
+      consultaAtual.current++; confirmada.current = false;
+      setSituacao(null); setPerfil({nome: '', interesses: []}); setProgramas([]); setPodeLerFeed(false);
+      selecionarProgramaAluno(''); setCodigo(''); setSessao(atual); setCarregando(true);
+      return;
+    }
+    if (emVoo.current === escopo && silencioso) return;
     const consulta = ++consultaAtual.current;
-    setCarregando(true); setErro(''); setSituacao(null);
+    emVoo.current = escopo;
+    const vigente = () => consulta === consultaAtual.current && escopoAtual.current === escopo
+      && getAlunoSession()?.email === email && getAlunoSession()?.accessToken === token;
+    if (!silencioso || !confirmada.current) { setCarregando(true); setErro(''); }
+    setErroAtualizacao('');
     try {
-      const [p, ciclos] = await Promise.all([api.perfilAluno(), api.programasAluno()]);
-      if (consulta !== consultaAtual.current) return;
-      setPerfil(p); setProgramas(ciclos);
-      const alvo = codigo || escolherCiclo(ciclos);
-      selecionarProgramaAluno(alvo); setCodigo(alvo);
-      if (alvo || ciclos.length === 0) {
-        const retorno = await api.situacao(email, alvo);
-        if (consulta === consultaAtual.current) setSituacao(retorno);
-      }
+      const dados = await consultarContextoAluno({api, email, codigo, vigente});
+      if (!dados) return;
+      setPerfil(dados.perfil); setProgramas(dados.programas); setSituacao(dados.situacao);
+      setPodeLerFeed(dados.permissoesFeed.podeLer === true);
+      selecionarProgramaAluno(dados.programa); setCodigo(dados.programa);
+      confirmada.current = true;
+      setErro('');
     } catch (e) {
-      if (consulta !== consultaAtual.current) return;
-      setErro(e.message);
-      if (e.status === 401) {clearAlunoSession(); setSessao(null);}
-    } finally {if (consulta === consultaAtual.current) setCarregando(false);}
-  }, [email, codigo]);
-  useEffect(() => { aplicarAparencia(); recarregar(); return () => {consultaAtual.current++;}; }, [recarregar, location.pathname]);
+      if (!vigente()) return;
+      if (silencioso && confirmada.current) setErroAtualizacao(e.message);
+      else setErro(e.message);
+      if ([401, 403].includes(e.status)) {
+        clearAlunoSession();
+        setSessao(null);
+        setSituacao(null);
+        setPodeLerFeed(false);
+      }
+    } finally {
+      if (emVoo.current === escopo) emVoo.current = null;
+      if (consulta === consultaAtual.current) setCarregando(false);
+    }
+  }, [email, codigo, token, escopo]);
+  useEffect(() => {
+    aplicarAparencia();
+    void recarregar({silencioso: confirmada.current});
+    const atualizar = () => {
+      if (document.visibilityState !== 'hidden') void recarregar({silencioso: true});
+    };
+    const timer = setInterval(atualizar, 10000);
+    window.addEventListener('focus', atualizar);
+    document.addEventListener('visibilitychange', atualizar);
+    return () => {
+      consultaAtual.current++;
+      clearInterval(timer);
+      window.removeEventListener('focus', atualizar);
+      document.removeEventListener('visibilitychange', atualizar);
+    };
+  }, [recarregar, location.pathname]);
   useEffect(() => {
     let ativo = true;
+    setFotoUrl(null);
+    const sessaoAtual = getAlunoSession();
+    if (!email || !token || sessao?.onboardingToken || sessaoAtual?.email !== email || sessaoAtual?.accessToken !== token) {
+      setFotoUrl(null);
+      return () => { ativo = false; };
+    }
     api.fotoAluno()
-      .then((foto) => { if (ativo) setFotoUrl(foto?.url || null); })
+      .then((foto) => {
+        if (ativo && getAlunoSession()?.email === email && getAlunoSession()?.accessToken === token) {
+          setFotoUrl(foto?.url || null);
+        }
+      })
       .catch(() => { if (ativo) setFotoUrl(null); });
     return () => { ativo = false; };
-  }, [email]);
+  }, [email, token, sessao?.onboardingToken]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
   const resolucao = resolverAluno(perfil, situacao, programas.find(p => p.codigo === codigo));
   if (!sessao) return <Navigate to="/login" replace />;
@@ -92,13 +158,17 @@ export default function AlunoLayout() {
   const nav = [
     {secao: 'Início', itens: [
       {to: '/aluno/inicio', label: 'Início', icon: 'home'},
-      ...(resolucao.participante ? [{to: '/aluno/feed', label: 'Feed', icon: 'megaphone'}] : []),
+      ...(podeLerFeed ? [{to: '/aluno/feed', label: 'Feed', icon: 'megaphone'}] : []),
     ]},
     {secao: 'Programa', itens: [
       ...(resolucao.candidatura ? [{to: '/aluno/candidatura', label: 'Status da candidatura', icon: 'clipboard'}] : []),
-      ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : 'Meu padrinho', icon: 'users'}] : []),
+      ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : situacao?.padrinhos?.length > 1 ? 'Meus padrinhos' : 'Meu padrinho', icon: 'users'}] : []),
       {to: '/aluno/chat', label: 'Conversas', icon: 'chat'},
       {to: '/aluno/historico', label: 'Histórico', icon: 'history'},
+    ]},
+    {secao: 'Gamificação', itens: [
+      {to: '/aluno/conquistas', label: 'Conquistas', icon: 'trophy'},
+      ...(qaLiberado ? [{to: '/aluno/testes-gamificacao', label: 'Testes de gamificação', icon: 'trophy'}] : []),
     ]},
     {secao: 'Campus e recompensas', itens: [
       {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
@@ -109,11 +179,12 @@ export default function AlunoLayout() {
       {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
     ]},
   ].filter((grupo) => grupo.itens.length > 0);
-  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo,
+  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, podeLerFeed, qaLiberado, qaConferido,
     atualizarSessao: parcial => setSessao(atual => ({...atual, ...parcial}))};
   function trocarCiclo(novo) {
     if (novo === codigo) return;
     consultaAtual.current++;
+    confirmada.current = false;
     setCarregando(true);
     setSituacao(null);
     selecionarProgramaAluno(novo);
@@ -136,9 +207,12 @@ export default function AlunoLayout() {
     <div className="aluno-body"><aside className="aluno-sidebar"><AlunoNav itens={nav}/><SidebarArt/></aside>
     {menuAberto && <AlunoDrawer itens={nav} onFechar={() => setMenuAberto(false)}/>}
     <main className="aluno-content" id="conteudo">
+      {erroAtualizacao && <p role="alert">Não foi possível atualizar sua participação: {erroAtualizacao} <button type="button" onClick={() => recarregar({silencioso: true})}>Tentar novamente</button></p>}
       {erro ? <div className="aluno-state error" role="alert"><p>{erro}</p><button type="button" className="outline-button" onClick={recarregar}>Tentar novamente</button></div>
         : carregando ? <p className="aluno-loading" role="status">Carregando perfil e situação…</p> : <Outlet context={contexto}/>}
-    </main></div></div>;
+    </main></div>
+    <CelebracaoAutomatica email={email} />
+  </div>;
 }
 
 const ROTULO_TIPO = { padrinho: 'padrinho', apadrinhado: 'apadrinhado' };

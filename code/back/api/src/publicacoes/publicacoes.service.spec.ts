@@ -143,16 +143,16 @@ describe('PublicacoesService', () => {
 
     it.each([
       [
-        'padrinho de outro grupo',
-        (t: any) => (t.ParticipacaoEntity[0].grupo = 'Grupo 02'),
+        'vínculo canônico encerrado',
+        (t: any) => (t.MatchingVinculoEntity[0].ativo = false),
       ],
       [
         'vínculo encerrado',
-        (t: any) => (t.ParticipacaoEntity[0].status = 'concluido'),
+        (t: any) => (t.ParticipacaoEntity[0].status = 'aprovado'),
       ],
       [
-        'apadrinhado sem grupo',
-        (t: any) => (t.ParticipacaoEntity[1].grupo = null),
+        'apadrinhado sem elegibilidade',
+        (t: any) => (t.ParticipacaoEntity[1].status = 'aprovado'),
       ],
     ])(
       'padrinho sem vínculo ativo com o autor não exclui: %s',
@@ -389,10 +389,12 @@ describe('PublicacoesService', () => {
     });
   });
 
-  it('somente mapa pode consultar, mas não publicar/comentar/curtir; conserva exclusão própria', async () => {
+  it('somente mapa não consulta nem interage; aluno com perfil nenhuma conserva exclusão própria', async () => {
     const { service } = criarFeedTeste();
     const post = await service.criar({ texto: 'Teste' }, coordenador);
-    expect((await service.listar(somenteMapa))[0].podeInteragir).toBe(false);
+    await expect(service.listar(somenteMapa)).rejects.toThrow(
+      ForbiddenException,
+    );
     await expect(service.criar({ texto: 'X' }, somenteMapa)).rejects.toThrow(
       ForbiddenException,
     );
@@ -488,5 +490,66 @@ describe('PublicacoesService', () => {
       service.criar({ imagens: ['data:image/png;base64,abc'] }, coordenador),
     ).rejects.toThrow();
     expect(tabelas.FeedOutboxEntity).toHaveLength(1);
+  });
+
+  describe('aoGravar (conquistas do feed, F32)', () => {
+    it('comentário gravado e ciclo fechado antes da releitura: aoGravar recebe o ciclo gravado', async () => {
+      const { service, tabelas } = criarFeedTeste();
+      const post = await service.criar({ texto: 'Teste' }, coordenador);
+      const aoGravar = vi.fn(async () => {
+        // A coordenação encerra o ciclo entre o commit e a releitura.
+        tabelas.ProgramaEntity[0].etapaAtual = 'encerramento';
+      });
+      await expect(
+        service.comentar(
+          post.id,
+          'Comentário válido',
+          aluno,
+          undefined,
+          aoGravar,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      // Gravado, e quem reage ao commit soube disso com o ciclo do post.
+      expect(
+        tabelas.ComentarioEntity.filter((c) => c.publicacaoId === post.id),
+      ).toHaveLength(1);
+      expect(aoGravar).toHaveBeenCalledWith({
+        programa: ParticipacoesService.programaAtual(),
+      });
+    });
+
+    it('publicação gravada: aoGravar recebe o ciclo antes da releitura', async () => {
+      const { service } = criarFeedTeste();
+      const ordem: string[] = [];
+      const obter = service.obter.bind(service);
+      vi.spyOn(service, 'obter').mockImplementation(async (...args) => {
+        ordem.push('releitura');
+        return obter(...args);
+      });
+      const post = await service.criar(
+        { texto: 'Dica' },
+        padrinho,
+        async (g) => {
+          ordem.push(`gravado:${g.programa}`);
+        },
+      );
+      expect(post.programa).toBe(ParticipacoesService.programaAtual());
+      expect(ordem).toEqual([
+        `gravado:${ParticipacoesService.programaAtual()}`,
+        'releitura',
+      ]);
+    });
+
+    it('ação recusada (nada gravado): aoGravar não é chamado', async () => {
+      const { service } = criarFeedTeste();
+      const aoGravar = vi.fn(async () => {});
+      await expect(
+        service.criar({ texto: 'X' }, aluno, aoGravar),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.comentar(900, 'oi', aluno, undefined, aoGravar),
+      ).rejects.toThrow();
+      expect(aoGravar).not.toHaveBeenCalled();
+    });
   });
 });
