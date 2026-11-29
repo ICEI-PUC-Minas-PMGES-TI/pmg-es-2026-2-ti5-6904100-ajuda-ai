@@ -107,9 +107,12 @@ const DIA = 24 * HORA;
 const iso = (ms: number) => new Date(ms).toISOString().replace('Z', '+00:00');
 
 const MIGRATIONS = Object.entries(
-  import.meta.glob<Record<string, unknown>>('../src/migrations/*.ts', {
-    eager: true,
-  }),
+  // Os `.spec.ts` ficam fora do glob, e não só do filtro: com `eager`, o
+  // import já registraria os testes deles dentro deste arquivo.
+  import.meta.glob<Record<string, unknown>>(
+    ['../src/migrations/*.ts', '!../src/migrations/*.spec.ts'],
+    { eager: true },
+  ),
 )
   .filter(([arquivo]) => !arquivo.endsWith('.spec.ts'))
   .flatMap(([, modulo]) =>

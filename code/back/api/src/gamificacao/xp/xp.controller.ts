@@ -41,6 +41,11 @@ export class XpController {
     private readonly dataSource: DataSource,
   ) {}
 
+  /**
+   * Só leitura. As conquistas (F32) não são conferidas aqui: cada fonte de
+   * progresso confere no próprio gancho, depois do commit (totem, missão,
+   * feed, ajuste da coordenação e o XP da própria conquista).
+   */
   @Get()
   async resumo(@Req() requisicao: AuthenticatedRequest) {
     return this.xp.resumo(
