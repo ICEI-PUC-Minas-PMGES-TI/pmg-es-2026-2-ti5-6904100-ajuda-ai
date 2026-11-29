@@ -189,7 +189,6 @@ function prepararServico(cenario: Cenario = {}) {
   );
   const avisos: number[] = [];
   const missoes = {
-    travarMissoesAtivasDeEncontro: vi.fn(async () => ['missao-ativa']),
     missoesCumpridasPorEncontro: vi.fn(async () => missoesCumpridas),
     registrarMissoesDeEncontro: vi.fn(async (...args: unknown[]) =>
       Number(args[4]) > 0 ? ganhoDaMissao : null,

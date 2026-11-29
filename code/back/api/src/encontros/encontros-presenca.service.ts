@@ -20,6 +20,7 @@ import {
   CHECKIN_ANTECEDENCIA_MIN,
   RAIO_EVENTO_METROS,
   semanaDe,
+  TRAVA_CATALOGO_MISSOES,
   xpPrevisto,
 } from '../gamificacao/missoes/missoes.js';
 import { MissoesService } from '../gamificacao/missoes/missoes.service.js';
@@ -193,9 +194,11 @@ export class EncontrosPresencaService {
         TRAVA_PRESENCA_PARTICIPANTE,
         usuarioId,
       ]);
-      const missoesAtivas = await this.missoes.travarMissoesAtivasDeEncontro(
-        qr,
-        encontro.programa,
+      // Publicações no ciclo terminam antes de fixar o horário da presença
+      // ou aguardam a contabilização das missões neste check-in.
+      await qr.query(
+        'SELECT pg_advisory_xact_lock_shared($1, hashtext($2))',
+        [TRAVA_CATALOGO_MISSOES, encontro.programa],
       );
       // O relógio é lido depois das travas, para uma requisição que esperou
       // não usar a janela ou a semana anterior.
@@ -244,7 +247,6 @@ export class EncontrosPresencaService {
             contabilizar,
             niveis,
             agora,
-            missoesAtivas,
           )
         : null;
 
@@ -656,7 +658,6 @@ export class EncontrosPresencaService {
     contabilizar: number[],
     niveis: SubidaDeNivel[],
     agora: Date,
-    missoesAtivas: readonly string[],
   ) {
     const regras = await this.regrasXp.configuracoesVigentes(
       [ACAO_XP_ENCONTRO, ACAO_XP_MISSAO],
@@ -687,7 +688,6 @@ export class EncontrosPresencaService {
         combinacao,
         niveis,
         agora,
-        missoesAtivas,
       );
       if (participante === usuarioAtual) meuGanho = ganho;
     }
@@ -703,7 +703,6 @@ export class EncontrosPresencaService {
     combinacao: RegraDeEncontro | null,
     niveis: SubidaDeNivel[],
     agora: Date,
-    missoesAtivas: readonly string[],
   ) {
     const combinaMissao = combinacao !== null;
     const papel =
@@ -717,7 +716,6 @@ export class EncontrosPresencaService {
       encontro.programa,
       papel,
       agora,
-      missoesAtivas,
     );
     const chave = `encontro:${encontro.id}:usuario:${participante}`;
     const configurada =

@@ -427,22 +427,6 @@ export class MissoesService {
     return resultado;
   }
 
-  async travarMissoesAtivasDeEncontro(
-    qr: QueryRunner,
-    ciclo: string,
-  ): Promise<string[]> {
-    // A vigência fica definida antes da espera pela carteira. Arquivar ou
-    // prorrogar uma missão selecionada espera o fim do check-in.
-    const linhas = (await qr.query(
-      `SELECT "id" FROM ${g}."missoes"
-        WHERE "ciclo" = $1 AND "requisito" = 'ENCONTRO' AND "ativa"
-          AND "publicada_em" IS NOT NULL
-        ORDER BY "id" FOR SHARE`,
-      [ciclo],
-    )) as Array<{ id: string }>;
-    return linhas.map(({ id }) => id);
-  }
-
   async missoesCumpridasPorEncontro(
     qr: QueryRunner,
     usuarioId: number,
@@ -450,9 +434,7 @@ export class MissoesService {
     ciclo: string,
     papel: NonNullable<AcessoMissoes['papel']>,
     agora: Date,
-    missoesAtivas: readonly string[],
   ): Promise<MissaoDeEncontro[]> {
-    if (missoesAtivas.length === 0) return [];
     const semana = semanaDe(agora);
     const publico = sqlMissaoAlcancavel('m', {
       podePublicar: false,
@@ -469,7 +451,8 @@ export class MissoesService {
        FROM ${g}."missoes" m
        JOIN ${this.u}."encontro_presencas" minha ON minha."encontro_id" = $5
          AND minha."usuario_id" = $1 AND minha."contabilizada_em" IS NOT NULL
-       WHERE m."ciclo" = $4 AND m."id" = ANY($6::uuid[])
+       WHERE m."ciclo" = $4 AND m."requisito" = 'ENCONTRO'
+         AND m."publicada_em" IS NOT NULL
          AND ${sqlMissaoVisivel('m', 'minha."contabilizada_em"')} AND ${publico}
          AND minha."contabilizada_em" >= GREATEST(m."inicio", m."publicada_em",
            CASE WHEN m."tipo" = 'SEMANAL' THEN $3::date::timestamp AT TIME ZONE 'America/Sao_Paulo' END)
@@ -481,7 +464,7 @@ export class MissoesService {
                (CASE WHEN m."tipo" = 'SEMANAL' THEN $3::date END)
          )
        ORDER BY m."xp" DESC, m."id"`,
-      [usuarioId, '', semana, ciclo, encontroId, missoesAtivas],
+      [usuarioId, '', semana, ciclo, encontroId],
     )) as MissaoDeEncontro[];
   }
 

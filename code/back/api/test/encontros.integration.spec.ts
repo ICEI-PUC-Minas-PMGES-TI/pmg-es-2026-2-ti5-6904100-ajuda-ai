@@ -30,6 +30,7 @@ import { MissoesAdminService } from '../src/gamificacao/missoes/missoes-admin.se
 import {
   chaveConclusao,
   semanaDe,
+  TRAVA_CATALOGO_MISSOES,
 } from '../src/gamificacao/missoes/missoes.js';
 import { MissoesService } from '../src/gamificacao/missoes/missoes.service.js';
 import { PucStopsAdminService } from '../src/gamificacao/pucstops/pucstops-admin.service.js';
@@ -1831,25 +1832,103 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
     }
   });
 
-  it.each([true, false])(
-    'preserva as missões ativas enquanto o check-in espera pela carteira (ativa: %s)',
-    async (ativaAoContabilizar) => {
+  it('credita missão publicada antes da presença enquanto o check-in aguarda o catálogo', async () => {
+    const encontro = await encontros.criar(padrinho, dadosDoEncontro(5));
+    await responder(apadrinhado, encontro.id, 'aceito');
+    await confirmar(apadrinhado, encontro.id);
+    const admin = new MissoesAdminService(ds);
+    const dados = {
+      descricao: 'Confirme presença no encontro.',
+      tipo: 'UNICA',
+      xp: 70,
+      requisito: 'ENCONTRO',
+    } as const;
+    const existente = await admin.criar(
+      {
+        ...dados,
+        titulo: 'Missão agendada para outro dia',
+        inicio: new Date(agora() + 24 * 60 * MIN).toISOString(),
+        ativar: true,
+      },
+      null,
+    );
+    const nova = await admin.criar(
+      { ...dados, titulo: 'Missão publicada durante a espera' },
+      null,
+    );
+    const publicacao = ds.createQueryRunner();
+    await publicacao.startTransaction();
+    let checkin: ReturnType<EncontrosPresencaService['confirmar']> | undefined;
+    try {
+      await publicacao.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
+        TRAVA_CATALOGO_MISSOES,
+        CICLO,
+      ]);
+      // A seleção anterior esperava pela linha da missão já ativa.
+      await publicacao.query(
+        'SELECT id FROM gamificacao.missoes WHERE id = $1 FOR UPDATE',
+        [existente.id],
+      );
+      checkin = confirmar(padrinho, encontro.id);
+      void checkin.catch(() => undefined);
+      await esperarTravaDeEncontro('%$1%');
+
+      await publicacao.query(
+        `UPDATE gamificacao.missoes
+           SET ativa = true, publicada_em = date_trunc('milliseconds', clock_timestamp())
+           WHERE id = $1`,
+        [nova.id],
+      );
+      await publicacao.commitTransaction();
+
+      const resultado = await checkin;
+      const [{ publicada_em }] = (await ds.query(
+        'SELECT publicada_em FROM gamificacao.missoes WHERE id = $1',
+        [nova.id],
+      )) as Array<{ publicada_em: Date }>;
+      expect(Date.parse(resultado.confirmadoEm)).toBeGreaterThanOrEqual(
+        publicada_em.getTime(),
+      );
+      expect(resultado).toMatchObject({ encontroRealizado: true, xpMissao: 70 });
+      expect(
+        await ds.query(
+          'SELECT xp_creditado FROM gamificacao.missoes_conclusoes WHERE missao_id = $1 AND usuario_id = $2',
+          [nova.id, padrinho],
+        ),
+      ).toEqual([{ xp_creditado: 70 }]);
+    } finally {
+      if (publicacao.isTransactionActive) await publicacao.rollbackTransaction();
+      await publicacao.release();
+      await checkin?.catch(() => undefined);
+      await admin.definirAtiva(existente.id, false);
+      await admin.definirAtiva(nova.id, false);
+    }
+  });
+
+  it.each([
+    { operacao: 'arquivar', ativaAoContabilizar: true },
+    { operacao: 'reativar', ativaAoContabilizar: false },
+    { operacao: 'criar ativa', ativaAoContabilizar: false },
+  ])(
+    'preserva as missões ativas enquanto o check-in espera pela carteira ($operacao)',
+    async ({ operacao, ativaAoContabilizar }) => {
       const encontro = await encontros.criar(padrinho, dadosDoEncontro(5));
       await responder(apadrinhado, encontro.id, 'aceito');
       await confirmar(apadrinhado, encontro.id);
       const admin = new MissoesAdminService(ds);
-      const missao = await admin.criar(
-        {
-          titulo: 'Missão durante a espera pela carteira',
-          descricao: 'Confirme presença no encontro.',
-          tipo: 'UNICA',
-          xp: 70,
-          requisito: 'ENCONTRO',
-          ativar: true,
-        },
-        null,
-      );
-      if (!ativaAoContabilizar) await admin.definirAtiva(missao.id, false);
+      const dados = {
+        titulo: 'Missão durante a espera pela carteira',
+        descricao: 'Confirme presença no encontro.',
+        tipo: 'UNICA',
+        xp: 70,
+        requisito: 'ENCONTRO',
+        ativar: true,
+      } as const;
+      const missao =
+        operacao === 'criar ativa' ? null : await admin.criar(dados, null);
+      if (missao && !ativaAoContabilizar) {
+        await admin.definirAtiva(missao.id, false);
+      }
       await ds.query(
         `INSERT INTO gamificacao.xp_carteiras (usuario_id) VALUES ($1) ON CONFLICT DO NOTHING`,
         [padrinho],
@@ -1866,15 +1945,15 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
           '%"xp_carteiras" WHERE "usuario_id" = $1 FOR UPDATE%',
         );
 
-        alteracao = admin.definirAtiva(missao.id, !ativaAoContabilizar);
+        alteracao = missao
+          ? admin.definirAtiva(missao.id, !ativaAoContabilizar)
+          : admin.criar(dados, null);
         void alteracao.catch(() => undefined);
-        if (ativaAoContabilizar) {
-          await esperarTravaDeEncontro(
-            '%"missoes" WHERE "id" = $1 FOR UPDATE%',
-          );
-        } else {
-          await alteracao;
-        }
+        await esperarTravaDeEncontro(
+          missao
+            ? '%pg_advisory_xact_lock($1, hashtext("ciclo"))%'
+            : '%pg_advisory_xact_lock($1, hashtext($2))%',
+        );
         await bloqueio.commitTransaction();
 
         const xpEsperado = ativaAoContabilizar ? 70 : 0;
@@ -1882,19 +1961,21 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
           encontroRealizado: true,
           xpMissao: xpEsperado,
         });
-        await alteracao;
+        const alterada = await alteracao;
         expect(
           await ds.query(
             `SELECT xp_creditado FROM gamificacao.missoes_conclusoes
              WHERE missao_id = $1 AND usuario_id = $2`,
-            [missao.id, padrinho],
+            [alterada.id, padrinho],
           ),
         ).toEqual(ativaAoContabilizar ? [{ xp_creditado: xpEsperado }] : []);
       } finally {
         if (bloqueio.isTransactionActive) await bloqueio.rollbackTransaction();
         await bloqueio.release();
-        await Promise.allSettled([checkin, alteracao]);
-        await admin.definirAtiva(missao.id, false);
+        const [alterada] = await Promise.allSettled([alteracao, checkin]);
+        const limpar =
+          alterada.status === 'fulfilled' ? (alterada.value ?? missao) : missao;
+        if (limpar) await admin.definirAtiva(limpar.id, false);
       }
     },
   );
