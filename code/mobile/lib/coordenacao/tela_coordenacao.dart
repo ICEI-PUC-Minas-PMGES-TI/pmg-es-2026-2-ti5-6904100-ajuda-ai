@@ -266,6 +266,18 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
       _abrirCandidaturas(status: 'sem_vinculo', publico: 'apadrinhado');
       return;
     }
+    // Pendência do painel (F10): a fila de entrega de resgates (F29) só
+    // existe na versão web; sem isto o destino cairia na tela de programas.
+    if (destino == 'resgates') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'A entrega de resgates é feita na versão web da coordenação.',
+          ),
+        ),
+      );
+      return;
+    }
     if (destino == 'configuracoes') {
       Navigator.of(context).push(
         MaterialPageRoute(
