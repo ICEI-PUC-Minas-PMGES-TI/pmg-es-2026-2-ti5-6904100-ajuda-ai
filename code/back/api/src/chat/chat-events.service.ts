@@ -41,6 +41,8 @@ function ehEventoChat(valor: unknown): valor is ChatEvent {
 
 @Injectable()
 export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
+  private static readonly RETENCAO_PUBLICADOS_MS = 24 * 60 * 60 * 1000;
+  private static readonly LOTE_LIMPEZA = 1000;
   private readonly logger = new Logger(ChatEventsService.name);
   private readonly eventos = new Subject<ChatEvent>();
   private readonly vistos = new Set<string>();
@@ -50,6 +52,7 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
   private conexao?: AmqpConnectionManager;
   private canal?: ChannelWrapper;
   private timer?: ReturnType<typeof setInterval>;
+  private limpezaTimer?: ReturnType<typeof setInterval>;
   private emExecucao?: Promise<void>;
   private pronto = false;
 
@@ -61,13 +64,19 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
       'RABBITMQ_CHAT_EXCHANGE',
       'ajuda-ai.chat',
     );
-    this.fila = config.get<string>(
-      'RABBITMQ_CHAT_QUEUE',
-      'ajuda-ai.chat.sse',
-    );
+    this.fila = config.get<string>('RABBITMQ_CHAT_QUEUE', 'ajuda-ai.chat.sse');
   }
 
   onModuleInit(): void {
+    const limpar = () => {
+      void this.limparPublicados().catch(() =>
+        this.logger.warn('Limpeza da outbox do chat falhou; será repetida.'),
+      );
+    };
+    limpar();
+    this.limpezaTimer = setInterval(limpar, 60 * 60 * 1000);
+    this.limpezaTimer.unref();
+
     const url = this.config.get<string>('RABBITMQ_URL');
     if (!url) {
       this.logger.warn(
@@ -85,7 +94,9 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
       this.pronto = false;
     });
     this.conexao.on('connectFailed', () =>
-      this.logger.warn('RabbitMQ do chat indisponível; nova tentativa automática.'),
+      this.logger.warn(
+        'RabbitMQ do chat indisponível; nova tentativa automática.',
+      ),
     );
     this.canal = this.conexao.createChannel({
       confirm: true,
@@ -113,12 +124,36 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
     });
     this.canal.on('error', () => {
       this.pronto = false;
-      this.logger.warn('Canal RabbitMQ do chat indisponível; aguardando reconexão.');
+      this.logger.warn(
+        'Canal RabbitMQ do chat indisponível; aguardando reconexão.',
+      );
     });
     this.timer = setInterval(() => {
       void this.despachar();
     }, 1000);
     this.timer.unref();
+  }
+
+  async limparPublicados(): Promise<void> {
+    const schemaNome =
+      (this.dados.options as { schema?: string }).schema ?? 'feed';
+    const schema = `"${schemaNome.replaceAll('"', '""')}"`;
+    const antesDe = new Date(
+      Date.now() - ChatEventsService.RETENCAO_PUBLICADOS_MS,
+    );
+    let removidos: number;
+    do {
+      const linhas = (await this.dados.query(
+        `DELETE FROM ${schema}."chat_event_outbox" ` +
+          `WHERE "id" IN (` +
+          `SELECT "id" FROM ${schema}."chat_event_outbox" ` +
+          `WHERE "publicado_em" < $1 ` +
+          `ORDER BY "publicado_em" ASC LIMIT $2` +
+          `) RETURNING "id"`,
+        [antesDe, ChatEventsService.LOTE_LIMPEZA],
+      )) as Array<{ id: string }>;
+      removidos = linhas.length;
+    } while (removidos === ChatEventsService.LOTE_LIMPEZA);
   }
 
   async registrar(
@@ -128,7 +163,12 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const repositorio = manager.getRepository(ChatEventOutboxEntity);
     await repositorio.save(
-      repositorio.create({ id: randomUUID(), chatId, revisao, publicadoEm: null }),
+      repositorio.create({
+        id: randomUUID(),
+        chatId,
+        revisao,
+        publicadoEm: null,
+      }),
     );
   }
 
@@ -150,7 +190,9 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.emExecucao;
     } catch {
-      this.logger.warn('Entrega de evento do chat adiada; item continua na outbox.');
+      this.logger.warn(
+        'Entrega de evento do chat adiada; item continua na outbox.',
+      );
     } finally {
       this.emExecucao = undefined;
     }
@@ -219,6 +261,7 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.timer);
+    clearInterval(this.limpezaTimer);
     this.pronto = false;
     await this.emExecucao;
     this.eventos.complete();

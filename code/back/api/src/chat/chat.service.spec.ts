@@ -491,7 +491,9 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(c.mensagens[0].imagemChave).toMatch(
       new RegExp(`^chat/chats/${chat}/.+\\.png$`),
     );
-    expect(enviada.imagemUrl).toContain(`https://storage.test/chat/chats/${chat}/`);
+    expect(enviada.imagemUrl).toContain(
+      `https://storage.test/chat/chats/${chat}/`,
+    );
     expect(enviada).not.toHaveProperty('imagemChave');
     expect(c.recibos).toHaveLength(1);
 
@@ -505,6 +507,73 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await expect(
       c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
     ).rejects.toThrow(/encontrada/);
+  });
+
+  it('mantém a conversa disponível quando a SAS de uma imagem falha', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      randomUUID(),
+    );
+    vi.spyOn(c.armazenamento, 'sasLeitura').mockImplementation(() => {
+      throw new Error('Storage indisponível');
+    });
+
+    const pagina = await c.servicoChat.listarMensagens(chat, email(c, 100));
+
+    expect(pagina.mensagens).toHaveLength(1);
+    expect(pagina.mensagens[0].imagemUrl).toBeNull();
+    expect(pagina.mensagens[0].temImagem).toBe(true);
+    expect(pagina.podeEnviar).toBe(true);
+  });
+
+  it('recupera a mensagem concorrente após colisão da chave idempotente', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const clientId = randomUUID();
+    const repo = c.repos.MensagemChatEntity;
+    let concorrente: any;
+    const transacao = c.dados.transaction.bind(c.dados);
+    vi.spyOn(c.dados, 'transaction').mockImplementation(async (acao: any) => {
+      try {
+        return await transacao(acao);
+      } catch (erro) {
+        if (concorrente && !c.mensagens.some((m) => m.id === 987))
+          c.mensagens.push(concorrente);
+        throw erro;
+      }
+    });
+    vi.spyOn(repo, 'save').mockImplementation(async (registro: any) => {
+      concorrente = {
+        ...registro,
+        id: 987,
+        imagemChave:
+          `chat/chats/${chat}/100/${clientId}-` +
+          '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6.png',
+      };
+      throw {
+        driverError: {
+          code: '23505',
+          constraint: 'uq_chat_mensagem_cliente',
+        },
+      };
+    });
+
+    const resposta = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      clientId,
+    );
+
+    expect(resposta.id).toBe(987);
+    expect(resposta.clientId).toBe(clientId);
+    expect(c.mensagens).toHaveLength(1);
   });
 
   it('recusa reutilizar o UUID de imagem para bytes diferentes', async () => {

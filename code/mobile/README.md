@@ -113,6 +113,13 @@ também exigem a descrição de acesso à biblioteca. A integração do plugin �
 compartilhada, mas o build iOS depende da criação dessa plataforma em macOS.
 Referência: [documentação do gal](https://pub.dev/packages/gal).
 
+## Conversas e imagens
+
+O app lista conversas, envia mensagens de texto e pode visualizar imagens
+recebidas. Quando uma URL privada de imagem expira, o app solicita uma nova à
+API, que revalida o acesso ao histórico. O envio de imagens está disponível na
+interface web; ainda não há envio de imagens pelo app mobile.
+
 Para validar em Android físico, reconstrua o app com `flutter run -d <device-id>`
 (plugins novos não entram só com hot reload), abra o feed e amplie uma imagem.
 Salve, conceda a permissão se solicitada e confira **Imagem salva na galeria**

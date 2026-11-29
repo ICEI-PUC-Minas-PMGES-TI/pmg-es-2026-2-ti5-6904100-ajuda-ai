@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -8,6 +9,8 @@ import {
   mesclarMensagens,
   buscarPaginasChat,
   tituloConversa,
+  hashArquivoChat,
+  novoIdClienteChat,
 } from "../src/pages/aluno/chatDados.js";
 
 const server = await createServer({
@@ -49,6 +52,18 @@ test("lista distingue grupo, privado, não lidas e histórico", () => {
     assert.ok(html.includes(texto));
   assert.equal(tituloConversa(chats[1]), "Ana");
 });
+
+test("hash de imagem usa SHA-256 alternativo quando SubtleCrypto não existe", async () => {
+  const conteudo = Buffer.alloc(128_000, 97);
+  const hash = await hashArquivoChat(new Blob([conteudo]), {});
+  assert.equal(hash, createHash("sha256").update(conteudo).digest("hex"));
+});
+
+test("UUID de idempotência tem fallback quando randomUUID não está disponível", () => {
+  const uuid = novoIdClienteChat({});
+  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+});
+
 test("mensagens usam a identidade da participação e os recibos reais", () => {
   const html = renderToStaticMarkup(
     React.createElement(MensagensChat, {
@@ -70,8 +85,16 @@ test("mensagens usam a identidade da participação e os recibos reais", () => {
           id: 3,
           remetenteParticipacaoId: 1,
           remetenteNome: "Ana",
+          temImagem: true,
           imagemUrl: "https://storage.test/chat/image.png",
           texto: "Imagem",
+        },
+        {
+          id: 4,
+          remetenteParticipacaoId: 1,
+          texto: "Imagem",
+          temImagem: true,
+          imagemUrl: null,
         },
       ],
       meusIds: [100],
@@ -84,6 +107,7 @@ test("mensagens usam a identidade da participação e os recibos reais", () => {
   assert.doesNotMatch(html, /Lida por todos/);
   assert.match(html, /alt="Imagem enviada na conversa"/);
   assert.match(html, /https:\/\/storage\.test\/chat\/image\.png/);
+  assert.ok(html.includes("Tentar obter link da imagem"));
 });
 test("confirmação de leitura do grupo indica todos os destinatários", () => {
   const html = renderToStaticMarkup(

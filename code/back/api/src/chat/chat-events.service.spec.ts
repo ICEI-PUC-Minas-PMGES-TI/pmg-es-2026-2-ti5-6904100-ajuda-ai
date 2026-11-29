@@ -17,6 +17,30 @@ function mensagem(valor: unknown): ConsumeMessage {
 }
 
 describe('ChatEventsService', () => {
+  it('remove em lotes somente eventos publicados há mais de 24 horas', async () => {
+    const antigos = Array.from({ length: 1000 }, (_, i) => ({ id: `${i}` }));
+    const query = vi
+      .fn(async (_sql: string, _parametros: unknown[]) => [])
+      .mockResolvedValueOnce(antigos)
+      .mockResolvedValueOnce([]);
+    const service = new ChatEventsService(new ConfigService({}), {
+      options: { schema: 'feed"chat' },
+      query,
+    } as unknown as DataSource);
+
+    await service.limparPublicados();
+
+    expect(query).toHaveBeenCalledTimes(2);
+    const [sql, [corte, lote]] = query.mock.calls[0];
+    expect(sql).toContain('"feed""chat"."chat_event_outbox"');
+    expect(sql).toContain('"publicado_em" < $1');
+    expect(sql).toContain('LIMIT $2');
+    expect(corte.getTime()).toBeLessThanOrEqual(
+      Date.now() - 24 * 60 * 60 * 1000,
+    );
+    expect(lote).toBe(1000);
+  });
+
   it('grava um evento estável na outbox pelo manager da transação do chat', async () => {
     const salvo: unknown[] = [];
     const repositorio = {

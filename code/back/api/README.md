@@ -82,6 +82,10 @@ inicie o serviço local com `docker compose up -d rabbitmq` (a partir de `code`)
 Com a URL configurada, a indisponibilidade do broker mantém a outbox pendente
 até a reconexão. Se `RABBITMQ_URL` estiver ausente, configure-a e reinicie a API
 para ativar o publicador.
+O publicador consulta a outbox em intervalos de 1 segundo e o SSE revalida o
+estado em intervalos de 2 segundos como recuperação; portanto, notificações
+podem levar até alguns segundos, mesmo com o broker disponível. Eventos já
+publicados são removidos após 24 horas para limitar o crescimento da outbox.
 
 Uploads incluem `clientId` (UUID) no multipart. Clientes devem reutilizar o mesmo
 UUID ao repetir um envio cujo resultado HTTP ficou incerto; a API devolve a
@@ -89,6 +93,11 @@ mensagem já persistida, recusa reutilizar o UUID com outros bytes e não cria u
 segunda mensagem. URLs SAS de imagem expiram; use a rota autenticada de renovação
 quando uma imagem antiga deixar de abrir. A rota revalida o período de acesso ao
 histórico antes de emitir uma nova URL, sem persistir a SAS.
+No desenvolvimento, a web também permite upload via HTTP no IP da rede local:
+quando `SubtleCrypto` não está disponível, calcula SHA-256 em JavaScript e gera
+o UUID de idempotência sem depender de `crypto.randomUUID`.
+O app mobile permite visualizar imagens e renovar URLs expiradas; o envio de
+imagens está disponível na interface web, não no app mobile.
 
 ```bash
 npm run start:dev
@@ -121,8 +130,9 @@ A API fica disponível em `http://localhost:3000`.
 
 O chat é criado na mesma transação que aprova uma sugestão do matching (ou
 confirma um vínculo manual), com as participações de padrinho e apadrinhado.
-Depois de atualizar a API, aplique a migration com `npm run migration:run`;
-isso cria `chat_event_outbox`; nenhuma alteração manual no schema é necessária.
+Depois de atualizar a API, aplique as migrations com `npm run migration:run`;
+elas adicionam a chave privada às mensagens e criam `chat_event_outbox`; nenhuma
+alteração manual no schema é necessária.
 O container privado `chat` precisa existir na conta Azure, e a API precisa de
 permissão de escrita/leitura nesse container. A abertura SSE é limitada a 10
 segundos; a conexão encerra no vencimento do JWT. Os clientes usam retentativa

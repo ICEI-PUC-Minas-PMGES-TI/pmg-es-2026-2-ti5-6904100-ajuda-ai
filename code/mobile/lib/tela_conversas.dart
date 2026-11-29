@@ -571,9 +571,6 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   }
 
   void _tentarRenovarImagem(Map<String, dynamic> mensagem) {
-    final id = (mensagem['id'] as num).toInt();
-    _imagensRenovadas.remove(id);
-    _imagensRenovadas.add(id);
     unawaited(_renovarImagem(mensagem));
   }
 
@@ -672,6 +669,11 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                                     );
                                   },
                                 ),
+                              )
+                            else if (m['temImagem'] == true)
+                              TextButton(
+                                onPressed: () => _tentarRenovarImagem(m),
+                                child: const Text('Tentar obter link da imagem'),
                               )
                             else
                               Text('${m['texto']}'),

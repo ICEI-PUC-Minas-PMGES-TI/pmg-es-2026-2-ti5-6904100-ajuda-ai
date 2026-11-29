@@ -218,17 +218,26 @@ export class ChatService {
           : destinados.length && entregues === destinados.length
             ? 'entregue'
             : 'enviada';
-      const imagemUrl = m.imagemChave
-        ? this.exigirStorage()
-            .sasLeitura('chat', m.imagemChave.slice('chat/'.length))
-            .url
-        : null;
+      let imagemUrl: string | null = null;
+      if (m.imagemChave) {
+        try {
+          imagemUrl = this.exigirStorage().sasLeitura(
+            'chat',
+            m.imagemChave.slice('chat/'.length),
+          ).url;
+        } catch {
+          this.logger.warn(
+            `Não foi possível gerar link da imagem da mensagem ${m.id}.`,
+          );
+        }
+      }
       return {
         id: m.id,
         chatId: m.chatId,
         remetenteParticipacaoId: m.remetenteParticipacaoId,
         texto: m.texto,
         imagemUrl,
+        temImagem: Boolean(m.imagemChave),
         remetenteNome: m.remetenteNome,
         clientId: m.clientId,
         criadaEm: m.criadaEm,
@@ -445,11 +454,7 @@ export class ChatService {
     });
   }
 
-  async renovarImagem(
-    chatId: number,
-    mensagemId: number,
-    email: string,
-  ) {
+  async renovarImagem(chatId: number, mensagemId: number, email: string) {
     if (!Number.isSafeInteger(mensagemId) || mensagemId < 1)
       throw new BadRequestException('Identificador de mensagem inválido.');
     return this.comAcesso(chatId, email, false, async (manager, c) => {
@@ -629,8 +634,7 @@ export class ChatService {
             throw new NotFoundException('Imagem não encontrada.');
           return (await this.serializar(manager, [anterior]))[0];
         }
-        if (!c.podeEnviar)
-          throw new ConflictException(c.motivoBloqueio!);
+        if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
         const mensagem = await repoMensagens.save(
           repoMensagens.create({
             chatId,
@@ -677,6 +681,38 @@ export class ChatService {
         return (await this.serializar(manager, [mensagem]))[0];
       });
     } catch (erro) {
+      let erroFinal = erro;
+      if (this.ehDuplicidadeClientId(erro)) {
+        try {
+          const existente = await this.comAcesso(
+            chatId,
+            email,
+            false,
+            async (manager, contexto) => {
+              const anterior = await manager
+                .getRepository(MensagemChatEntity)
+                .findOne({
+                  where: {
+                    chatId,
+                    remetenteParticipacaoId: In(contexto.ids),
+                    clientId: idempotencia,
+                  },
+                });
+              if (!anterior) return null;
+              if (anterior.imagemChave !== blob.chave)
+                throw new ConflictException(
+                  'O identificador já foi usado para outra imagem.',
+                );
+              if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
+                throw new NotFoundException('Imagem não encontrada.');
+              return (await this.serializar(manager, [anterior]))[0];
+            },
+          );
+          if (existente) return existente;
+        } catch (falhaRecuperacao) {
+          erroFinal = falhaRecuperacao;
+        }
+      }
       let referenciada: boolean;
       try {
         referenciada =
@@ -687,7 +723,7 @@ export class ChatService {
         this.logger.warn(
           `Não foi possível verificar a imagem do chat ${chatId}; ela foi preservada.`,
         );
-        throw erro;
+        throw erroFinal;
       }
       if (!referenciada) {
         try {
@@ -698,8 +734,20 @@ export class ChatService {
           );
         }
       }
-      throw erro;
+      throw erroFinal;
     }
+  }
+
+  private ehDuplicidadeClientId(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const causa = erro as {
+      code?: unknown;
+      constraint?: unknown;
+      driverError?: { code?: unknown; constraint?: unknown };
+    };
+    const codigo = causa.driverError?.code ?? causa.code;
+    const constraint = causa.driverError?.constraint ?? causa.constraint;
+    return codigo === '23505' && constraint === 'uq_chat_mensagem_cliente';
   }
 
   async observarMensagens(chatId: number, email: string, expiraEm: number) {

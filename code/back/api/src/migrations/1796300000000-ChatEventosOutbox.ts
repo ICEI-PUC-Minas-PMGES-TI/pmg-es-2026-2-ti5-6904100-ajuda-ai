@@ -4,10 +4,9 @@ export class ChatEventosOutbox1796300000000 implements MigrationInterface {
   name = 'ChatEventosOutbox1796300000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    const schema =
-      `"${((queryRunner.connection.options as { schema?: string }).schema ?? 'feed').replaceAll('"', '""')}"`;
+    const schema = `"${((queryRunner.connection.options as { schema?: string }).schema ?? 'feed').replaceAll('"', '""')}"`;
     await queryRunner.query(`
-      CREATE TABLE ${schema}."chat_event_outbox" (
+      CREATE TABLE IF NOT EXISTS ${schema}."chat_event_outbox" (
         "id" uuid NOT NULL,
         "chat_id" integer NOT NULL,
         "revisao" integer NOT NULL,
@@ -18,7 +17,7 @@ export class ChatEventosOutbox1796300000000 implements MigrationInterface {
         CONSTRAINT "fk_chat_event_outbox_chat" FOREIGN KEY ("chat_id")
           REFERENCES ${schema}."chats"("id") ON DELETE CASCADE
       );
-      CREATE INDEX "idx_chat_event_outbox_pendente"
+      CREATE INDEX IF NOT EXISTS "idx_chat_event_outbox_pendente"
         ON ${schema}."chat_event_outbox" ("publicado_em", "criado_em");
     `);
   }
@@ -27,6 +26,12 @@ export class ChatEventosOutbox1796300000000 implements MigrationInterface {
     const schemaNome =
       (queryRunner.connection.options as { schema?: string }).schema ?? 'feed';
     const schema = `"${schemaNome.replaceAll('"', '""')}"`;
+    const tabela = (await queryRunner.query(
+      `SELECT 1 FROM information_schema.tables ` +
+        `WHERE table_schema = $1 AND table_name = 'chat_event_outbox'`,
+      [schemaNome],
+    )) as unknown[];
+    if (!tabela.length) return;
     const [{ pendentes }] = (await queryRunner.query(
       `SELECT count(*)::int AS pendentes FROM ${schema}."chat_event_outbox" WHERE "publicado_em" IS NULL`,
     )) as Array<{ pendentes: number }>;
@@ -35,7 +40,8 @@ export class ChatEventosOutbox1796300000000 implements MigrationInterface {
         `Rollback recusado: ${pendentes} evento(s) de chat ainda aguardam publicação.`,
       );
     await queryRunner.query(
-      `DROP INDEX ${schema}."idx_chat_event_outbox_pendente"; DROP TABLE ${schema}."chat_event_outbox"`,
+      `DROP INDEX IF EXISTS ${schema}."idx_chat_event_outbox_pendente"; ` +
+        `DROP TABLE IF EXISTS ${schema}."chat_event_outbox"`,
     );
   }
 }

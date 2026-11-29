@@ -7,6 +7,8 @@ import {
   alvoConversa,
   mesclarMensagens,
   buscarPaginasChat,
+  hashArquivoChat,
+  novoIdClienteChat,
   tituloConversa,
   horarioMensagem,
 } from "./chatDados";
@@ -80,7 +82,7 @@ export function MensagensChat({ mensagens, meusIds, onRenovarImagem }) {
       >
         <div className="chat-bubble">
           {!minha && m.remetenteNome && <strong>{m.remetenteNome}</strong>}
-          {m.imagemUrl ? (
+          {m.temImagem && m.imagemUrl ? (
             <>
               <a
                 href={m.imagemUrl}
@@ -120,6 +122,14 @@ export function MensagensChat({ mensagens, meusIds, onRenovarImagem }) {
                 </button>
               )}
             </>
+          ) : m.temImagem ? (
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={() => onRenovarImagem?.(m.id, true)}
+            >
+              Tentar obter link da imagem
+            </button>
           ) : (
             <p>{m.texto}</p>
           )}
@@ -256,9 +266,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
               } else carregar();
               onAtualizarLista();
             } else if (
-              ["chat.ready", "chat.changed", "chat.message"].includes(
-                event.tipo,
-              )
+              ["chat.ready", "chat.changed"].includes(event.tipo)
             ) {
               if (Date.now() - inicio >= 30_000)
                 tentativasReconexao.current = 0;
@@ -307,7 +315,10 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
   async function enviar(event) {
     event.preventDefault();
     if (envioRef.current || !acesso.podeEnviar || !texto.trim()) return;
-    intencao.current ??= { texto: texto.trim(), clientId: crypto.randomUUID() };
+    intencao.current ??= {
+      texto: texto.trim(),
+      clientId: novoIdClienteChat(),
+    };
     envioRef.current = true;
     setEnviando(true);
     setErro("");
@@ -351,15 +362,10 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     setEnviando(true);
     setErro("");
     try {
-      const digest = new Uint8Array(
-        await crypto.subtle.digest("SHA-256", await arquivo.arrayBuffer()),
-      );
-      const hash = Array.from(digest, (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
+      const hash = await hashArquivoChat(arquivo);
       const tentativa = idempotenciaImagem.current;
       const clientId =
-        tentativa?.hash === hash ? tentativa.clientId : crypto.randomUUID();
+        tentativa?.hash === hash ? tentativa.clientId : novoIdClienteChat();
       idempotenciaImagem.current = { hash, clientId };
       const mensagem = await api.enviarImagemChat(
         chat.id,
