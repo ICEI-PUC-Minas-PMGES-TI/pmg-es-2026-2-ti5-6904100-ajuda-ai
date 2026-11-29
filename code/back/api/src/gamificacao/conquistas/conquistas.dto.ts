@@ -12,8 +12,10 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateBy,
   ValidateIf,
   ValidateNested,
+  type ValidationOptions,
 } from 'class-validator';
 import { LIMITES } from '../economia.js';
 import {
@@ -24,7 +26,10 @@ import {
   ESTADOS_CONQUISTA,
   type EstadoConquista,
   IMAGEM_CONQUISTA_MAX,
+  META_CONQUISTA_MAX,
+  META_CONQUISTA_MIN,
   NOME_CONQUISTA_MAX,
+  problemaDaMeta,
   PUBLICOS_CONQUISTA,
   type PublicoConquista,
 } from './conquistas.js';
@@ -39,6 +44,44 @@ const MENSAGEM_CICLO = {
 const MENSAGEM_CRITERIO = {
   message: `criterio deve ser um destes: ${CRITERIOS_CONQUISTA.join(', ')}`,
 };
+
+const MENSAGEM_META_MIN = {
+  message: `meta deve ser no mínimo ${META_CONQUISTA_MIN}`,
+};
+const MENSAGEM_META_MAX = {
+  message: `meta deve ser no máximo ${META_CONQUISTA_MAX} (a faixa de cada critério está em GET /coordenacao/conquistas/criterios)`,
+};
+
+/**
+ * Meta na faixa do critério enviado junto (`DEFINICAO_CRITERIOS`), com a
+ * mesma mensagem do serviço. Sem critério no corpo (edição só da meta), quem
+ * confere é o serviço, contra o critério salvo.
+ */
+function MetaNaFaixaDoCriterio(opcoes?: ValidationOptions) {
+  return ValidateBy(
+    {
+      name: 'metaNaFaixaDoCriterio',
+      validator: {
+        validate: (meta, args) => {
+          const { criterio } = (args?.object ?? {}) as { criterio?: unknown };
+          if (!(CRITERIOS_CONQUISTA as readonly unknown[]).includes(criterio))
+            return true; // critério inválido já tem a mensagem dele
+          return problemaDaMeta(criterio as CriterioConquista, meta) === null;
+        },
+        defaultMessage: (args) => {
+          const { criterio } = (args?.object ?? {}) as {
+            criterio?: CriterioConquista;
+          };
+          return (
+            (criterio && problemaDaMeta(criterio, args?.value)) ??
+            'meta fora da faixa do critério'
+          );
+        },
+      },
+    },
+    opcoes,
+  );
+}
 
 /** Edição parcial: só os campos enviados mudam. */
 class CamposConquista {
@@ -69,8 +112,9 @@ class CamposConquista {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
-  @Max(100)
+  @Min(META_CONQUISTA_MIN, MENSAGEM_META_MIN)
+  @Max(META_CONQUISTA_MAX, MENSAGEM_META_MAX)
+  @MetaNaFaixaDoCriterio()
   meta?: number;
 
   @IsOptional()
@@ -117,8 +161,9 @@ export class CriarConquistaDto {
   criterio!: CriterioConquista;
 
   @IsInt()
-  @Min(1)
-  @Max(100)
+  @Min(META_CONQUISTA_MIN, MENSAGEM_META_MIN)
+  @Max(META_CONQUISTA_MAX, MENSAGEM_META_MAX)
+  @MetaNaFaixaDoCriterio()
   meta!: number;
 
   @IsOptional()

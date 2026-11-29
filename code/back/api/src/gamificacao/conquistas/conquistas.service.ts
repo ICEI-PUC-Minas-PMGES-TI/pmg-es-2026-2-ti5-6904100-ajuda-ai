@@ -236,6 +236,36 @@ export class ConquistasService {
   }
 
   /**
+   * Depois do commit de um ajuste de XP da coordenação (F26): é a única
+   * fonte de XP sem gancho próprio, e um crédito pode subir o nível
+   * (`NIVEL_ALCANCADO`). Totens, missões e o próprio XP de conquista já
+   * conferem no seu gancho. A elegibilidade é a do aluno ajustado (pelo
+   * e-mail dele, como no login), nunca a de quem ajustou. Nunca derruba o
+   * ajuste: ele já foi gravado.
+   */
+  async aposAjusteDeXp(usuarioId: number): Promise<NovaConquistaDto[]> {
+    try {
+      if (!this.permissoes) return [];
+      const email = await this.emailDe(usuarioId);
+      if (!email) return [];
+      const p = await this.permissoes.doUsuario({
+        sub: String(usuarioId),
+        email,
+      });
+      return await this.sincronizarComSeguranca(usuarioId, {
+        participante: p.podeColetarTotens === true,
+        papel: p.papel ?? null,
+        podePublicar: p.podePublicar === true,
+      });
+    } catch (erro) {
+      this.logger.warn(
+        `falha ao conferir conquistas após ajuste de XP usuario=${usuarioId}: ${(erro as Error).message}`,
+      );
+      return [];
+    }
+  }
+
+  /**
    * Desbloqueia o que tiver a meta cumprida no `ciclo` (padrão: o atual).
    * Cada novidade vai com o contexto: a mesma conquista pode ser obtida de
    * novo em outro semestre.
@@ -347,10 +377,17 @@ export class ConquistasService {
         await qr.rollbackTransaction();
         return null;
       }
-      const [{ xp_acumulado: xpAntes }] = (await qr.query(
+      // `travarCarteira` (acima) cria a carteira se faltar e a trava: a
+      // linha existe. Mesmo assim, sem ela é erro explícito, e não um
+      // TypeError de desestruturação que só apareceria como log genérico.
+      const [carteira] = (await qr.query(
         `SELECT "xp_acumulado" FROM ${g}."xp_carteiras" WHERE "usuario_id" = $1`,
         [usuarioId],
       )) as Array<{ xp_acumulado: number }>;
+      if (!carteira) {
+        throw new Error(`carteira de XP ausente usuario=${usuarioId}`);
+      }
+      const xpAntes = carteira.xp_acumulado;
       // XP só por regra explícita da definição; 0 = só a medalha.
       const ganho =
         definicao.xp > 0

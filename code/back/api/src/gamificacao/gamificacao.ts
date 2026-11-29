@@ -21,8 +21,11 @@ export const TIPOS_MOVIMENTACAO_XP = [
   'AJUSTE_ADMIN',
 ] as const;
 
-/** Tipos aceitos hoje pelo ledger (CHECK das migrations 1794000000000 e 1795300000000). */
-/** `CONQUISTA` entrou com a migration 1795300000000 (F32). */
+/**
+ * Tipos aceitos hoje pelo ledger (CHECK das migrations 1794000000000,
+ * 1794700000000 e 1796000000000). `CONQUISTA` entrou com
+ * 1796000000000-CriaConquistas (F32).
+ */
 export const TIPOS_MOVIMENTACAO = [
   ...TIPOS_MOVIMENTACAO_XP,
   'MISSAO',

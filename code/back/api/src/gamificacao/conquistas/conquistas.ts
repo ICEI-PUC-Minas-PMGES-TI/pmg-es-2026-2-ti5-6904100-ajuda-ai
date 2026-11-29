@@ -130,6 +130,35 @@ export function textoCriterio(
   }
 }
 
+/** Faixa geral da meta (a de cada critério fica dentro dela). */
+export const META_CONQUISTA_MIN = Math.min(
+  ...Object.values(DEFINICAO_CRITERIOS).map((d) => d.metaMin),
+);
+export const META_CONQUISTA_MAX = Math.max(
+  ...Object.values(DEFINICAO_CRITERIOS).map((d) => d.metaMax),
+);
+
+/**
+ * Motivo da recusa da meta para o critério, ou `null` se cabe na faixa dele.
+ * Mesma mensagem no DTO (400 do ValidationPipe) e no serviço (400
+ * `regra-invalida`, quando a edição manda só a meta e o critério é o salvo).
+ */
+export function problemaDaMeta(
+  criterio: CriterioConquista,
+  meta: unknown,
+): string | null {
+  const def = DEFINICAO_CRITERIOS[criterio];
+  if (
+    typeof meta !== 'number' ||
+    !Number.isInteger(meta) ||
+    meta < def.metaMin ||
+    meta > def.metaMax
+  ) {
+    return `Para "${def.rotulo}", a meta vai de ${def.metaMin} a ${def.metaMax}.`;
+  }
+  return null;
+}
+
 /**
  * Motivo da recusa de uma combinação, ou `null` se é válida. Fonte única:
  * serviço (400) e testes. O CHECK do banco repete as faixas.
@@ -143,14 +172,8 @@ export function problemaDaRegra(regra: {
   if (!(CRITERIOS_CONQUISTA as readonly string[]).includes(regra.criterio)) {
     return 'Critério não suportado.';
   }
-  const def = DEFINICAO_CRITERIOS[regra.criterio as CriterioConquista];
-  if (
-    !Number.isInteger(regra.meta) ||
-    regra.meta < def.metaMin ||
-    regra.meta > def.metaMax
-  ) {
-    return `Para "${def.rotulo}", a meta vai de ${def.metaMin} a ${def.metaMax}.`;
-  }
+  const meta = problemaDaMeta(regra.criterio as CriterioConquista, regra.meta);
+  if (meta) return meta;
   if (
     regra.publico === 'APADRINHADOS' &&
     regra.criterio === 'FEED_PUBLICACOES'

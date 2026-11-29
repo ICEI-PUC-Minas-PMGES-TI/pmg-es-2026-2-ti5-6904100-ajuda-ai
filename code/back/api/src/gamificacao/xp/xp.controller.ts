@@ -3,7 +3,6 @@ import {
   Controller,
   Get,
   HttpCode,
-  Optional,
   Post,
   Query,
   Req,
@@ -13,10 +12,7 @@ import {
 import { DataSource } from 'typeorm';
 import type { AuthenticatedRequest } from '../../auth/authenticated-request.js';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
-import { PermissoesAlunoService } from '../../participacoes/permissoes-aluno.service.js';
 import { CelebracaoIndisponivelError } from '../celebracoes.js';
-import { acessoConquistas } from '../conquistas/conquistas.controller.js';
-import { ConquistasService } from '../conquistas/conquistas.service.js';
 import { usuarioDoToken } from '../gamificacao.js';
 import {
   ConfirmarCelebracaoDto,
@@ -43,26 +39,18 @@ export class XpController {
   constructor(
     private readonly xp: XpService,
     private readonly dataSource: DataSource,
-    @Optional() private readonly permissoes?: PermissoesAlunoService,
-    @Optional() private readonly conquistas?: ConquistasService,
   ) {}
 
+  /**
+   * Só leitura. As conquistas (F32) não são conferidas aqui: cada fonte de
+   * progresso confere no próprio gancho, depois do commit (totem, missão,
+   * feed, ajuste da coordenação e o XP da própria conquista).
+   */
   @Get()
   async resumo(@Req() requisicao: AuthenticatedRequest) {
-    const usuarioId = await usuarioDoToken(this.dataSource, requisicao.user);
-    // Web e app leem o XP ao abrir Início e Perfil: é quando o nível e o
-    // feed (sem gancho próprio) liberam conquistas (F32). Antes do resumo,
-    // para o XP de uma conquista já aparecer.
-    if (this.permissoes && this.conquistas) {
-      const permissoes = await this.permissoes
-        .doUsuario(requisicao.user)
-        .catch(() => null);
-      await this.conquistas.sincronizarComSeguranca(
-        usuarioId,
-        acessoConquistas(permissoes),
-      );
-    }
-    return this.xp.resumo(usuarioId);
+    return this.xp.resumo(
+      await usuarioDoToken(this.dataSource, requisicao.user),
+    );
   }
 
   @Get('movimentacoes')

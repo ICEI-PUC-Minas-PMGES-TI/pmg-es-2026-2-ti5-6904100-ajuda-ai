@@ -585,15 +585,28 @@ describe.skipIf(!URL_TESTE)('Conquistas (F32) com banco real', () => {
       expect(depois).toBe(antes);
     });
 
-    it('nível alcançado vale para a carreira (contexto GERAL) e sai também ao ler o XP', async () => {
+    it('nível alcançado vale para a carreira (contexto GERAL); ler o XP não grava nada', async () => {
       const c = await nova({ criterio: 'NIVEL_ALCANCADO', meta: 2 });
       expect(await desbloqueios(c.id, ids.outro)).toBe(0);
       await creditarXp(ids.outro, 60); // nível 2 começa em 50 XP
+      // GET /me/xp é só leitura: não confere conquistas nem grava XP.
+      const extratoAntes = await ds.query(
+        `SELECT count(*)::int AS n FROM gamificacao.xp_movimentacoes WHERE usuario_id = $1`,
+        [ids.outro],
+      );
       await http().get('/me/xp').set('Authorization', outro()).expect(200);
-      expect(await desbloqueios(c.id, ids.outro)).toBe(1);
+      expect(await desbloqueios(c.id, ids.outro)).toBe(0);
+      expect(
+        await ds.query(
+          `SELECT count(*)::int AS n FROM gamificacao.xp_movimentacoes WHERE usuario_id = $1`,
+          [ids.outro],
+        ),
+      ).toEqual(extratoAntes);
+      // A coleção confere e libera.
       const obtida = (await colecao(outro())).obtidas.find(
         (o) => o.id === c.id,
       );
+      expect(await desbloqueios(c.id, ids.outro)).toBe(1);
       expect(obtida).toMatchObject({
         contexto: 'GERAL',
         criterioTexto: 'Chegar ao nível 2.',
