@@ -72,7 +72,9 @@ function montar(
   } as unknown as ProgramasService;
   const comVinculo = new Set(opcoes.comVinculo ?? []);
   const participacoes = {
-    listarPorPrograma: vi.fn().mockResolvedValue(registros),
+    listarPorPrograma: vi.fn(async ({ papel }: { papel?: string }) =>
+      papel ? registros.filter((r) => r.papel === papel) : registros,
+    ),
     temVinculoValido: vi.fn(async (r: ParticipacaoEntity) => comVinculo.has(r)),
   } as unknown as ParticipacoesService;
   return new CoordenacaoService(
@@ -183,9 +185,7 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
   it('não corta pontos de atenção: todas as pendências reais aparecem', async () => {
     const service = montar(todos, { comVinculo, resgates: resgatesCom(1) });
     const dados = (await service.obterDashboard('2026/2')) as any;
-    expect(
-      dados.pontosAtencao.map((p: { id: string }) => p.id).sort(),
-    ).toEqual(
+    expect(dados.pontosAtencao.map((p: { id: string }) => p.id).sort()).toEqual(
       [
         'cadastros',
         'padrinhos_sem_vinculo',
@@ -218,7 +218,10 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
   });
 
   it('programa sem registros: estado vazio, tudo zerado e nenhum ponto de atenção', async () => {
-    const service = montar([], { etapa: 'inscricoes', resgates: resgatesCom(0) });
+    const service = montar([], {
+      etapa: 'inscricoes',
+      resgates: resgatesCom(0),
+    });
     const dados = (await service.obterDashboard('2026/2')) as any;
 
     expect(dados.vazio).toBe(false);
@@ -230,5 +233,27 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     expect(dados.indicadores.participantesSemVinculo.valor).toBe(0);
     expect(dados.candidaturasRecentes).toEqual([]);
     expect(dados.pontosAtencao).toEqual([]);
+  });
+
+  it('lista de padrinhos sem vínculo tem as mesmas pessoas da contagem do painel', async () => {
+    const service = montar(todos, { comVinculo, resgates: resgatesCom(0) });
+    const dados = (await service.obterDashboard('2026/2')) as any;
+    const lista = await service.listarCandidaturas(
+      '2026/2',
+      'sem_vinculo',
+      'padrinho',
+    );
+
+    expect(lista.map((c) => c.nome)).toEqual(['duda', 'fabi']);
+    expect(lista.map((c) => c.papel)).toEqual(['candidato', 'padrinho']);
+    expect(lista).toHaveLength(
+      dados.indicadores.participantesSemVinculo.padrinhos,
+    );
+  });
+
+  it('"sem_vinculo" sem papel continua listando só apadrinhados (telas antigas e app)', async () => {
+    const service = montar(todos, { comVinculo, resgates: resgatesCom(0) });
+    const lista = await service.listarCandidaturas('2026/2', 'sem_vinculo');
+    expect(lista.map((c) => c.nome)).toEqual(['iara']);
   });
 });

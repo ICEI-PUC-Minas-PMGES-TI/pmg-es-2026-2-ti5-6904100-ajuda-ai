@@ -293,15 +293,10 @@ export class CoordenacaoService implements OnModuleInit {
     }
     const padrinhosComVinculo = ativos.length;
     const gruposFormados = ativos.length;
-    // Situação "aprovado aguardando matching" da tela Usuários: candidatura
-    // aprovada ainda sem padrinho efetivado, ou padrinho sem vínculo válido.
-    const padrinhosSemVinculo =
-      candidatos.filter((r) => r.status === 'aprovado').length +
-      padrinhos.filter(
-        (r) =>
-          !['concluido', 'nao_aprovado'].includes(r.status) &&
-          !ativos.includes(r),
-      ).length;
+    const padrinhosSemVinculo = CoordenacaoService.padrinhosSemVinculoDe(
+      registros,
+      ativos,
+    ).length;
 
     const candidaturasInscritas =
       pendentes + emAnalise + rejeitadas + aprovadas;
@@ -468,7 +463,9 @@ export class CoordenacaoService implements OnModuleInit {
     const registros =
       publico === 'apadrinhado'
         ? await this.apadrinhadosPorStatus(programa, status)
-        : await this.candidatosPorStatus(programa, status);
+        : publico === 'padrinho' && status?.trim() === 'sem_vinculo'
+          ? await this.padrinhosSemVinculo(programa)
+          : await this.candidatosPorStatus(programa, status);
     return registros
       .filter((r) =>
         !conf
@@ -514,6 +511,40 @@ export class CoordenacaoService implements OnModuleInit {
       papel: 'candidato',
       ...(filtro ? { status: filtro as StatusParticipacaoRegistro } : {}),
     });
+  }
+
+  /**
+   * Padrinhos aprovados ainda sem apadrinhado: candidatura aprovada sem
+   * padrinho efetivado, ou padrinho sem vínculo válido. É a regra da
+   * situação "aprovado aguardando matching" e do card "Participantes sem
+   * vínculo" (F10), para a lista bater com a contagem do painel.
+   */
+  private static padrinhosSemVinculoDe(
+    registros: ParticipacaoEntity[],
+    comVinculo: ParticipacaoEntity[],
+  ): ParticipacaoEntity[] {
+    return registros.filter(
+      (r) =>
+        (r.papel === 'candidato' && r.status === 'aprovado') ||
+        (r.papel === 'padrinho' &&
+          !['concluido', 'nao_aprovado'].includes(r.status) &&
+          !comVinculo.includes(r)),
+    );
+  }
+
+  private async padrinhosSemVinculo(programa: string) {
+    const registros = await this.participacoesService.listarPorPrograma({
+      programa,
+    });
+    const comVinculo: ParticipacaoEntity[] = [];
+    for (const r of registros) {
+      if (
+        r.papel === 'padrinho' &&
+        (await this.participacoesService.temVinculoValido(r))
+      )
+        comVinculo.push(r);
+    }
+    return CoordenacaoService.padrinhosSemVinculoDe(registros, comVinculo);
   }
 
   private async apadrinhadosPorStatus(programa: string, status?: string) {

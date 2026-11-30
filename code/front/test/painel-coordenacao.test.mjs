@@ -10,6 +10,7 @@ const server = await createServer({ server: { middlewareMode: true }, appType: '
 after(() => server.close());
 const painel = await server.ssrLoadModule('/src/pages/coordenacao/DashboardPage.jsx');
 const resgates = await server.ssrLoadModule('/src/pages/coordenacao/ResgatesPage.jsx');
+const candidaturas = await server.ssrLoadModule('/src/pages/coordenacao/CandidaturasPage.jsx');
 
 const indicadores = {
   candidaturasPendentes: { valor: 2, total: 6, detalhe: '1 nova · 1 em análise' },
@@ -36,14 +37,25 @@ test('painel: seis indicadores com os números do servidor, cada um levando à s
   assert.equal(porChave.grupos.titulo, 'Grupos confirmados');
   assert.deepEqual([porChave.pendentes.destino, porChave.pendentes.query], ['candidaturas', { status: 'aguardando' }]);
   assert.deepEqual([porChave.nao_aprovados.destino, porChave.nao_aprovados.query], ['candidaturas', { status: 'nao_aprovado' }]);
-  assert.deepEqual([porChave.sem_vinculo.destino, porChave.sem_vinculo.query], ['candidaturas', { status: 'sem_vinculo' }]);
+  assert.deepEqual([porChave.sem_vinculo.destino, porChave.sem_vinculo.query], ['candidaturas', { status: 'sem_vinculo', publico: 'todos' }]);
 });
 
-test('painel: só padrinhos sem vínculo levam à tela Usuários filtrada pela situação', () => {
-  const [sv] = painel.kpisDoPainel({ participantesSemVinculo: { valor: 2, apadrinhados: 0, padrinhos: 2 } });
-  assert.equal(sv.destino, 'usuarios');
-  assert.deepEqual(sv.query, { situacao: 'candidatura_aprovada_aguardando_matching' });
-  assert.equal(sv.contexto, '0 apadrinhados · 2 padrinhos');
+test('painel: "sem vínculo" abre Candidaturas com apadrinhados e padrinhos juntos', () => {
+  const [sv] = painel.kpisDoPainel({ participantesSemVinculo: { valor: 3, apadrinhados: 2, padrinhos: 1 } });
+  assert.equal(sv.destino, 'candidaturas');
+  const p = (q) => new URLSearchParams(q);
+  assert.equal(candidaturas.resolverPublico(new URLSearchParams(sv.query)), 'todos');
+  // Links antigos e app: `sem_vinculo` sem público continua na fila de apadrinhados.
+  assert.equal(candidaturas.resolverPublico(p('status=sem_vinculo')), 'apadrinhado');
+  assert.equal(candidaturas.resolverPublico(p('status=sem_vinculo&publico=padrinho')), 'padrinho');
+  assert.equal(candidaturas.resolverPublico(p('publico=todos')), 'padrinho');
+
+  const lista = candidaturas.juntarSemVinculo(
+    [{ id: 1, nome: 'Camila', papel: 'apadrinhado' }, { id: 2, nome: 'Lucas', papel: 'apadrinhado' }],
+    [{ id: 3, nome: 'Thiago', papel: 'padrinho' }],
+  );
+  assert.deepEqual(lista.map((i) => [i.nome, i.papel]), [['Camila', 'apadrinhado'], ['Lucas', 'apadrinhado'], ['Thiago', 'padrinho']]);
+  assert.equal(lista.length, sv.valor);
 });
 
 test('painel: indicador que o servidor não mandou não vira card (sem número fictício)', () => {

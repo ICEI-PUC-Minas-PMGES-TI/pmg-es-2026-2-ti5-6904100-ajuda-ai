@@ -85,11 +85,9 @@ export function kpisDoPainel(indicadores = {}) {
       hint: 'Apadrinhados aprovados sem padrinho e padrinhos aprovados sem apadrinhado',
       icon: 'link',
       tom: 'amber',
-      // Abre a lista do grupo que tem pendência; apadrinhados primeiro.
-      destino: (sv.apadrinhados ?? 0) > 0 || !sv.padrinhos ? 'candidaturas' : 'usuarios',
-      query: (sv.apadrinhados ?? 0) > 0 || !sv.padrinhos
-        ? { status: 'sem_vinculo' }
-        : { situacao: 'candidatura_aprovada_aguardando_matching' },
+      // Candidaturas com apadrinhados e padrinhos sem vínculo juntos: a lista bate com o card.
+      destino: 'candidaturas',
+      query: { status: 'sem_vinculo', publico: 'todos' },
     });
   }
   if (i.gruposFormados) {
