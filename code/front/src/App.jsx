@@ -6,12 +6,14 @@ import FeedPage from './pages/FeedPage';
 import AlunoLayout from './pages/aluno/AlunoLayout';
 import ConfiguracoesAlunoPage from './pages/aluno/ConfiguracoesAlunoPage';
 import EditarCandidaturaPage from './pages/aluno/EditarCandidaturaPage';
+import ConquistasAlunoPage from './pages/aluno/ConquistasAlunoPage';
 import HistoricoPage from './pages/aluno/HistoricoPage';
 import PadrinhoPage from './pages/aluno/PadrinhoPage';
 import PerfilEditarPage from './pages/aluno/PerfilEditarPage';
 import PerfilAlunoPage from './pages/aluno/PerfilAlunoPage';
 import StatusCandidaturaPage from './pages/aluno/StatusCandidaturaPage';
 import ChatPage from './pages/aluno/ChatPage';
+import QaGamificacaoPage from './pages/aluno/QaGamificacaoPage';
 import CadastroPage from './pages/cadastro/CadastroPage';
 import CandidaturasPage from './pages/coordenacao/CandidaturasPage';
 import RedirectCadastros from './pages/coordenacao/RedirectCadastros';
@@ -24,6 +26,7 @@ import FormularioRespostasPage from './pages/coordenacao/FormularioRespostasPage
 import FormulariosPage from './pages/coordenacao/FormulariosPage';
 import MatchingPage from './pages/coordenacao/MatchingPage';
 import MatchingManualPage from './pages/coordenacao/MatchingManualPage';
+import ConquistasPage from './pages/coordenacao/ConquistasPage';
 import MissoesPage from './pages/coordenacao/MissoesPage';
 import ProgramasPage from './pages/coordenacao/ProgramasPage';
 import PucStopsPage from './pages/coordenacao/PucStopsPage';
@@ -32,6 +35,7 @@ import ResgatesPage from './pages/coordenacao/ResgatesPage';
 import XpPage from './pages/coordenacao/XpPage';
 import RestaurantesPage from './pages/coordenacao/RestaurantesPage';
 import UsuariosPage from './pages/coordenacao/UsuariosPage';
+import RegrasXpPage from './pages/coordenacao/RegrasXpPage';
 import CampusMapPage from './pages/CampusMapPage';
 
 export default function App() {
@@ -53,8 +57,10 @@ export default function App() {
               <Route path="padrinho" element={<PadrinhoPage />} />
               <Route path="chat" element={<ChatPage />} />
               <Route path="historico" element={<HistoricoPage />} />
+              <Route path="conquistas" element={<ConquistasAlunoPage />} />
               <Route path="configuracoes" element={<ConfiguracoesAlunoPage />} />
               <Route path="mapa" element={<CampusMapPage />} />
+              <Route path="testes-gamificacao" element={<QaGamificacaoPage />} />
             </Route>
             <Route path="/coordenacao" element={<CoordLayout />}>
               <Route index element={<DashboardPage />} />
@@ -63,6 +69,7 @@ export default function App() {
               <Route path="candidaturas" element={<CandidaturasPage />} />
               <Route path="matching" element={<MatchingPage />} />
               <Route path="usuarios" element={<UsuariosPage />} />
+              <Route path="regras-xp" element={<RegrasXpPage />} />
               <Route path="programas" element={<ProgramasPage />} />
               <Route path="matching" element={<MatchingPage />} />
               <Route path="matching/manual" element={<MatchingManualPage />} />
@@ -73,6 +80,7 @@ export default function App() {
               <Route path="resgates" element={<ResgatesPage />} />
               <Route path="xp" element={<XpPage />} />
               <Route path="missoes" element={<MissoesPage />} />
+              <Route path="conquistas" element={<ConquistasPage />} />
               <Route path="eventos" element={<EventosPage />} />
               <Route path="restaurantes" element={<RestaurantesPage />} />
               <Route path="comunicados" element={<ComunicadosPage />} />

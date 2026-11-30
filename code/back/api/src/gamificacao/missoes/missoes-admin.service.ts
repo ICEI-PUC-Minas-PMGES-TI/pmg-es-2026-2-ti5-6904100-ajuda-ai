@@ -27,11 +27,19 @@ import {
   sqlLocalEvento,
   sqlMissaoVisivel,
   type TipoMissao,
+  TRAVA_CATALOGO_MISSOES,
   xpMaximoDe,
 } from './missoes.js';
 
 const g = `"${SCHEMA_GAMIFICACAO}"`;
 const mp = `"${SCHEMA_MAPA}"`;
+
+function sqlHoraDaPublicacao(requisito: RequisitoMissao | null): string {
+  // O check-in usa Date, com precisão de milissegundos.
+  return requisito === 'ENCONTRO'
+    ? "date_trunc('milliseconds', clock_timestamp())"
+    : 'now()';
+}
 
 interface Linha {
   id: string;
@@ -271,28 +279,36 @@ export class MissoesAdminService {
       true,
     );
     const ativar = dados.ativar === true;
-    const [{ id }] = (await this.dataSource.query(
-      `INSERT INTO ${g}."missoes" ("titulo", "descricao", "tipo", "xp", "ativa", "inicio", "fim", "ciclo", "criado_por", "requisito", "quantidade", "alvo_id", "codigo", "instrucoes", "publico", "pucstops", "publicada_em") ` +
-        `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::uuid[], CASE WHEN $5 THEN now() END) RETURNING "id"`,
-      [
-        dados.titulo.trim(),
-        dados.descricao.trim(),
-        dados.tipo,
-        dados.xp,
-        ativar,
-        inicio,
-        fim,
-        ciclo,
-        criadoPor,
-        r.requisito,
-        r.quantidade,
-        r.alvoId,
-        r.codigo,
-        texto(dados.instrucoes),
-        publico,
-        r.pontos,
-      ],
-    )) as Array<{ id: string }>;
+    const [{ id }] = await this.dataSource.transaction(async (m) => {
+      if (ativar && r.requisito === 'ENCONTRO') {
+        await m.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
+          TRAVA_CATALOGO_MISSOES,
+          ciclo,
+        ]);
+      }
+      return (await m.query(
+        `INSERT INTO ${g}."missoes" ("titulo", "descricao", "tipo", "xp", "ativa", "inicio", "fim", "ciclo", "criado_por", "requisito", "quantidade", "alvo_id", "codigo", "instrucoes", "publico", "pucstops", "publicada_em") ` +
+          `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::uuid[], CASE WHEN $5 THEN ${sqlHoraDaPublicacao(r.requisito)} END) RETURNING "id"`,
+        [
+          dados.titulo.trim(),
+          dados.descricao.trim(),
+          dados.tipo,
+          dados.xp,
+          ativar,
+          inicio,
+          fim,
+          ciclo,
+          criadoPor,
+          r.requisito,
+          r.quantidade,
+          r.alvoId,
+          r.codigo,
+          texto(dados.instrucoes),
+          publico,
+          r.pontos,
+        ],
+      )) as Array<{ id: string }>;
+    });
     this.logger.log(
       `missao criada id=${id} requisito=${r.requisito} ativa=${ativar}`,
     );
@@ -435,7 +451,7 @@ export class MissoesAdminService {
         `UPDATE ${g}."missoes" SET "titulo" = $2, "descricao" = $3, "tipo" = $4, "xp" = $5, "inicio" = $6, "fim" = $7, ` +
           `"requisito" = $8, "quantidade" = $9, "alvo_id" = $10, "codigo" = $11, "instrucoes" = $12, "publico" = $13, ` +
           `"pucstops" = $14::uuid[], "atualizado_em" = now(), ` +
-          `"publicada_em" = CASE WHEN $15 AND "publicada_em" IS NOT NULL THEN now() ELSE "publicada_em" END WHERE "id" = $1`,
+          `"publicada_em" = CASE WHEN $15 AND "publicada_em" IS NOT NULL THEN ${sqlHoraDaPublicacao(requisito)} ELSE "publicada_em" END WHERE "id" = $1`,
         [
           id,
           dados.titulo?.trim() ?? atual.titulo,
@@ -504,7 +520,7 @@ export class MissoesAdminService {
       // Arquivar também fecha o código liberado.
       await m.query(
         `UPDATE ${g}."missoes" SET "ativa" = $2, "atualizado_em" = now(), ` +
-          `"publicada_em" = CASE WHEN $2 THEN COALESCE("publicada_em", now()) ELSE "publicada_em" END, ` +
+          `"publicada_em" = CASE WHEN $2 THEN COALESCE("publicada_em", ${sqlHoraDaPublicacao(atual.requisito)}) ELSE "publicada_em" END, ` +
           `"codigo_liberado_ate" = CASE WHEN $2 THEN "codigo_liberado_ate" END WHERE "id" = $1`,
         [id, ativa],
       );
@@ -753,6 +769,12 @@ export class MissoesAdminService {
       throw new NotFoundException('Missão não encontrada.');
     }
     if (travar) {
+      // Mantém a mesma ordem do check-in, que pode referenciar a missão
+      // ao inserir uma conclusão enquanto detém a trava do catálogo.
+      await m.query(
+        `SELECT pg_advisory_xact_lock($1, hashtext("ciclo")) FROM ${g}."missoes" WHERE "id" = $2`,
+        [TRAVA_CATALOGO_MISSOES, id],
+      );
       await m.query(`SELECT 1 FROM ${g}."missoes" WHERE "id" = $1 FOR UPDATE`, [
         id,
       ]);

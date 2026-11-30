@@ -68,6 +68,7 @@ describe('programas por semestre, inscrições e liberação das etapas', () => 
       null as never,
       null as never,
       repoParticipacoes,
+      null as never,
     );
   });
 
@@ -342,6 +343,7 @@ describe('coordenação: rotas de etapa e permissão', () => {
       null as never,
       null as never,
       repoParticipacoes,
+      null as never,
     );
     vi.spyOn(coordenacao, 'onModuleInit').mockResolvedValue(undefined);
     const modulo = await Test.createTestingModule({

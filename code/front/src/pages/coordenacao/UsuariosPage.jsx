@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
 import { useToast } from '../../components/Toast';
+import CandidaturaDetalhe from './CandidaturaDetalhe';
 import { Avatar, DefinirPadrinho, ROTULO_SITUACAO_COORD, situacaoTom } from './comum';
 
 const PAPEIS = [
@@ -29,6 +30,8 @@ export default function UsuariosPage() {
   const [erro, setErro] = useState('');
   const [busca, setBusca] = useState('');
   const [vincular, setVincular] = useState(null);
+  /** Participante cujo perfil (papel, respostas, situação, grupo) está aberto. */
+  const [perfil, setPerfil] = useState(null);
 
   const carregar = useCallback(async () => {
     setErro('');
@@ -142,6 +145,9 @@ export default function UsuariosPage() {
                   <td data-label="Situação"><span className={`status-pill ${situacaoTom(u.situacao)}`}>{ROTULO_SITUACAO_COORD[u.situacao] || u.situacao}</span></td>
                   <td data-label="Grupo">{u.grupo || '—'}</td>
                   <td className="user-actions">
+                    <button type="button" className="mini-btn" onClick={() => setPerfil(u)} aria-label={`Ver perfil de ${u.nome}`}>
+                      <Icon name="eye" size={14} /> Ver perfil
+                    </button>
                     {u.situacao === 'apadrinhado_aguardando' && (
                       <button type="button" className="mini-btn primary" onClick={() => setVincular(u)}><Icon name="link" size={14} /> Definir padrinho</button>
                     )}
@@ -156,6 +162,26 @@ export default function UsuariosPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {perfil && (
+        <Modal
+          titulo="Perfil do participante"
+          descricao={`${perfil.nome} · ${ROTULO_PAPEL[perfil.papel] || perfil.papel} · ${ROTULO_SITUACAO_COORD[perfil.situacao] || perfil.situacao}${perfil.grupo ? ` · ${perfil.grupo}` : ''}`}
+          tamanho="lg"
+          onFechar={() => setPerfil(null)}
+        >
+          <CandidaturaDetalhe
+            id={perfil.id}
+            programa={perfil.programa}
+            modoApadrinhado={perfil.papel === 'apadrinhado'}
+            onFechar={() => setPerfil(null)}
+            onAtualizado={(_atualizado, mensagem) => {
+              if (mensagem) mostrarToast(mensagem, 'sucesso');
+              carregar();
+            }}
+          />
+        </Modal>
       )}
 
       {vincular && (

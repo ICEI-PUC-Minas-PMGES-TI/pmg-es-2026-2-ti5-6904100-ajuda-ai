@@ -20,6 +20,7 @@ const FILTROS_PADRINHO = [
   { valor: 'em_analise', rotulo: 'Em análise' },
   { valor: 'aguardando', rotulo: 'Aguardando decisão' },
   { valor: 'aprovadas', rotulo: 'Aprovadas' },
+  { valor: 'sem_vinculo', rotulo: 'Sem vínculo' },
   { valor: 'nao_aprovado', rotulo: 'Rejeitadas' },
 ];
 
@@ -73,8 +74,41 @@ function deduplicarPorId(lista) {
   return [...mapa.values()];
 }
 
-function resolverPublico(params) {
-  if (params.get('publico') === 'apadrinhado' || params.get('status') === 'sem_vinculo') {
+/** Filtro equivalente na outra aba (os nomes diferem entre os públicos). */
+const FILTRO_EQUIVALENTE = {
+  apadrinhado: {
+    pendente: 'pendente',
+    em_analise: 'pendente',
+    aguardando: 'pendente',
+    aprovadas: 'aprovado',
+    nao_aprovado: 'rejeitado',
+    sem_vinculo: 'sem_vinculo',
+  },
+  padrinho: {
+    pendente: 'aguardando',
+    aprovado: 'aprovadas',
+    rejeitado: 'nao_aprovado',
+    sem_vinculo: 'sem_vinculo',
+  },
+};
+
+/**
+ * Status ao trocar de aba: o filtro atual vira o equivalente da outra aba
+ * (Aguardando decisão ↔ Aguardando aprovação, Aprovadas ↔ Aprovados,
+ * Rejeitadas ↔ Rejeitados, Sem vínculo ↔ Sem vínculo). Sem equivalente,
+ * Apadrinhados abre na fila de matching e Padrinhos em "Todas".
+ */
+export function statusAoTrocarPublico(novo, statusAtual) {
+  const equivalente = FILTRO_EQUIVALENTE[novo]?.[statusAtual];
+  if (equivalente) return equivalente;
+  return novo === 'apadrinhado' ? 'sem_vinculo' : '';
+}
+
+export function resolverPublico(params) {
+  const publico = params.get('publico');
+  if (publico === 'padrinho') return 'padrinho';
+  // Sem público, `sem_vinculo` continua sendo a fila de apadrinhados (links antigos e app).
+  if (publico === 'apadrinhado' || params.get('status') === 'sem_vinculo') {
     return 'apadrinhado';
   }
   return 'padrinho';
@@ -90,6 +124,7 @@ export default function CandidaturasPage() {
 
   const modoApadrinhado = publico === 'apadrinhado';
   const modoSemVinculo = modoApadrinhado && statusParam === 'sem_vinculo';
+  const modoPadrinhoSemVinculo = publico === 'padrinho' && statusParam === 'sem_vinculo';
   const modoCadastroApadrinhado = modoApadrinhado && !modoSemVinculo;
   const statusApadrinhado = FILTROS_APADRINHADO.some((f) => f.valor === statusParam)
     ? statusParam
@@ -129,8 +164,10 @@ export default function CandidaturasPage() {
         }
       } else {
         const status = statusPadrinho;
-        const lista = status
-          ? await api.candidaturas(programa || undefined, status)
+        const lista = status === 'sem_vinculo'
+          ? await api.candidaturas(programa || undefined, status, { papel: 'padrinho' })
+          : status
+            ? await api.candidaturas(programa || undefined, status)
           : deduplicarPorId((await Promise.all([
               api.candidaturas(programa || undefined),
               api.candidaturas(programa || undefined, 'aprovadas'),
@@ -185,12 +222,14 @@ export default function CandidaturasPage() {
     setParams(novos, { replace: chave === 'id' });
   }
 
+  /** Troca o status sem sair da aba atual (`sem_vinculo` sozinho cairia em apadrinhados). */
+  function filtrarStatus(valor) {
+    atualizarParam('status', valor, { publico: modoApadrinhado ? 'apadrinhado' : 'padrinho' });
+  }
+
   function trocarPublico(novo) {
     if (novo === publico) return;
-    atualizarParam('publico', novo === 'padrinho' ? '' : novo, {
-      // Apadrinhados: fila de matching primeiro (costuma ter trabalho); cadastros pendentes no chip.
-      status: novo === 'apadrinhado' ? 'sem_vinculo' : '',
-    });
+    atualizarParam('publico', novo, { status: statusAoTrocarPublico(novo, statusAtivo) });
   }
 
   function selecionar(id) {
@@ -301,7 +340,7 @@ export default function CandidaturasPage() {
           <label className="filter-select">
             <Icon name="filter" size={16} />
             <span className="sr-only">Filtrar por status</span>
-            <select value={statusAtivo} onChange={(e) => atualizarParam('status', e.target.value)}>
+            <select value={statusAtivo} onChange={(e) => filtrarStatus(e.target.value)}>
               {filtros.map((f) => <option key={f.valor || 'todas'} value={f.valor}>{f.rotulo}</option>)}
             </select>
           </label>
@@ -321,7 +360,7 @@ export default function CandidaturasPage() {
                 type="button"
                 aria-pressed={statusAtivo === f.valor}
                 className={`filter-chip${statusAtivo === f.valor ? ' active' : ''}`}
-                onClick={() => atualizarParam('status', f.valor)}
+                onClick={() => filtrarStatus(f.valor)}
               >
                 {f.rotulo}
               </button>
@@ -378,7 +417,9 @@ export default function CandidaturasPage() {
               <p className="empty-copy">
                 {busca
                   ? 'Nenhum resultado para a busca.'
-                  : modoSemVinculo
+                  : modoPadrinhoSemVinculo
+                    ? 'Todos os padrinhos aprovados já têm apadrinhado.'
+                    : modoSemVinculo
                     ? 'Todos os apadrinhados já têm padrinho.'
                     : modoCadastroApadrinhado && statusApadrinhado === 'pendente'
                       ? 'Nenhum cadastro de apadrinhado aguardando aprovação.'
@@ -386,10 +427,10 @@ export default function CandidaturasPage() {
               </p>
               {modoApadrinhado && !busca && statusApadrinhado === 'pendente' && (
                 <div className="cand-empty-actions">
-                  <button type="button" className="mini-btn" onClick={() => atualizarParam('status', 'sem_vinculo')}>
+                  <button type="button" className="mini-btn" onClick={() => filtrarStatus('sem_vinculo')}>
                     Ver sem vínculo
                   </button>
-                  <button type="button" className="mini-btn" onClick={() => atualizarParam('status', 'aprovado')}>
+                  <button type="button" className="mini-btn" onClick={() => filtrarStatus('aprovado')}>
                     Ver aprovados
                   </button>
                 </div>
@@ -421,14 +462,14 @@ export default function CandidaturasPage() {
                     )}
                   </span>
                   <span className={`status-pill cand-status ${
-                    modoSemVinculo
+                    modoSemVinculo || modoPadrinhoSemVinculo
                       ? 'analise'
                       : modoCadastroApadrinhado
                         ? statusCadastroTom(item.statusCadastro)
                         : badgeClass(item.status, item.papel)
                   }`}
                   >
-                    {modoSemVinculo
+                    {modoSemVinculo || modoPadrinhoSemVinculo
                       ? 'Sem vínculo'
                       : modoCadastroApadrinhado
                         ? ROTULO_STATUS_CADASTRO[item.statusCadastro] || item.statusCadastro

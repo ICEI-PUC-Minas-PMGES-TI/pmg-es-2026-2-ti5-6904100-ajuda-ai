@@ -242,6 +242,21 @@ export class ResgatesAdminService {
     };
   }
 
+  /**
+   * Resgates do programa ainda sem desfecho: pendência do painel da
+   * coordenação (F10). Mesma regra (e mesmo JOIN) da contagem `aguardando_entrega` da fila.
+   */
+  async contarAguardandoEntrega(programa: string): Promise<number> {
+    const [linha] = (await this.db.query(
+      `SELECT count(*)::int AS "total" FROM ${g}."resgates" r ` +
+        `JOIN ${schemaUsuarios(this.db)}."usuarios" us ON us."id" = r."usuario_id" ` +
+        `LEFT JOIN ${g}."resgate_desfechos" d ON d."resgate_id" = r."id" ` +
+        `WHERE r."programa_codigo" = $1 AND d."tipo" IS NULL`,
+      [programa],
+    )) as Array<{ total: number }>;
+    return linha?.total ?? 0;
+  }
+
   async detalhe(id: string): Promise<ResgateAdminDto> {
     const [linha] = (await this.db.query(`${this.select()} WHERE r."id" = $1`, [
       id,

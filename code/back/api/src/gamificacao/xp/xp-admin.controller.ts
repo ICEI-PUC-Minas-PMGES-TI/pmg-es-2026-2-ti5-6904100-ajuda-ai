@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
   ParseIntPipe,
   Post,
@@ -14,6 +15,7 @@ import type { AuthenticatedRequest } from '../../auth/authenticated-request.js';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
 import { Roles } from '../../auth/roles.decorator.js';
 import { RolesGuard } from '../../auth/roles.guard.js';
+import { ConquistasService } from '../conquistas/conquistas.service.js';
 import { responsavelDoToken } from '../gamificacao.js';
 import {
   AjustarXpDto,
@@ -31,6 +33,7 @@ export class XpAdminController {
   constructor(
     private readonly xp: XpAdminService,
     private readonly dataSource: DataSource,
+    @Optional() private readonly conquistas?: ConquistasService,
   ) {}
 
   @Get()
@@ -56,10 +59,17 @@ export class XpAdminController {
     @Param('usuarioId', ParseIntPipe) usuarioId: number,
     @Body() dados: AjustarXpDto,
   ): Promise<ResultadoAjusteXpDto> {
-    return this.xp.ajustar(
+    const resultado = await this.xp.ajustar(
       usuarioId,
       dados,
       await responsavelDoToken(this.dataSource, requisicao.user),
     );
+    // Depois do commit: um crédito pode subir o nível e liberar conquistas
+    // de nível (F32). Débito nunca libera; reenvio da mesma chave só
+    // reconfere (idempotente). Nunca derruba o ajuste já gravado.
+    if (resultado.ajuste.quantidade > 0) {
+      await this.conquistas?.aposAjusteDeXp(usuarioId);
+    }
+    return resultado;
   }
 }
