@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import {
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
 import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
@@ -468,9 +471,62 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await enviar(c, chat, 101, 'Segredo posterior à saída');
     await vi.advanceTimersByTimeAsync(2100);
     expect(encerrou).toBe(true);
-    expect(eventos.at(-1).type).toBe('chat.access');
+    expect(eventos.at(-1)).toMatchObject({
+      type: 'chat.access',
+      data: { chatId: chat, podeEnviar: false },
+    });
+    expect(eventos.at(-1).data).not.toHaveProperty('revogado');
     expect(JSON.stringify(eventos)).not.toContain('Segredo');
     sub.unsubscribe();
+  });
+  it('distingue encerramento do ciclo e revogação da consulta ao histórico', async () => {
+    vi.useFakeTimers();
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    await c.operacoes.vincular(101, 1, autor);
+    const chat = grupo(c).id;
+    const mensagem = await enviar(c, chat, 1, 'Histórico do ciclo');
+    const abrir = async (id: number) => {
+      const eventos: Array<{ type?: string; data?: unknown }> = [];
+      const stream = await c.servicoChat.observarMensagens(
+        chat,
+        email(c, id),
+        Date.now() + 60_000,
+      );
+      const assinatura = stream.subscribe((evento) => eventos.push(evento));
+      return { eventos, assinatura };
+    };
+    const padrinho = await abrir(1);
+    const aluno = await abrir(100);
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(padrinho.eventos.at(-1)?.type).toBe('chat.ready');
+      expect(aluno.eventos.at(-1)?.type).toBe('chat.ready');
+      c.programas[0].etapaAtual = 'encerramento';
+      c.participantes.find((p) => p.id === 100)!.status = 'nao_aprovado';
+      await vi.advanceTimersByTimeAsync(2100);
+
+      expect(padrinho.eventos.at(-1)).toEqual({
+        type: 'chat.access',
+        data: {
+          chatId: chat,
+          podeEnviar: false,
+          motivoBloqueio: expect.stringContaining('ciclo foi encerrado'),
+        },
+      });
+      expect(padrinho.assinatura.closed).toBe(true);
+      expect(aluno.eventos.at(-1)).toEqual({
+        type: 'chat.access',
+        data: { chatId: chat, revogado: true },
+      });
+      expect(aluno.assinatura.closed).toBe(true);
+      const historico = await c.servicoChat.listarMensagens(chat, email(c, 1));
+      expect(historico.podeEnviar).toBe(false);
+      expect(historico.mensagens.map((m) => m.id)).toEqual([mensagem.id]);
+    } finally {
+      aluno.assinatura.unsubscribe();
+      padrinho.assinatura.unsubscribe();
+    }
   });
   it('consulta o estado a cada 15 segundos quando o RabbitMQ está conectado', async () => {
     vi.useFakeTimers();
@@ -674,6 +730,7 @@ describe('Chat integrado ao domínio de vínculos', () => {
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       randomUUID(),
     );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(true);
     const url = await c.servicoChat.renovarImagem(
       chat,
       enviada.id,
@@ -681,9 +738,14 @@ describe('Chat integrado ao domínio de vínculos', () => {
     );
     expect(url.imagemUrl).toBe(enviada.imagemUrl);
     expect(url.expiraEm).toBeInstanceOf(Date);
+    expect(existe).toHaveBeenCalledWith(
+      'chat',
+      c.mensagens[0].imagemChave!.slice('chat/'.length),
+    );
     await expect(
       c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
     ).rejects.toThrow(/encontrada/);
+    expect(existe).toHaveBeenCalledTimes(1);
   });
 
   it('mantém a conversa disponível quando a SAS de uma imagem falha', async () => {
@@ -730,6 +792,27 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await expect(
       c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('distingue um blob ausente de uma indisponibilidade do Azure ao renovar a imagem', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const aluno = email(c, 100);
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      aluno,
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(false);
+
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, aluno),
+    ).rejects.toMatchObject({ status: 410 });
+    existe.mockRejectedValue(new ServiceUnavailableException());
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, aluno),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it('recupera a mensagem concorrente após colisão da chave idempotente', async () => {

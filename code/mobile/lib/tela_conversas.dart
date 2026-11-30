@@ -254,11 +254,14 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   String? _imagemClientId;
   bool _imagemIncerta = false;
   int _tentativas = 0;
+  int _versaoAcesso = 0;
   final Set<int> _imagensRenovadas = {};
   final Set<int> _imagensIndisponiveis = {};
   final Map<int, String> _errosRenovacaoImagem = {};
   int get _id => (widget.chat['id'] as num).toInt();
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
+  bool _acessoVigente(int versao) =>
+      mounted && _valida && versao == _versaoAcesso;
   @override
   void initState() {
     super.initState();
@@ -273,14 +276,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       _bloqueada = true;
       _parar();
       setState(() {
-        _mensagens = [];
+        _limparHistorico();
         _texto.clear();
-        _clientId = null;
-        _conteudo = null;
-        _incerta = false;
-        _imagemPendente = null;
-        _imagemClientId = null;
-        _imagemIncerta = false;
+        _limparEnviosPendentes();
         _acesso['podeEnviar'] = false;
         _erro = 'A conta ou o ciclo mudou. Abra as conversas novamente.';
       });
@@ -342,14 +340,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   void _falha(Object erro) {
     if (erro is ApiException && [401, 403, 404].contains(erro.statusCode)) {
       _bloqueada = true;
-      _mensagens = [];
+      _limparHistorico();
       _texto.clear();
-      _clientId = null;
-      _conteudo = null;
-      _incerta = false;
-      _imagemPendente = null;
-      _imagemClientId = null;
-      _imagemIncerta = false;
+      _limparEnviosPendentes();
       _acesso['podeEnviar'] = false;
       _parar();
     }
@@ -360,12 +353,33 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   // Avança somente com páginas consultadas, nunca com a resposta do envio.
   int? _ultimaMensagemConsultada;
 
+  void _limparEnviosPendentes() {
+    _clientId = null;
+    _conteudo = null;
+    _incerta = false;
+    _imagemPendente = null;
+    _imagemClientId = null;
+    _imagemIncerta = false;
+  }
+
+  void _limparHistorico() {
+    _versaoAcesso++;
+    _mensagens = [];
+    _ultimaMensagemConsultada = null;
+    _recibosRevisao = 0;
+    _temMais = false;
+    _imagensRenovadas.clear();
+    _imagensIndisponiveis.clear();
+    _errosRenovacaoImagem.clear();
+  }
+
   Future<void> _carregar({bool anteriores = false}) async {
     if (!mounted || !_valida || !_resumed) return;
     if (_busy) {
       _repetir = true;
       return;
     }
+    final versao = _versaoAcesso;
     _busy = true;
     setState(() => _carregando = true);
     try {
@@ -381,7 +395,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
           antesDe: antes,
           depoisDe: depois,
         );
-        if (!mounted || !_valida) return;
+        if (!_acessoVigente(versao)) return;
         final novas = (pagina['mensagens'] as List? ?? [])
             .whereType<Map>()
             .map((m) => Map<String, dynamic>.from(m))
@@ -403,14 +417,14 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         } else {
           break;
         }
-      } while (pagina['temMais'] == true && !anteriores && mounted && _valida);
+      } while (pagina['temMais'] == true && !anteriores && _acessoVigente(versao));
       if (!anteriores && _mensagens.isNotEmpty) {
         final estados = await widget.api.recibos(
           _id,
           _recibosRevisao,
           (_mensagens.last['id'] as num).toInt(),
         );
-        if (!mounted || !_valida) return;
+        if (!_acessoVigente(versao)) return;
         final conhecidas = _mensagens.map((m) => m['id']).toSet();
         final recibos = (estados['recibos'] as List? ?? [])
             .whereType<Map>()
@@ -436,7 +450,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         });
       }
     } catch (erro) {
-      if (mounted && _valida) {
+      if (_acessoVigente(versao)) {
         setState(() => _falha(erro));
         if (_eventos == null) _agendarReconexao();
       }
@@ -471,11 +485,13 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                 _acesso['motivoBloqueio'] =
                     dados['motivoBloqueio'] ??
                     'Acesso alterado. Atualize suas conversas.';
-                _conectado = false;
-                if (dados['revogado'] == true) _mensagens = [];
+                _bloqueada = dados['revogado'] == true;
+                _limparHistorico();
+                _limparEnviosPendentes();
+                if (_bloqueada) _texto.clear();
               });
               _parar();
-              _carregar();
+              if (!_bloqueada) _carregar();
             } else if (tipo == 'chat.ready' || tipo == 'chat.changed') {
               if (DateTime.now().difference(iniciouEm) >=
                   const Duration(seconds: 30)) {
@@ -524,6 +540,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         _texto.text.trim().isEmpty) {
       return;
     }
+    final versao = _versaoAcesso;
     _clientId ??= novoIdMensagemChat();
     _conteudo ??= _texto.text.trim();
     setState(() {
@@ -532,7 +549,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     });
     try {
       final mensagem = await widget.api.enviar(_id, _conteudo!, _clientId!);
-      if (!mounted || !_valida) return;
+      if (!_acessoVigente(versao)) return;
       setState(() {
         _mensagens = mesclarMensagensChat(_mensagens, [mensagem]);
         _texto.clear();
@@ -547,7 +564,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         }
       });
     } catch (erro) {
-      if (mounted && _valida) {
+      if (_acessoVigente(versao)) {
         setState(() {
           _incerta = true;
           _falha(erro);
@@ -565,6 +582,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       await _enviarImagem();
       return;
     }
+    final versao = _versaoAcesso;
     FilePickerResult? resultado;
     try {
       resultado = await FilePicker.pickFiles(
@@ -573,10 +591,14 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         withData: true,
       );
     } catch (erro) {
-      if (mounted) setState(() => _erro = '$erro');
+      if (_acessoVigente(versao)) setState(() => _erro = '$erro');
       return;
     }
-    if (resultado == null || resultado.files.isEmpty || !mounted) return;
+    if (resultado == null ||
+        resultado.files.isEmpty ||
+        !_acessoVigente(versao)) {
+      return;
+    }
     final arquivo = resultado.files.first;
     final extensao = arquivo.extension?.toLowerCase();
     if (arquivo.size == 0 ||
@@ -606,6 +628,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         bytes == null) {
       return;
     }
+    final versao = _versaoAcesso;
     setState(() {
       _enviando = true;
       _erro = null;
@@ -617,7 +640,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         arquivo.name,
         clientId,
       );
-      if (!mounted || !_valida) return;
+      if (!_acessoVigente(versao)) return;
       setState(() {
         _mensagens = mesclarMensagensChat(_mensagens, [mensagem]);
         _imagemPendente = null;
@@ -626,7 +649,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       });
       await _carregar();
     } catch (erro) {
-      if (mounted && _valida) {
+      if (_acessoVigente(versao)) {
         setState(() {
           _imagemIncerta = true;
           _falha(erro);
@@ -647,11 +670,12 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   }
 
   Future<void> _renovarImagem(Map<String, dynamic> mensagem) async {
+    final versao = _versaoAcesso;
     final id = (mensagem['id'] as num).toInt();
     _errosRenovacaoImagem.remove(id);
     try {
       final imagem = await widget.api.renovarImagem(_id, id);
-      if (!mounted || !_valida) return;
+      if (!_acessoVigente(versao)) return;
       final indice = _mensagens.indexWhere((m) => m['id'] == id);
       if (indice < 0) return;
       setState(() {
@@ -660,7 +684,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         _errosRenovacaoImagem.remove(id);
       });
     } catch (erro) {
-      if (mounted && _valida) {
+      if (_acessoVigente(versao)) {
         setState(() {
           if (erro is ApiException && [404, 410].contains(erro.statusCode)) {
             _imagensIndisponiveis.add(id);

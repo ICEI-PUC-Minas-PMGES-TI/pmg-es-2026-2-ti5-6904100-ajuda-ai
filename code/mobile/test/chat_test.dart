@@ -520,6 +520,65 @@ void main() {
     expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('conversa aberta recarrega só o histórico autorizado ao encerrar', (
+    tester,
+  ) async {
+    final stream = StreamChat();
+    final consultaAntiga = Completer<http.Response>();
+    final cursores = <String?>[];
+    var historico = false, atrasarConsulta = false;
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/recibos')) {
+          return json({'recibos': [], 'recibosRevisao': 1});
+        }
+        final cursor = request.url.queryParameters['depoisDe'];
+        cursores.add(cursor);
+        if (!historico && atrasarConsulta) return consultaAntiga.future;
+        return json({
+          ...conversa(pode: !historico),
+          'mensagens': [if (cursor == null) mensagem(1, 'Histórico autorizado')],
+          'temMais': false,
+        });
+      }),
+      streamClientFactory: () => stream,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: TelaConversaChat(api: api, chat: conversa())),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Histórico autorizado'), findsOneWidget);
+
+    cursores.clear();
+    atrasarConsulta = true;
+    stream.evento('chat.changed');
+    await tester.pump();
+    expect(cursores, ['1']);
+    historico = true;
+    stream.evento('chat.access', {
+      'podeEnviar': false,
+      'motivoBloqueio': 'O ciclo foi encerrado.',
+    });
+    await tester.pump();
+    consultaAntiga.complete(
+      json({
+        ...conversa(),
+        'mensagens': [mensagem(2, 'Resposta anterior ao encerramento')],
+        'temMais': false,
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    expect(cursores, ['1', null]);
+    expect(find.text('Histórico autorizado'), findsOneWidget);
+    expect(find.text('Resposta anterior ao encerramento'), findsNothing);
+    expect(find.text('O ciclo foi encerrado.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(stream.fechou, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('troca de conta limpa a conversa e ignora resposta atrasada', (
     tester,
   ) async {

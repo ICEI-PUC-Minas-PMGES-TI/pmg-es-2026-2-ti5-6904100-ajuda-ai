@@ -471,7 +471,11 @@ export class ChatService {
       });
       if (!periodos.length)
         throw new NotFoundException('Conversa não encontrada.');
-      return { revisao: chat.revisao ?? 0 };
+      return {
+        revisao: chat.revisao ?? 0,
+        podeEnviar: true,
+        motivoBloqueio: null,
+      };
     });
   }
 
@@ -703,20 +707,30 @@ export class ChatService {
   async renovarImagem(chatId: number, mensagemId: number, email: string) {
     if (!Number.isSafeInteger(mensagemId) || mensagemId < 1)
       throw new BadRequestException('Identificador de mensagem inválido.');
-    return this.comAcesso(chatId, email, false, async (manager, c) => {
-      const mensagem = await manager
-        .getRepository(MensagemChatEntity)
-        .findOne({ where: { id: mensagemId, chatId } });
-      if (!mensagem || !mensagemNoHistorico(mensagem.id, c.intervalos))
-        throw new GoneException('Esta imagem não está mais disponível.');
-      if (!mensagem.imagemChave)
-        throw new GoneException('Esta imagem não está mais disponível.');
-      const sas = this.exigirStorage().sasLeitura(
-        'chat',
-        mensagem.imagemChave.slice('chat/'.length),
-      );
-      return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
+    const { nome, storage, sas } = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => {
+        const mensagem = await manager
+          .getRepository(MensagemChatEntity)
+          .findOne({ where: { id: mensagemId, chatId } });
+        if (
+          !mensagem?.imagemChave ||
+          !mensagemNoHistorico(mensagem.id, c.intervalos)
+        )
+          throw new GoneException('Esta imagem não está mais disponível.');
+        const nome = mensagem.imagemChave.slice('chat/'.length);
+        const storage = this.exigirStorage();
+        return { nome, storage, sas: storage.sasLeitura('chat', nome) };
+      },
+    );
+    const existe = await storage.existe('chat', nome).catch((erro: unknown) => {
+      if (erro instanceof NotFoundException) return false;
+      throw erro;
     });
+    if (!existe) throw new GoneException('Esta imagem não está mais disponível.');
+    return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
   }
 
   async enviarMensagem(
@@ -1080,15 +1094,12 @@ export class ChatService {
 
   async observarMensagens(chatId: number, email: string, expiraEm: number) {
     let limite: ReturnType<typeof setTimeout> | undefined;
-    const autorizacaoInicial = await Promise.race([
+    const idsAutorizados = await Promise.race([
       this.comAcesso(
         chatId,
         email,
         false,
-        async (_manager, contexto) => ({
-          ids: contexto.ids,
-          acesso: this.acesso(contexto),
-        }),
+        async (_manager, contexto) => contexto.ids,
       ),
       new Promise<never>((_, rejeitar) => {
         limite = setTimeout(
@@ -1126,10 +1137,27 @@ export class ChatService {
           const acesso = await this.verificarAcessoEventos(
             chatId,
             email,
-            autorizacaoInicial.ids,
-          );
+            idsAutorizados,
+          ).catch((erro: unknown) => {
+            if (!(erro instanceof NotFoundException)) throw erro;
+            // A perda do vínculo ativo ainda pode permitir consultar o histórico.
+            return this.comAcesso(chatId, email, false, async (_manager, c) =>
+              this.acesso(c),
+            );
+          });
           if (terminado || Date.now() >= expiraEm) return;
-          if (revisao !== acesso.revisao) {
+          if (!acesso.podeEnviar) {
+            assinante.next({
+              type: 'chat.access',
+              data: {
+                chatId,
+                podeEnviar: false,
+                motivoBloqueio: acesso.motivoBloqueio,
+              },
+            });
+            terminado = true;
+            assinante.complete();
+          } else if (revisao !== acesso.revisao) {
             assinante.next({
               id: String(acesso.revisao),
               type: revisao === undefined ? 'chat.ready' : 'chat.changed',
