@@ -5,7 +5,6 @@ import {
   NotFoundException,
   OnModuleInit,
   Optional,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -38,6 +37,7 @@ import { MatchingService } from '../matching/matching.service.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
 import type { EntradaVerificacao } from '../participacoes/verificacao-academica.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 /** "Situação da análise" na listagem: conferência acadêmica registrada ou não. */
 const FILTROS_CONFERENCIA = [
   'pendente',
@@ -308,13 +308,22 @@ export class CoordenacaoService implements OnModuleInit {
     const candidaturasInscritas =
       pendentes + emAnalise + rejeitadas + aprovadas;
 
-    const recentes = await Promise.all([...candidatos]
+    const registrosRecentes = [...candidatos]
       .sort(
         (a, b) =>
           new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime(),
       )
-      .slice(0, 6)
-      .map((item) => this.enriquecerCandidatura(item)));
+      .slice(0, 6);
+    const idsRecentes = await this.mapaIdsUsuarios(registrosRecentes);
+    const recentes = await Promise.all(
+      registrosRecentes.map((item) =>
+        this.enriquecerCandidatura(
+          item,
+          idsRecentes.get(UsuariosService.normalizarEmail(item.usuarioId)) ??
+            null,
+        ),
+      ),
+    );
 
     const semVinculoLista = apadrinhados.filter((r) => !comVinculo.has(r.id));
     const gruposIncompletos = Math.max(
@@ -469,16 +478,22 @@ export class CoordenacaoService implements OnModuleInit {
         : publico === 'padrinho' && status?.trim() === 'sem_vinculo'
           ? await this.padrinhosSemVinculo(programa)
           : await this.candidatosPorStatus(programa, status);
+    const filtrados = registros.filter((r) =>
+      !conf
+        ? true
+        : conf === 'pendente'
+          ? !r.verificacao?.atual
+          : r.verificacao?.atual?.resultado === conf,
+    );
+    const idsUsuarios = await this.mapaIdsUsuarios(filtrados);
     return Promise.all(
-      registros
-        .filter((r) =>
-          !conf
-            ? true
-            : conf === 'pendente'
-              ? !r.verificacao?.atual
-              : r.verificacao?.atual?.resultado === conf,
-        )
-        .map((item) => this.enriquecerCandidatura(item)),
+      filtrados.map((item) =>
+        this.enriquecerCandidatura(
+          item,
+          idsUsuarios.get(UsuariosService.normalizarEmail(item.usuarioId)) ??
+            null,
+        ),
+      ),
     );
   }
 
@@ -585,9 +600,16 @@ export class CoordenacaoService implements OnModuleInit {
     );
   }
 
-  private async enriquecerCandidatura(item: ParticipacaoEntity) {
+  private async enriquecerCandidatura(
+    item: ParticipacaoEntity,
+    usuarioId?: number | null,
+  ) {
     const perfil = perfilDoRegistro(item);
-    const fotoUrl = await this.fotoPerfil(perfil.email, perfil.fotoUrl);
+    const fotoUrl = await this.fotoPerfil(
+      perfil.email,
+      perfil.fotoUrl,
+      usuarioId,
+    );
     return {
       id: item.id,
       usuarioId: item.usuarioId,
@@ -612,16 +634,35 @@ export class CoordenacaoService implements OnModuleInit {
   private async fotoPerfil(
     email: string,
     fallback?: string | null,
+    usuarioId?: number | null,
   ): Promise<string | null> {
     if (!this.storage) return fallback ?? null;
-    const usuario = await this.usuariosService.buscarPorEmail(email);
-    if (!usuario) return fallback ?? null;
-    try {
-      return (await this.storage.urlFotoPerfil(usuario.id)) ?? fallback ?? null;
-    } catch (erro) {
-      if (erro instanceof ServiceUnavailableException) return fallback ?? null;
-      throw erro;
-    }
+    const id =
+      usuarioId === undefined
+        ? (await this.usuariosService.buscarPorEmail(email))?.id
+        : usuarioId;
+    if (!id) return fallback ?? null;
+    return fotoPerfilOpcional(this.storage, id, fallback);
+  }
+
+  private async mapaIdsUsuarios(
+    registros: ParticipacaoEntity[],
+  ): Promise<Map<string, number>> {
+    if (!this.storage || !registros.length) return new Map();
+    const emails = [
+      ...new Set(
+        registros.map((registro) =>
+          UsuariosService.normalizarEmail(registro.usuarioId),
+        ),
+      ),
+    ];
+    const usuarios = await this.usuariosService.buscarAutoresPorEmails(emails);
+    return new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario.id,
+      ]),
+    );
   }
 
   private rotuloStatus(item: ParticipacaoEntity): string {
@@ -950,41 +991,18 @@ export class CoordenacaoService implements OnModuleInit {
    * registros antigos, o grupo legado. Precisam ser tratados antes de revogar.
    */
   private async vinculosDe(item: ParticipacaoEntity) {
-    const pessoa = async (p: ParticipacaoEntity) => {
-      const perfil = perfilDoRegistro(p);
-      return {
-        participacaoId: p.id,
-        papel: p.papel,
-        nome: perfil.nome,
-        email: perfil.email,
-        curso: perfil.curso,
-        fotoUrl: await this.fotoPerfil(perfil.email, perfil.fotoUrl),
-        iniciais: perfil.iniciais,
-      };
-    };
-    const lista: Array<
-      {
-        participacaoId: number;
-        papel: string;
-        nome: string;
-        email: string;
-        curso: string;
-        fotoUrl: string | null;
-        iniciais: string;
-      } & {
-        vinculoId: number | null;
-        origem: 'matching' | 'grupo';
-        grupo: string | null;
-      }
-    > = await Promise.all(
-      (await this.participacoesService.listarVinculados(item)).map(
-        async ({ participacao, vinculoId }) => ({
-          ...(await pessoa(participacao)),
-          vinculoId,
-          origem: 'matching',
-          grupo: null,
-        }),
-      ),
+    const relacionados: Array<{
+      participacao: ParticipacaoEntity;
+      vinculoId: number | null;
+      origem: 'matching' | 'grupo';
+      grupo: string | null;
+    }> = (await this.participacoesService.listarVinculados(item)).map(
+      ({ participacao, vinculoId }) => ({
+        participacao,
+        vinculoId,
+        origem: 'matching',
+        grupo: null,
+      }),
     );
     const grupo = item.grupo?.trim();
     if (
@@ -1007,16 +1025,41 @@ export class CoordenacaoService implements OnModuleInit {
               ),
             ].filter((m): m is ParticipacaoEntity => Boolean(m));
       for (const membro of membros) {
-        if (lista.some((v) => v.participacaoId === membro.id)) continue;
-        lista.push({
-          ...(await pessoa(membro)),
+        if (relacionados.some((v) => v.participacao.id === membro.id)) continue;
+        relacionados.push({
+          participacao: membro,
           vinculoId: null,
           origem: 'grupo',
           grupo,
         });
       }
     }
-    return lista;
+    const idsUsuarios = await this.mapaIdsUsuarios(
+      relacionados.map(({ participacao }) => participacao),
+    );
+    return Promise.all(
+      relacionados.map(async ({ participacao, vinculoId, origem, grupo }) => {
+        const perfil = perfilDoRegistro(participacao);
+        return {
+          participacaoId: participacao.id,
+          papel: participacao.papel,
+          nome: perfil.nome,
+          email: perfil.email,
+          curso: perfil.curso,
+          fotoUrl: await this.fotoPerfil(
+            perfil.email,
+            perfil.fotoUrl,
+            idsUsuarios.get(
+              UsuariosService.normalizarEmail(participacao.usuarioId),
+            ) ?? null,
+          ),
+          iniciais: perfil.iniciais,
+          vinculoId,
+          origem,
+          grupo,
+        };
+      }),
+    );
   }
 
   /** Registra a conferência feita no sistema da faculdade (F09). */
@@ -1237,7 +1280,7 @@ export class CoordenacaoService implements OnModuleInit {
         .map(async (r) => {
           const usuario = usuarios.get(r.usuarioId);
           return {
-            ...(await this.enriquecerCandidatura(r)),
+            ...(await this.enriquecerCandidatura(r, usuario?.id ?? null)),
             situacao: await this.participacoesService.situacaoDoRegistro(r),
             usuarioCadastroId: usuario?.id ?? null,
             statusCadastro: usuario?.statusCadastro ?? null,
@@ -1416,6 +1459,10 @@ export class CoordenacaoService implements OnModuleInit {
     const apadrinhados = registros.filter(
       (r) => r.papel === 'apadrinhado' && r.status === 'em_andamento',
     );
+    const idsUsuarios = await this.mapaIdsUsuarios([
+      ...padrinhos,
+      ...apadrinhados,
+    ]);
     return {
       programa: this.serializarPrograma(
         programa,
@@ -1423,11 +1470,21 @@ export class CoordenacaoService implements OnModuleInit {
       ),
       matchingLiberado: true,
       padrinhos: await Promise.all(
-        padrinhos.map((r) => this.enriquecerCandidatura(r)),
+        padrinhos.map((r) =>
+          this.enriquecerCandidatura(
+            r,
+            idsUsuarios.get(UsuariosService.normalizarEmail(r.usuarioId)) ??
+              null,
+          ),
+        ),
       ),
       apadrinhados: await Promise.all(
         apadrinhados.map(async (r) => ({
-          ...(await this.enriquecerCandidatura(r)),
+          ...(await this.enriquecerCandidatura(
+            r,
+            idsUsuarios.get(UsuariosService.normalizarEmail(r.usuarioId)) ??
+              null,
+          )),
           vinculado: await this.participacoesService.temVinculoValido(r),
         })),
       ),

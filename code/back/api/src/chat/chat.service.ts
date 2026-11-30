@@ -5,7 +5,6 @@ import {
   Injectable,
   NotFoundException,
   Optional,
-  ServiceUnavailableException,
   type MessageEvent,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -21,6 +20,7 @@ import { Observable } from 'rxjs';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
 import {
   ChatEntity,
@@ -311,6 +311,18 @@ export class ChatService {
   }
 
   private async perfis(c: Contexto) {
+    const usuarios =
+      this.usuarios && this.storage
+        ? await this.usuarios.buscarAutoresPorEmails(
+            c.participantes.map((p) => p.usuarioId),
+          )
+        : [];
+    const porEmail = new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario,
+      ]),
+    );
     return Promise.all(
       c.participantes.map(async (p) => {
         const perfil = {
@@ -321,17 +333,14 @@ export class ChatService {
           papel: p.papel,
         };
         if (!this.usuarios || !this.storage) return perfil;
-        const usuario = await this.usuarios.buscarPorEmail(p.usuarioId);
+        const usuario = porEmail.get(
+          UsuariosService.normalizarEmail(p.usuarioId),
+        );
         if (!usuario) return perfil;
-        try {
-          return {
-            ...perfil,
-            fotoUrl: await this.storage.urlFotoPerfil(usuario.id),
-          };
-        } catch (erro) {
-          if (erro instanceof ServiceUnavailableException) return perfil;
-          throw erro;
-        }
+        return {
+          ...perfil,
+          fotoUrl: await fotoPerfilOpcional(this.storage, usuario.id),
+        };
       }),
     );
   }

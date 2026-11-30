@@ -258,9 +258,52 @@ describe('operações no container', () => {
     await expect(service.urlFotoPerfil(42)).resolves.toContain(
       '/usuarios/42/avatar.img?',
     );
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    await service.substituirFotoPerfil('usuarios/42/avatar.img', png);
+    await service.urlFotoPerfil(42);
+    expect(exists).toHaveBeenCalledTimes(2);
+    await service.removerFotoPerfil('usuarios/42/avatar.img');
     exists.mockResolvedValueOnce(false);
     await expect(service.urlFotoPerfil(42)).resolves.toBeNull();
     await expect(service.urlFotoPerfil(0)).rejects.toThrow(/Identificador/);
+  });
+
+  it('reutiliza URLs por pouco tempo e renova após a expiração do cache', async () => {
+    const { service, exists } = servicoMockado();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    try {
+      const primeira = await service.urlFotoPerfil(42);
+      await expect(service.urlFotoPerfil(42)).resolves.toBe(primeira);
+      expect(exists).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(6_000);
+      await service.urlFotoPerfil(42);
+      expect(exists).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limita a oito consultas simultâneas de fotos distintas', async () => {
+    const { service, exists } = servicoMockado();
+    let ativas = 0;
+    let maximas = 0;
+    exists.mockImplementation(async () => {
+      ativas++;
+      maximas = Math.max(maximas, ativas);
+      await new Promise((resolver) => setTimeout(resolver, 5));
+      ativas--;
+      return true;
+    });
+
+    await Promise.all(
+      Array.from({ length: 16 }, (_, indice) =>
+        service.urlFotoPerfil(indice + 1),
+      ),
+    );
+
+    expect(maximas).toBe(8);
   });
 
   it('não cria container ausente e não envia o blob', async () => {

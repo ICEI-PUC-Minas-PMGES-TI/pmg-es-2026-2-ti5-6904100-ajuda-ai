@@ -119,6 +119,7 @@ describe('Experiência de matching e vínculos', () => {
           periodo: 1,
           interesses: [],
         }),
+        buscarAutoresPorEmails: async () => [],
       } as unknown as UsuariosService,
       new AzureBlobStorageService(null, null, {
         leituraMinutos: 15,

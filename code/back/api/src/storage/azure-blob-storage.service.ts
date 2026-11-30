@@ -27,6 +27,10 @@ import {
 
 const MIME = /^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/;
 const FOLGA_RELOGIO_MS = 5 * 60 * 1000;
+const FOTO_CACHE_POSITIVO_MS = 5_000;
+const FOTO_CACHE_NEGATIVO_MS = 2_000;
+const FOTO_SAS_FOLGA_MS = 5_000;
+const MAX_CONSULTAS_FOTO = 8;
 
 export interface BlobGravado {
   container: ContainerArmazenamento;
@@ -51,6 +55,18 @@ export interface OpcoesSasUpload {
 
 @Injectable()
 export class AzureBlobStorageService {
+  private readonly cacheFotosPerfil = new Map<
+    number,
+    { url: string | null; expiraEm: number }
+  >();
+  private readonly fotosPerfilPendentes = new Map<
+    number,
+    Promise<string | null>
+  >();
+  private readonly revisoesFotoPerfil = new Map<number, number>();
+  private readonly filaFotosPerfil: Array<() => void> = [];
+  private consultasFotoAtivas = 0;
+
   constructor(
     private readonly servico: BlobServiceClient | null,
     private readonly credencial: StorageSharedKeyCredential | null,
@@ -136,6 +152,7 @@ export class AzureBlobStorageService {
     } catch (erro) {
       this.propagar(erro, 'substituir foto de perfil');
     }
+    this.invalidarCacheFotoPerfil(blobName);
   }
 
   async removerFotoPerfil(blobName: string): Promise<void> {
@@ -143,18 +160,96 @@ export class AzureBlobStorageService {
       throw new BadRequestException('Chave de perfil inválida.');
     const cliente = await this.garantirContainer('profiles');
     try {
-      await cliente.getBlockBlobClient(validarNomeBlob(blobName)).deleteIfExists();
+      await cliente
+        .getBlockBlobClient(validarNomeBlob(blobName))
+        .deleteIfExists();
     } catch (erro) {
       this.propagar(erro, 'remover foto de perfil');
     }
+    this.invalidarCacheFotoPerfil(blobName);
   }
 
   async urlFotoPerfil(usuarioId: number): Promise<string | null> {
     if (!Number.isSafeInteger(usuarioId) || usuarioId < 1)
       throw new BadRequestException('Identificador de perfil inválido.');
-    const blobName = `usuarios/${usuarioId}/avatar.img`;
-    if (!(await this.existe('profiles', blobName))) return null;
-    return this.sasLeitura('profiles', blobName).url;
+    const agora = Date.now();
+    const cache = this.cacheFotosPerfil.get(usuarioId);
+    if (cache && cache.expiraEm > agora) return cache.url;
+    if (cache) this.cacheFotosPerfil.delete(usuarioId);
+
+    const pendente = this.fotosPerfilPendentes.get(usuarioId);
+    if (pendente) return pendente;
+
+    const revisao = this.revisoesFotoPerfil.get(usuarioId) ?? 0;
+    const consulta = this.consultarUrlFotoPerfil(usuarioId, revisao);
+    this.fotosPerfilPendentes.set(usuarioId, consulta);
+    try {
+      return await consulta;
+    } finally {
+      if (this.fotosPerfilPendentes.get(usuarioId) === consulta)
+        this.fotosPerfilPendentes.delete(usuarioId);
+    }
+  }
+
+  private async consultarUrlFotoPerfil(
+    usuarioId: number,
+    revisao: number,
+  ): Promise<string | null> {
+    return this.comLimiteFotosPerfil(async () => {
+      const blobName = `usuarios/${usuarioId}/avatar.img`;
+      if (!(await this.existe('profiles', blobName))) {
+        if ((this.revisoesFotoPerfil.get(usuarioId) ?? 0) === revisao)
+          this.cacheFotosPerfil.set(usuarioId, {
+            url: null,
+            expiraEm: Date.now() + FOTO_CACHE_NEGATIVO_MS,
+          });
+        return null;
+      }
+
+      const sas = this.sasLeitura('profiles', blobName);
+      const agora = Date.now();
+      const expiraEm = Math.min(
+        agora + FOTO_CACHE_POSITIVO_MS,
+        sas.expiraEm.getTime() - FOTO_SAS_FOLGA_MS,
+      );
+      if (
+        expiraEm > agora &&
+        (this.revisoesFotoPerfil.get(usuarioId) ?? 0) === revisao
+      )
+        this.cacheFotosPerfil.set(usuarioId, { url: sas.url, expiraEm });
+      return sas.url;
+    });
+  }
+
+  private async comLimiteFotosPerfil<T>(acao: () => Promise<T>): Promise<T> {
+    if (this.consultasFotoAtivas >= MAX_CONSULTAS_FOTO) {
+      await new Promise<void>((resolver) =>
+        this.filaFotosPerfil.push(resolver),
+      );
+    } else {
+      this.consultasFotoAtivas++;
+    }
+
+    try {
+      return await acao();
+    } finally {
+      const proxima = this.filaFotosPerfil.shift();
+      if (proxima) proxima();
+      else this.consultasFotoAtivas--;
+    }
+  }
+
+  private invalidarCacheFotoPerfil(blobName: string): void {
+    const id = /^usuarios\/([1-9][0-9]*)\/avatar\.img$/.exec(blobName)?.[1];
+    if (id) {
+      const usuarioId = Number(id);
+      this.revisoesFotoPerfil.set(
+        usuarioId,
+        (this.revisoesFotoPerfil.get(usuarioId) ?? 0) + 1,
+      );
+      this.cacheFotosPerfil.delete(usuarioId);
+      this.fotosPerfilPendentes.delete(usuarioId);
+    }
   }
 
   async excluir(
