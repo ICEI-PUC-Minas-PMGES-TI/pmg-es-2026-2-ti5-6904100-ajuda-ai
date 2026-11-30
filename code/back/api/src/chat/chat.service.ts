@@ -21,7 +21,7 @@ import {
   MoreThan,
 } from 'typeorm';
 import { Observable } from 'rxjs';
-import { detectarTipoCardapio } from '../campus/cardapios/cardapio-arquivo.js';
+import { detectarTipoImagem } from '../common/arquivo-imagem.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
@@ -43,13 +43,29 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
-type ChatImageStorage = Pick<
-  AzureBlobStorageService,
-  'enviar' | 'excluir' | 'sasLeitura'
->;
+type ChatImageStorage = Pick<AzureBlobStorageService, 'enviar' | 'sasLeitura'>;
 
 const UUID_CLIENTE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function chaveImagemChat(
+  chatId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${clientId}-${hash}.${extensao}`;
+}
+
+function chaveImagemChatLegada(
+  chatId: number,
+  participacaoId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${participacaoId}/${clientId}-${hash}.${extensao}`;
+}
 
 @Injectable()
 export class ChatService {
@@ -291,7 +307,6 @@ export class ChatService {
     if (alterados.length) {
       c.chat.revisao = await avancarRevisao(manager, c.chat.id);
       await repo.update({ id: In(alterados) }, { revisao: c.chat.revisao });
-      await this.eventos?.registrar(manager, c.chat.id, c.chat.revisao);
     }
   }
 
@@ -463,7 +478,7 @@ export class ChatService {
         .getRepository(MensagemChatEntity)
         .findOne({ where: { id: mensagemId, chatId } });
       if (!mensagem || !mensagemNoHistorico(mensagem.id, c.intervalos))
-        throw new NotFoundException('Imagem não encontrada.');
+        throw new GoneException('Esta imagem não está mais disponível.');
       if (!mensagem.imagemChave)
         throw new GoneException('Esta imagem não está mais disponível.');
       const sas = this.exigirStorage().sasLeitura(
@@ -548,7 +563,6 @@ export class ChatService {
           { mensagemId: mensagem.id },
           { revisao: c.chat.revisao },
         );
-      await this.eventos?.registrar(manager, chatId, c.chat.revisao);
       return (await this.serializar(manager, [mensagem]))[0];
     });
   }
@@ -561,8 +575,8 @@ export class ChatService {
   ) {
     if (!arquivo?.length || arquivo.length > 5 * 1024 * 1024)
       throw new BadRequestException('Envie uma imagem de até 5 MB.');
-    const tipo = detectarTipoCardapio(arquivo);
-    if (tipo !== 'image/png' && tipo !== 'image/jpeg' && tipo !== 'image/webp')
+    const tipo = detectarTipoImagem(arquivo);
+    if (!tipo)
       throw new BadRequestException('Envie uma imagem PNG, JPEG ou WebP.');
     const extensao =
       tipo === 'image/png' ? 'png' : tipo === 'image/jpeg' ? 'jpg' : 'webp';
@@ -586,15 +600,28 @@ export class ChatService {
           },
         });
         if (anterior) {
-          const chaveEsperada =
-            `chat/chats/${chatId}/${anterior.remetenteParticipacaoId}/` +
-            `${idempotencia}-${hash}.${extensao}`;
-          if (anterior.imagemChave !== chaveEsperada)
+          const chaveEstavel = chaveImagemChat(
+            chatId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          const chaveAnterior = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== chaveEstavel &&
+            anterior.imagemChave !== chaveAnterior
+          )
             throw new ConflictException(
               'O identificador já foi usado para outra imagem.',
             );
           if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
-            throw new NotFoundException('Imagem não encontrada.');
+            throw new GoneException('Esta imagem não está mais disponível.');
           return {
             mensagem: (await this.serializar(manager, [anterior]))[0],
           };
@@ -602,9 +629,7 @@ export class ChatService {
         if (!contexto.podeEnviar)
           throw new ConflictException(contexto.motivoBloqueio!);
         return {
-          nome:
-            `chats/${chatId}/${contexto.minhaParticipacaoId}/` +
-            `${idempotencia}-${hash}.${extensao}`,
+          nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
         };
       },
     );
@@ -626,12 +651,22 @@ export class ChatService {
           },
         });
         if (anterior) {
-          if (anterior.imagemChave !== blob.chave)
+          const chaveLegada = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== blob.chave &&
+            anterior.imagemChave !== chaveLegada
+          )
             throw new ConflictException(
               'O identificador já foi usado para outra imagem.',
             );
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
-            throw new NotFoundException('Imagem não encontrada.');
+            throw new GoneException('Esta imagem não está mais disponível.');
           return (await this.serializar(manager, [anterior]))[0];
         }
         if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
@@ -677,7 +712,6 @@ export class ChatService {
             { mensagemId: mensagem.id },
             { revisao: c.chat.revisao },
           );
-        await this.eventos?.registrar(manager, chatId, c.chat.revisao);
         return (await this.serializar(manager, [mensagem]))[0];
       });
     } catch (erro) {
@@ -699,12 +733,22 @@ export class ChatService {
                   },
                 });
               if (!anterior) return null;
-              if (anterior.imagemChave !== blob.chave)
+              const chaveLegada = chaveImagemChatLegada(
+                chatId,
+                anterior.remetenteParticipacaoId,
+                idempotencia,
+                hash,
+                extensao,
+              );
+              if (
+                anterior.imagemChave !== blob.chave &&
+                anterior.imagemChave !== chaveLegada
+              )
                 throw new ConflictException(
                   'O identificador já foi usado para outra imagem.',
                 );
               if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
-                throw new NotFoundException('Imagem não encontrada.');
+                throw new GoneException('Esta imagem não está mais disponível.');
               return (await this.serializar(manager, [anterior]))[0];
             },
           );
@@ -713,27 +757,9 @@ export class ChatService {
           erroFinal = falhaRecuperacao;
         }
       }
-      let referenciada: boolean;
-      try {
-        referenciada =
-          (await this.dados
-            .getRepository(MensagemChatEntity)
-            .count({ where: { imagemChave: blob.chave } })) > 0;
-      } catch {
-        this.logger.warn(
-          `Não foi possível verificar a imagem do chat ${chatId}; ela foi preservada.`,
-        );
-        throw erroFinal;
-      }
-      if (!referenciada) {
-        try {
-          await storage.excluir('chat', nome);
-        } catch {
-          this.logger.warn(
-            `Não foi possível remover imagem órfã do chat ${chatId}.`,
-          );
-        }
-      }
+      this.logger.warn(
+        `Imagem do chat ${chatId} preservada após falha para evitar remover um upload concorrente.`,
+      );
       throw erroFinal;
     }
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'services/chat_api.dart';
@@ -249,9 +250,13 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       _resumed = true,
       _conectado = false;
   String? _erro, _clientId, _conteudo;
+  PlatformFile? _imagemPendente;
+  String? _imagemClientId;
+  bool _imagemIncerta = false;
   int _tentativas = 0;
   final Set<int> _imagensRenovadas = {};
   final Set<int> _imagensIndisponiveis = {};
+  final Map<int, String> _errosRenovacaoImagem = {};
   int get _id => (widget.chat['id'] as num).toInt();
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
   @override
@@ -273,6 +278,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         _clientId = null;
         _conteudo = null;
         _incerta = false;
+        _imagemPendente = null;
+        _imagemClientId = null;
+        _imagemIncerta = false;
         _acesso['podeEnviar'] = false;
         _erro = 'A conta ou o ciclo mudou. Abra as conversas novamente.';
       });
@@ -339,6 +347,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       _clientId = null;
       _conteudo = null;
       _incerta = false;
+      _imagemPendente = null;
+      _imagemClientId = null;
+      _imagemIncerta = false;
       _acesso['podeEnviar'] = false;
       _parar();
     }
@@ -548,8 +559,96 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     }
   }
 
+  Future<void> _escolherImagem() async {
+    if (_enviando || !_valida || _acesso['podeEnviar'] != true) return;
+    if (_imagemPendente != null) {
+      await _enviarImagem();
+      return;
+    }
+    FilePickerResult? resultado;
+    try {
+      resultado = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
+        withData: true,
+      );
+    } catch (erro) {
+      if (mounted) setState(() => _erro = '$erro');
+      return;
+    }
+    if (resultado == null || resultado.files.isEmpty || !mounted) return;
+    final arquivo = resultado.files.first;
+    final extensao = arquivo.extension?.toLowerCase();
+    if (arquivo.size == 0 ||
+        arquivo.size > 5 * 1024 * 1024 ||
+        !const {'png', 'jpg', 'jpeg', 'webp'}.contains(extensao) ||
+        arquivo.bytes == null) {
+      setState(() => _erro = 'Escolha uma imagem PNG, JPEG ou WebP de até 5 MB.');
+      return;
+    }
+    setState(() {
+      _imagemPendente = arquivo;
+      _imagemClientId = novoIdMensagemChat();
+      _imagemIncerta = false;
+    });
+    await _enviarImagem();
+  }
+
+  Future<void> _enviarImagem() async {
+    final arquivo = _imagemPendente;
+    final clientId = _imagemClientId;
+    final bytes = arquivo?.bytes;
+    if (_enviando ||
+        !_valida ||
+        _acesso['podeEnviar'] != true ||
+        arquivo == null ||
+        clientId == null ||
+        bytes == null) {
+      return;
+    }
+    setState(() {
+      _enviando = true;
+      _erro = null;
+    });
+    try {
+      final mensagem = await widget.api.enviarImagem(
+        _id,
+        bytes,
+        arquivo.name,
+        clientId,
+      );
+      if (!mounted || !_valida) return;
+      setState(() {
+        _mensagens = mesclarMensagensChat(_mensagens, [mensagem]);
+        _imagemPendente = null;
+        _imagemClientId = null;
+        _imagemIncerta = false;
+      });
+      await _carregar();
+    } catch (erro) {
+      if (mounted && _valida) {
+        setState(() {
+          _imagemIncerta = true;
+          _falha(erro);
+          if (erro is ApiException &&
+              [400, 409, 410].contains(erro.statusCode)) {
+            _imagemPendente = null;
+            _imagemClientId = null;
+            _imagemIncerta = false;
+          }
+        });
+        if (erro is ApiException && erro.statusCode == 409) {
+          await _carregar();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
+
   Future<void> _renovarImagem(Map<String, dynamic> mensagem) async {
     final id = (mensagem['id'] as num).toInt();
+    _errosRenovacaoImagem.remove(id);
     try {
       final imagem = await widget.api.renovarImagem(_id, id);
       if (!mounted || !_valida) return;
@@ -557,17 +656,17 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       if (indice < 0) return;
       setState(() {
         _mensagens[indice] = {..._mensagens[indice], ...imagem};
+        _imagensIndisponiveis.remove(id);
+        _imagensRenovadas.remove(id);
+        _errosRenovacaoImagem.remove(id);
       });
     } catch (erro) {
       if (mounted && _valida) {
         setState(() {
-          if (erro is ApiException && erro.statusCode == 410) {
+          if (erro is ApiException && [404, 410].contains(erro.statusCode)) {
             _imagensIndisponiveis.add(id);
-          } else if (erro is ApiException &&
-              [401, 403, 404].contains(erro.statusCode)) {
-            _falha(erro);
           } else {
-            _erro = '$erro';
+            _errosRenovacaoImagem[id] = '$erro';
           }
         });
       }
@@ -587,6 +686,18 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       appBar: AppBar(
         title: Text(_valida ? tituloConversaChat(widget.chat) : 'Conversas'),
         actions: [
+          IconButton(
+            onPressed:
+                _valida &&
+                    _acesso['podeEnviar'] == true &&
+                    !_enviando
+                ? _escolherImagem
+                : null,
+            icon: const Icon(Icons.image_outlined),
+            tooltip: _imagemIncerta
+                ? 'Tentar enviar imagem novamente'
+                : 'Enviar imagem',
+          ),
           IconButton(
             onPressed: _valida ? () => _carregar() : null,
             icon: const Icon(Icons.refresh),
@@ -685,6 +796,14 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                               )
                             else
                               Text('${m['texto']}'),
+                            if (_errosRenovacaoImagem.containsKey(
+                              (m['id'] as num).toInt(),
+                            ))
+                              Text(
+                                _errosRenovacaoImagem[
+                                  (m['id'] as num).toInt()
+                                ]!,
+                              ),
                             Text(
                               '${m['criadaEm'] ?? ''}',
                               style: const TextStyle(fontSize: 10),

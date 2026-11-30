@@ -109,6 +109,22 @@ describe('Chat integrado ao domínio de vínculos', () => {
         .sort(),
     ).toEqual(['coletivo', 'privado']);
   });
+  it('grava evento na outbox para revisões de vínculo', async () => {
+    const c = cenario();
+
+    await c.operacoes.vincular(100, 1, autor);
+
+    expect(c.outboxChat.length).toBeGreaterThan(0);
+    expect(c.outboxChat).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          chatId: expect.any(Number),
+          revisao: expect.any(Number),
+          publicadoEm: null,
+        }),
+      ]),
+    );
+  });
   it('não cria conversa para vínculo inexistente, inativo ou participantes inelegíveis', async () => {
     const c = cenario();
     await expect(
@@ -509,7 +525,7 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(enviarBlob).toHaveBeenCalledWith(
       'chat',
       expect.stringMatching(
-        new RegExp(`^chats/${chat}/100/${clientId}-[0-9a-f]{64}\\.png$`),
+        new RegExp(`^chats/${chat}/${clientId}-[0-9a-f]{64}\\.png$`),
       ),
       imagem,
       'image/png',
@@ -575,6 +591,9 @@ describe('Chat integrado ao domínio de vínculos', () => {
       c.servicoChat.renovarImagem(chat, enviada.id, email(c, 100)),
     ).rejects.toMatchObject({ status: 410 });
     await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id + 1000, email(c, 100)),
+    ).rejects.toMatchObject({ status: 410 });
+    await expect(
       c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -596,12 +615,13 @@ describe('Chat integrado ao domínio de vínculos', () => {
         throw erro;
       }
     });
+
     vi.spyOn(repo, 'save').mockImplementation(async (registro: any) => {
       concorrente = {
         ...registro,
         id: 987,
         imagemChave:
-          `chat/chats/${chat}/100/${clientId}-` +
+          `chat/chats/${chat}/${clientId}-` +
           '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6.png',
       };
       throw {
@@ -622,6 +642,26 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(resposta.id).toBe(987);
     expect(resposta.clientId).toBe(clientId);
     expect(c.mensagens).toHaveLength(1);
+  });
+
+  it('preserva o blob quando uma gravação concorrente ainda pode confirmá-lo', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const excluir = vi.spyOn(c.armazenamento, 'excluir');
+    vi.spyOn(c.repos.MensagemChatEntity, 'save').mockRejectedValue(
+      new Error('Falha temporária ao persistir a mensagem'),
+    );
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        randomUUID(),
+      ),
+    ).rejects.toThrow(/persistir/);
+    expect(excluir).not.toHaveBeenCalled();
   });
 
   it('recusa reutilizar o UUID de imagem para bytes diferentes', async () => {

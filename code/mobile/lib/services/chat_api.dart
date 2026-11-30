@@ -122,6 +122,35 @@ class ChatApi {
     ) as Map,
   );
 
+  Future<Map<String, dynamic>> enviarImagem(
+    int id,
+    List<int> bytes,
+    String nome,
+    String clientId,
+  ) async {
+    final headers = _headers()..remove('content-type');
+    final request = http.MultipartRequest(
+      'POST',
+      _uri('/chats/$id/imagens'),
+    )
+      ..headers.addAll(headers)
+      ..fields['clientId'] = clientId
+      ..files.add(
+        http.MultipartFile.fromBytes('arquivo', bytes, filename: nome),
+      );
+    final resposta = await executarRequisicao(
+      () async => http.Response.fromStream(await _client.send(request)),
+      erroPadrao: 'Não foi possível enviar a imagem',
+    );
+    if (!responseOk(resposta.statusCode)) {
+      throw ApiException(
+        mensagemErroApi(resposta, 'Não foi possível enviar a imagem'),
+        statusCode: resposta.statusCode,
+      );
+    }
+    return Map<String, dynamic>.from(decodificarJson(resposta) as Map);
+  }
+
   Stream<Map<String, dynamic>> observar(int id) {
     late StreamController<Map<String, dynamic>> controller;
     StreamSubscription<String>? linhas;

@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
@@ -13,6 +14,7 @@ import {
   ChatEntity,
   ChatParticipanteEntity,
   ChatPeriodoEntity,
+  ChatEventOutboxEntity,
   MensagemChatEntity,
 } from './entities/chat.entity.js';
 
@@ -79,9 +81,19 @@ export async function avancarRevisao(manager: EntityManager, chatId: number) {
   await manager
     .getRepository(ChatEntity)
     .increment({ id: chatId }, 'revisao', 1);
-  return (await manager
+  const revisao = (await manager
     .getRepository(ChatEntity)
     .findOne({ where: { id: chatId } }))!.revisao;
+  const outbox = manager.getRepository(ChatEventOutboxEntity);
+  await outbox.save(
+    outbox.create({
+      id: randomUUID(),
+      chatId,
+      revisao,
+      publicadoEm: null,
+    }),
+  );
+  return revisao;
 }
 
 /** Chamado somente na transação que já detém o lock do ciclo. */

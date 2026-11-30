@@ -76,6 +76,7 @@ export function MensagensChat({
   meusIds,
   onRenovarImagem,
   imagensIndisponiveis = new Set(),
+  errosRenovacaoImagem = {},
 }) {
   const [falhasImagem, setFalhasImagem] = useState({});
   return mensagens.map((m) => {
@@ -140,6 +141,11 @@ export function MensagensChat({
           ) : (
             <p>{m.texto}</p>
           )}
+          {errosRenovacaoImagem[m.id] && (
+            <p className="chat-image-error" role="status">
+              {errosRenovacaoImagem[m.id]}
+            </p>
+          )}
           <span className="chat-bubble-meta">
             <time>{horarioMensagem(m.criadaEm)}</time>
             {minha && <EstadoMensagem estado={m.estado} recibos={m.recibos} />}
@@ -159,6 +165,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     [imagensIndisponiveis, setImagensIndisponiveis] = useState(
       () => new Set(),
     ),
+    [errosRenovacaoImagem, setErrosRenovacaoImagem] = useState({}),
     [carregando, setCarregando] = useState(false),
     [enviando, setEnviando] = useState(false),
     [incerta, setIncerta] = useState(false),
@@ -401,6 +408,11 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
   async function renovarImagem(mensagemId, forcar = false) {
     if (imagensTentadas.current.has(mensagemId) && !forcar) return;
     imagensTentadas.current.add(mensagemId);
+    setErrosRenovacaoImagem((atuais) => {
+      const proximos = { ...atuais };
+      delete proximos[mensagemId];
+      return proximos;
+    });
     try {
       const imagem = await api.renovarImagemChat(
         chat.id,
@@ -408,14 +420,23 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         email,
       );
       if (!vivo.current) return;
+      setImagensIndisponiveis((atuais) => {
+        const proximas = new Set(atuais);
+        proximas.delete(mensagemId);
+        return proximas;
+      });
       const mensagem = mensagensRef.current.find((m) => m.id === mensagemId);
       if (mensagem) atualizarMensagens([{ ...mensagem, ...imagem }]);
     } catch (error) {
       if (vivo.current) {
-        if (error.status === 410) {
+        if ([404, 410].includes(error.status)) {
           setImagensIndisponiveis((atuais) => new Set(atuais).add(mensagemId));
         } else {
-          bloquear(error);
+          setErrosRenovacaoImagem((atuais) => ({
+            ...atuais,
+            [mensagemId]:
+              error.message || "Não foi possível renovar o link da imagem.",
+          }));
         }
       }
     }
@@ -475,6 +496,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           mensagens={mensagens}
           meusIds={ids}
           imagensIndisponiveis={imagensIndisponiveis}
+          errosRenovacaoImagem={errosRenovacaoImagem}
           onRenovarImagem={(id, forcar) => renovarImagem(id, forcar)}
         />
       </div>

@@ -95,13 +95,17 @@ UUID ao repetir um envio cujo resultado HTTP ficou incerto; a API devolve a
 mensagem já persistida, recusa reutilizar o UUID com outros bytes e não cria uma
 segunda mensagem. URLs SAS de imagem expiram; use a rota autenticada de renovação
 quando uma imagem antiga deixar de abrir. A rota revalida o período de acesso ao
-histórico antes de emitir uma nova URL, sem persistir a SAS.
+histórico antes de emitir uma nova URL, sem persistir a SAS. O caminho do blob
+usa conversa, `clientId` e hash do conteúdo, sem depender da participação ativa
+que pode mudar enquanto o upload está em andamento. Em caso de erro ambíguo, a
+API preserva o blob para não apagar um envio concorrente que ainda não confirmou
+sua transação.
 No desenvolvimento, a web também permite upload via HTTP no IP da rede local.
 Para repetir o mesmo envio após uma resposta incerta, identifica o arquivo por
 nome, tamanho e data de modificação e gera UUID sem depender de
 `crypto.randomUUID`; a API valida o conteúdo com SHA-256.
-O app mobile permite visualizar imagens e renovar URLs expiradas; o envio de
-imagens está disponível na interface web, não no app mobile.
+O app mobile permite visualizar, renovar URLs expiradas e enviar PNG, JPEG e
+WebP de até 5 MB.
 
 ```bash
 npm run start:dev

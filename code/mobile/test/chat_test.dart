@@ -62,7 +62,39 @@ class StreamChat extends http.BaseClient {
   }
 }
 
+class CapturaUploadImagem extends http.BaseClient {
+  http.MultipartRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    this.request = request as http.MultipartRequest;
+    final body = utf8.encode(jsonEncode(mensagem(12, 'Imagem')));
+    return http.StreamedResponse(
+      Stream.value(body),
+      201,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+  }
+}
+
 void main() {
+  test('envia imagem multipart com JWT e UUID idempotente', () async {
+    final client = CapturaUploadImagem();
+    final api = ChatApi(token: () => 'jwt', baseUrl: '', client: client);
+    final id = novoIdMensagemChat();
+
+    await api.enviarImagem(7, [1, 2, 3], 'foto.png', id);
+
+    expect(client.request!.url.path, '/chats/7/imagens');
+    expect(client.request!.headers['authorization'], '******');
+    expect(client.request!.fields, {'clientId': id});
+    expect(client.request!.files.single.field, 'arquivo');
+    expect(client.request!.files.single.filename, 'foto.png');
+    expect(await client.request!.files.single.finalize().toBytes(), [1, 2, 3]);
+    api.fechar();
+    client.close();
+  });
+
   testWidgets('exibe imagens recebidas nas conversas', (tester) async {
     final api = ChatApi(
       token: () => 'jwt',
