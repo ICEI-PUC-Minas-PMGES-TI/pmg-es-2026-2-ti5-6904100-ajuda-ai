@@ -203,6 +203,7 @@ export type MotivoEncontro =
   | 'fora-da-janela'
   | 'fora-do-local'
   | 'localizacao-obrigatoria'
+  | 'organizador-inativo'
   | 'precisao-insuficiente';
 
 export function recusa(
@@ -211,7 +212,7 @@ export function recusa(
   extra: Record<string, unknown> = {},
 ): HttpException {
   const status =
-    motivo === 'nao-vinculado'
+    motivo === 'nao-vinculado' || motivo === 'organizador-inativo'
       ? HttpStatus.FORBIDDEN
       : motivo === 'muitas-tentativas'
         ? HttpStatus.TOO_MANY_REQUESTS

@@ -52,6 +52,22 @@ const ESTADO_DO_ENCONTRO =
   `jsonb_build_object('inicio', e."inicio", 'fim', e."fim", 'pucstopId', e."pucstop_id", ` +
   `'local', e."local_nome", 'descricao', e."descricao")`;
 
+function sqlOrganizadorAtivo(u: string): string {
+  return `EXISTS (
+    SELECT 1 FROM ${u}."usuarios" up
+    JOIN ${u}."participacoes" pp ON lower(pp."usuario_id") = lower(up."email")
+    JOIN ${u}."programas" pg ON pg."codigo" = pp."programa"
+    JOIN ${u}."matching_vinculos" mv ON mv."programa_id" = pg."id"
+      AND mv."padrinho_participacao_id" = pp."id" AND mv."ativo"
+    JOIN ${u}."participacoes" pa ON pa."id" = mv."apadrinhado_participacao_id"
+    WHERE up."id" = e."organizador_id" AND pp."programa" = e."programa"
+      AND pg."etapa_atual" <> 'encerramento'
+      AND pp."papel" = 'padrinho' AND pp."status" = 'em_andamento' AND pp."termino_em" IS NULL
+      AND pa."programa" = pg."codigo" AND pa."papel" = 'apadrinhado'
+      AND pa."status" = 'em_andamento' AND pa."termino_em" IS NULL
+  )`;
+}
+
 function paraIso(valor: string): string {
   return new Date(valor).toISOString();
 }
@@ -71,6 +87,7 @@ interface LinhaEncontro {
   organizador_id: number;
   organizador_nome: string;
   organizador_presenca: Date | null;
+  organizador_ativo: boolean;
   pucstop_id: string;
   pucstop_nome: string;
   pucstop_ativo: boolean;
@@ -151,6 +168,7 @@ export class EncontrosService {
       `e."descricao", e."status", e."cancelado_em", ` +
       `uo."nome" AS "organizador_nome", ` +
       `CASE WHEN ${sqlOcorrenciaVisivel('po."confirmado_em"')} THEN po."confirmado_em" END AS "organizador_presenca", ` +
+      `(e."organizador_id" = $1 AND ${sqlOrganizadorAtivo(u)}) AS "organizador_ativo", ` +
       `e."local_nome" AS "pucstop_nome", ps."ativo" AS "pucstop_ativo", ` +
       `limite."pucstop_ativo" AS "pucstop_anterior_ativo", ` +
       `(r."encontro_id" IS NOT NULL AND COALESCE(${sqlOcorrenciaVisivel('r."realizado_em"')}, false)) AS "realizado", ` +
@@ -250,7 +268,10 @@ export class EncontrosService {
       linha.convites.find((c) => c.usuarioId === usuarioId) ?? null;
     const agendado = linha.status === 'agendado';
     const podeAlterar =
-      agendado && souOrganizador && linha.inicio.getTime() > Date.now();
+      agendado &&
+      souOrganizador &&
+      linha.organizador_ativo &&
+      linha.inicio.getTime() > Date.now();
     const checkinFecha = fimDoCheckin(linha.fim);
     return {
       id: linha.id,
@@ -637,6 +658,16 @@ export class EncontrosService {
       throw recusa('encontro-cancelado', 'Este encontro foi cancelado.');
     }
     await travarProgramaDoEncontro(manager, u, encontro.programa);
+    const [permissao] = (await manager.query(
+      `SELECT ${sqlOrganizadorAtivo(u)} AS "organizador_ativo" FROM ${u}."encontros" e WHERE e."id" = $1`,
+      [id],
+    )) as Array<{ organizador_ativo: boolean }>;
+    if (!permissao?.organizador_ativo) {
+      throw recusa(
+        'organizador-inativo',
+        'Só o organizador que ainda é padrinho ativo no programa pode alterar este encontro.',
+      );
+    }
     const agora = Date.now();
     if (encontroEncerrado(encontro.fim, agora)) {
       throw recusa(

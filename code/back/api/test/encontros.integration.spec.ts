@@ -654,6 +654,63 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
     }
   });
 
+  it('bloqueia edição e cancelamento quando o organizador perde a permissão de padrinho', async () => {
+    const criado = await encontros.criar(padrinho, dadosDoEncontro(120));
+    const participacao = `UPDATE feed.participacoes p SET termino_em = $1
+      FROM feed.usuarios u WHERE lower(p.usuario_id) = lower(u.email)
+      AND u.id = $2 AND p.programa = $3`;
+    const vinculos = `UPDATE feed.matching_vinculos SET ativo = $1
+      WHERE padrinho_participacao_id IN (
+        SELECT p.id FROM feed.participacoes p JOIN feed.usuarios u ON lower(p.usuario_id) = lower(u.email)
+        WHERE u.id = $2 AND p.programa = $3)`;
+    const recusa = {
+      status: 403,
+      response: { motivo: 'organizador-inativo' },
+    };
+
+    try {
+      expect(criado).toMatchObject({ podeAlterar: true, podeRemarcar: true });
+      await ds.query(participacao, [new Date(), padrinho, CICLO]);
+      await expect(
+        encontros.editar(padrinho, criado.id, { descricao: 'Nova descrição' }),
+      ).rejects.toMatchObject(recusa);
+      await expect(
+        encontros.cancelar(padrinho, criado.id, COORDENADORA),
+      ).rejects.toMatchObject(recusa);
+      await ds.query(participacao, [null, padrinho, CICLO]);
+
+      await ds.query(vinculos, [false, padrinho, CICLO]);
+      await expect(
+        encontros.editar(padrinho, criado.id, { descricao: 'Nova descrição' }),
+      ).rejects.toMatchObject(recusa);
+      await expect(
+        encontros.cancelar(padrinho, criado.id, COORDENADORA),
+      ).rejects.toMatchObject(recusa);
+      expect(await encontros.detalhe(padrinho, criado.id)).toMatchObject({
+        souOrganizador: true,
+        podeAlterar: false,
+        podeRemarcar: false,
+        status: 'agendado',
+        descricao: null,
+        historico: [],
+      });
+    } finally {
+      await ds.query(participacao, [null, padrinho, CICLO]);
+      await ds.query(vinculos, [true, padrinho, CICLO]);
+    }
+
+    const editado = await encontros.editar(padrinho, criado.id, {
+      descricao: 'Nova descrição',
+    });
+    expect(editado.descricao).toBe('Nova descrição');
+    const cancelado = await encontros.cancelar(
+      padrinho,
+      criado.id,
+      COORDENADORA,
+    );
+    expect(cancelado.status).toBe('cancelado');
+  });
+
   it('recusa convidar quem não tem vínculo com o padrinho', async () => {
     await expect(
       encontros.criar(padrinho, {

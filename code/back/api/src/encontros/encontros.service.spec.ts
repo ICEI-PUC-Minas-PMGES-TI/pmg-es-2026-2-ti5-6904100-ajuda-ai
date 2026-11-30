@@ -36,6 +36,11 @@ function prepararServico(cenario: Cenario = {}) {
   const infra = vi.fn(async (sql: string, parametros?: unknown[]) => {
     if (sql.includes('pg_advisory_xact_lock')) return [];
     if (sql.includes('"programas" WHERE "codigo" = $1 FOR SHARE')) return [];
+    if (
+      sql.startsWith('SELECT EXISTS (') &&
+      sql.includes('AS "organizador_ativo"')
+    )
+      return [{ organizador_ativo: true }];
     if (sql.includes('"vinculo_encerrado_em" = CASE')) {
       marcacoes.push(parametros);
       return [];
@@ -83,6 +88,7 @@ function linhaEncontro(extra: Record<string, unknown> = {}) {
     organizador_id: PADRINHO,
     organizador_nome: 'Thiago',
     organizador_presenca: null,
+    organizador_ativo: true,
     pucstop_id: PUCSTOP,
     pucstop_nome: 'Totem da Praça',
     pucstop_ativo: true,
