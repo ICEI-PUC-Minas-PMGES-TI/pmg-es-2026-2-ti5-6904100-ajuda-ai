@@ -256,4 +256,42 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     const lista = await service.listarCandidaturas('2026/2', 'sem_vinculo');
     expect(lista.map((c) => c.nome)).toEqual(['iara']);
   });
+
+  it('"sem vínculo" só inclui padrinhos aprovados: é subconjunto de "Padrinhos aprovados"', async () => {
+    // Status que o fluxo não gera para `padrinho`, mas que não pode contar.
+    const padrinhoPendente = registro('padrinho', 'pendente', 'lia');
+    const padrinhoEmAnalise = registro('padrinho', 'em_analise', 'mel');
+    const service = montar([...todos, padrinhoPendente, padrinhoEmAnalise], {
+      comVinculo,
+      resgates: resgatesCom(0),
+    });
+    const dados = (await service.obterDashboard('2026/2')) as any;
+    const lista = await service.listarCandidaturas(
+      '2026/2',
+      'sem_vinculo',
+      'padrinho',
+    );
+
+    expect(lista.map((c) => c.nome)).toEqual(['duda', 'fabi']);
+    expect(dados.indicadores.participantesSemVinculo.padrinhos).toBe(2);
+    expect(
+      dados.indicadores.participantesSemVinculo.padrinhos,
+    ).toBeLessThanOrEqual(dados.indicadores.padrinhosAprovados.valor);
+  });
+
+  it('"Apadrinhados aprovados" usa a regra da lista Apadrinhados › Aprovados (cadastro aprovado)', async () => {
+    const apadrinhadoRejeitado = registro(
+      'apadrinhado',
+      'nao_aprovado',
+      'nina',
+    );
+    const apadrinhadoEmAnalise = registro('apadrinhado', 'em_analise', 'otto');
+    const service = montar(
+      [...todos, apadrinhadoRejeitado, apadrinhadoEmAnalise],
+      { comVinculo, resgates: resgatesCom(0) },
+    );
+    const dados = (await service.obterDashboard('2026/2')) as any;
+    // hugo, iara (em andamento) e joao (concluído); fora: kaio, nina, otto.
+    expect(dados.indicadores.apadrinhadosAprovados.valor).toBe(3);
+  });
 });

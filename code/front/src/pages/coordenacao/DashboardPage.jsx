@@ -59,8 +59,9 @@ export function kpisDoPainel(indicadores = {}) {
       contexto: apadrinhados.detalhe || '',
       icon: 'person',
       tom: 'purple',
-      destino: 'usuarios',
-      query: { papel: 'apadrinhado' },
+      // Usuários lista também cadastros pendentes; esta lista bate com o card.
+      destino: 'candidaturas',
+      query: { status: 'aprovado', publico: 'apadrinhado' },
     });
   }
   if (i.candidatosNaoAprovados) {

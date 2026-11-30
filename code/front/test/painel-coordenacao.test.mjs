@@ -37,6 +37,8 @@ test('painel: seis indicadores com os números do servidor, cada um levando à s
   assert.equal(porChave.grupos.titulo, 'Grupos confirmados');
   assert.deepEqual([porChave.pendentes.destino, porChave.pendentes.query], ['candidaturas', { status: 'aguardando' }]);
   assert.deepEqual([porChave.nao_aprovados.destino, porChave.nao_aprovados.query], ['candidaturas', { status: 'nao_aprovado' }]);
+  assert.deepEqual([porChave.apadrinhados.destino, porChave.apadrinhados.query], ['candidaturas', { status: 'aprovado', publico: 'apadrinhado' }]);
+  assert.equal(candidaturas.resolverPublico(new URLSearchParams(porChave.apadrinhados.query)), 'apadrinhado');
   assert.deepEqual([porChave.sem_vinculo.destino, porChave.sem_vinculo.query], ['candidaturas', { status: 'sem_vinculo', publico: 'padrinho' }]);
 });
 

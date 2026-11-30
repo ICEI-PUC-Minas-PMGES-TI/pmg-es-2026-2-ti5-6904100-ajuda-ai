@@ -259,11 +259,12 @@ export class CoordenacaoService implements OnModuleInit {
     const apadrinhados = registros.filter(
       (r) => r.papel === 'apadrinhado' && r.status === 'em_andamento',
     );
-    // Mesma regra do filtro "aprovadas" da lista de apadrinhados.
+    // Mesma regra de Candidaturas › Apadrinhados › Aprovados (cadastro com
+    // status de ciclo "aprovado"), que é para onde o card leva.
     const apadrinhadosAprovados = registros.filter(
       (r) =>
         r.papel === 'apadrinhado' &&
-        ['em_andamento', 'concluido'].includes(r.status),
+        !['pendente', 'em_analise', 'nao_aprovado'].includes(r.status),
     ).length;
     const cadastrosApadrinhadoPendentes = registros.filter(
       (r) => r.papel === 'apadrinhado' && r.status === 'pendente',
@@ -514,10 +515,11 @@ export class CoordenacaoService implements OnModuleInit {
   }
 
   /**
-   * Padrinhos aprovados ainda sem apadrinhado: candidatura aprovada sem
-   * padrinho efetivado, ou padrinho sem vínculo válido. É a regra da
-   * situação "aprovado aguardando matching" e do card "Participantes sem
-   * vínculo" (F10), para a lista bater com a contagem do painel.
+   * Padrinhos aprovados ainda sem apadrinhado: candidatura `aprovado` sem
+   * padrinho efetivado, ou padrinho `em_andamento` sem vínculo válido. Só
+   * entram status aprovados, então é sempre um subconjunto de "Padrinhos
+   * aprovados"; `concluido` (ciclo encerrado) não é pendência de matching.
+   * Regra do card "Participantes sem vínculo" (F10) e da lista que ele abre.
    */
   private static padrinhosSemVinculoDe(
     registros: ParticipacaoEntity[],
@@ -527,7 +529,7 @@ export class CoordenacaoService implements OnModuleInit {
       (r) =>
         (r.papel === 'candidato' && r.status === 'aprovado') ||
         (r.papel === 'padrinho' &&
-          !['concluido', 'nao_aprovado'].includes(r.status) &&
+          r.status === 'em_andamento' &&
           !comVinculo.includes(r)),
     );
   }
