@@ -3,6 +3,7 @@ import {
   ChatParticipanteEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
   MensagemChatEntity,
 } from '../../src/chat/entities/chat.entity.js';
 import { In, type DataSource, type Repository } from 'typeorm';
@@ -97,7 +98,8 @@ export function cenarioMatching(
     membros: ChatParticipanteEntity[] = [],
     periodos: ChatPeriodoEntity[] = [],
     mensagens: MensagemChatEntity[] = [],
-    recibos: ChatDestinatarioEntity[] = [];
+    recibos: ChatDestinatarioEntity[] = [],
+    uploadsChat: ChatImagemUploadEntity[] = [];
   const locks: string[] = [];
   const tabelas = new Map<Function, any[]>([
     [ChatEntity, conversas],
@@ -105,6 +107,7 @@ export function cenarioMatching(
     [ChatPeriodoEntity, periodos],
     [MensagemChatEntity, mensagens],
     [ChatDestinatarioEntity, recibos],
+    [ChatImagemUploadEntity, uploadsChat],
     [ProgramaEntity, programas],
     [ParticipacaoEntity, participantes],
     [MatchingConfiguracaoEntity, configs],

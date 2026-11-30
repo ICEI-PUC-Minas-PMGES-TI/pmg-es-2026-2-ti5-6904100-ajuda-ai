@@ -68,6 +68,30 @@ describe('Chat integrado ao domínio de vínculos', () => {
     ).rejects.toThrow(/encontrada/);
   });
 
+  it('delta de recibos limita mensagens e não gera SAS de imagens', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const mensagem = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 1),
+      imagem,
+    );
+    const sasLeitura = vi.spyOn(c.armazenamento, 'sasLeitura');
+    sasLeitura.mockClear();
+
+    const delta = await c.servicoChat.listarRecibos(
+      chat,
+      email(c, 1),
+      0,
+      mensagem.id,
+    );
+
+    expect(delta.recibos).toHaveLength(1);
+    expect(sasLeitura).not.toHaveBeenCalled();
+  });
+
   it('entrega atrasada não apaga a leitura confirmada em outra sessão', async () => {
     const c = cenario();
     await c.operacoes.vincular(100, 1, autor);
@@ -79,7 +103,13 @@ describe('Chat integrado ao domínio de vínculos', () => {
     let simular = true;
     vi.spyOn(repo, 'find').mockImplementation(async (opcoes: any) => {
       const copia = structuredClone(await buscar(opcoes));
-      if (simular && opcoes?.where?.chatId === chat && !opcoes.where.lidaEm) {
+      const filtros = Array.isArray(opcoes?.where)
+        ? opcoes.where
+        : [opcoes?.where];
+      if (
+        simular &&
+        filtros.some((filtro) => filtro?.chatId === chat && !filtro?.lidaEm)
+      ) {
         simular = false;
         c.recibos[0].lidaEm = leituraConfirmada;
         c.recibos[0].entregueEm = leituraConfirmada;
@@ -273,6 +303,9 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(
       (await c.servicoChat.listarMensagens(chat, email(c, 1))).mensagens[0],
     ).toMatchObject({ estado: 'lida', recibos: { lidas: 2 } });
+    const revisao = grupo(c).revisao;
+    await c.servicoChat.listarMensagens(chat, email(c, 101));
+    expect(grupo(c).revisao).toBe(revisao);
   });
   it('paginação não marca como lidas mensagens que não foram buscadas', async () => {
     const c = cenario();
@@ -482,6 +515,33 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(enviada.imagemUrl).toContain(`https://storage.test/chat/chats/${chat}/`);
     expect(enviada).not.toHaveProperty('imagemChave');
     expect(c.recibos).toHaveLength(1);
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(0);
+  });
+
+  it('remove a reserva quando o upload falha e o blob não existe', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    vi.spyOn(c.armazenamento, 'enviar').mockRejectedValue(
+      new Error('Storage indisponível'),
+    );
+    const excluir = vi.spyOn(c.armazenamento, 'excluir');
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      ),
+    ).rejects.toThrow('Storage indisponível');
+
+    expect(excluir).toHaveBeenCalledWith(
+      'chat',
+      expect.stringMatching(new RegExp(`^chats/${chat}/.+\\.png$`)),
+    );
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+      0,
+    );
   });
 
   it('recusa conteúdo que não seja PNG, JPEG ou WebP antes do upload', async () => {

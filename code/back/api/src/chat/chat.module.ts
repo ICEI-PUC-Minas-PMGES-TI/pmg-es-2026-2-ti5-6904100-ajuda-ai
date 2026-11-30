@@ -12,9 +12,11 @@ import {
   MensagemChatEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
 } from './entities/chat.entity.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
+import { ChatImagemLimpezaService } from './chat-imagem-limpeza.service.js';
 
 export const ENTIDADES_CHAT = [
   ChatEntity,
@@ -22,6 +24,7 @@ export const ENTIDADES_CHAT = [
   MensagemChatEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
 ] as const;
 
 @Module({
@@ -37,7 +40,7 @@ export const ENTIDADES_CHAT = [
     ]),
   ],
   controllers: [ChatController],
-  providers: [ChatService],
+  providers: [ChatService, ChatImagemLimpezaService],
   exports: [ChatService, TypeOrmModule],
 })
 export class ChatModule {}

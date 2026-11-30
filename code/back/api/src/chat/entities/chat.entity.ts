@@ -6,6 +6,7 @@ import {
   JoinColumn,
   ManyToOne,
   OneToMany,
+  PrimaryColumn,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn,
@@ -207,4 +208,17 @@ export class ChatDestinatarioEntity {
   entregueEm!: Date | null;
   @Column({ name: 'lida_em', type: 'timestamptz', nullable: true })
   lidaEm!: Date | null;
+}
+
+@Entity({ name: 'chat_imagens_uploads' })
+@Index('idx_chat_imagem_upload_atualizado', ['atualizadoEm'])
+export class ChatImagemUploadEntity {
+  @PrimaryColumn({ name: 'imagem_chave', type: 'varchar', length: 1024 })
+  imagemChave!: string;
+
+  @CreateDateColumn({ name: 'criado_em', type: 'timestamptz' })
+  criadoEm!: Date;
+
+  @UpdateDateColumn({ name: 'atualizado_em', type: 'timestamptz' })
+  atualizadoEm!: Date;
 }

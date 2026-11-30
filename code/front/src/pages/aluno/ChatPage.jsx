@@ -154,6 +154,11 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           ativo: () => vivo.current,
           avancarCursor: cursor => { cursorMensagens.current = cursor; },
           aplicar: pagina => {
+            if (Number.isSafeInteger(pagina.recibosRevisao))
+              recibosRevisao.current = Math.max(
+                recibosRevisao.current,
+                pagina.recibosRevisao,
+              );
             setAcesso(a => ({ ...a, ...pagina }));
             atualizarMensagens(pagina.mensagens);
           },
@@ -166,7 +171,10 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           if (!vivo.current) return;
           const conhecidas = new Set(mensagensRef.current.map(m => m.id));
           atualizarMensagens((estados.recibos || []).filter(r => conhecidas.has(r.id)));
-          recibosRevisao.current = estados.recibosRevisao ?? recibosRevisao.current;
+          recibosRevisao.current = Math.max(
+            recibosRevisao.current,
+            estados.recibosRevisao ?? 0,
+          );
           setAcesso(a => ({ ...a, ...estados }));
         }
         setErro("");
@@ -219,6 +227,8 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
                   event.dados.motivoBloqueio ||
                   "Acesso alterado. Atualize suas conversas.",
               }));
+              intencao.current = null;
+              setIncerta(false);
               if (event.dados.revogado) {
                 mensagensRef.current = [];
                 setMensagens([]);
@@ -261,36 +271,75 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
   useEffect(() => {
     listaRef.current?.scrollTo({ top: listaRef.current.scrollHeight });
   }, [mensagens.at(-1)?.id]);
-  async function enviar(event) {
-    event.preventDefault();
-    if (envioRef.current || !acesso.podeEnviar || !texto.trim()) return;
-    intencao.current ??= { texto: texto.trim(), clientId: crypto.randomUUID() };
+  async function transmitir(intencaoEnvio) {
+    if (envioRef.current || !acesso.podeEnviar) return;
     envioRef.current = true;
     setEnviando(true);
     setErro("");
     try {
       const m = await api.enviarMensagemChat(
         chat.id,
-        intencao.current.texto,
+        intencaoEnvio.texto,
         email,
-        intencao.current.clientId,
+        intencaoEnvio.clientId,
       );
       if (!vivo.current) return;
       atualizarMensagens([m]);
-      setTexto("");
-      intencao.current = null;
-      setIncerta(false);
+      if (texto === intencaoEnvio.texto) setTexto("");
+      if (intencao.current === intencaoEnvio) {
+        intencao.current = null;
+        setIncerta(false);
+      }
       await carregar();
       onAtualizarLista();
     } catch (error) {
       if (vivo.current) {
-        setIncerta(true);
-        bloquear(error);
+        if (intencao.current !== intencaoEnvio) {
+          setIncerta(false);
+          bloquear(error);
+        } else if (error.motivo === "chat-idempotency-conflict") {
+          intencao.current = null;
+          setIncerta(false);
+          setErro(
+            "Este identificador já pertence a outra mensagem. O rascunho foi liberado; confira a conversa antes de tentar novamente.",
+          );
+          await carregar();
+        } else if (error.status === 409 || [401, 403, 404].includes(error.status)) {
+          intencao.current = null;
+          setIncerta(false);
+          if (error.status === 409)
+            setAcesso((a) => ({ ...a, podeEnviar: false }));
+          bloquear(error);
+        } else {
+          setIncerta(true);
+          bloquear(error);
+        }
       }
     } finally {
       envioRef.current = false;
       if (vivo.current) setEnviando(false);
     }
+  }
+  async function enviar(event) {
+    event.preventDefault();
+    if (incerta || envioRef.current || !acesso.podeEnviar || !texto.trim())
+      return;
+    const novaIntencao = {
+      texto: texto.trim(),
+      clientId: crypto.randomUUID(),
+    };
+    intencao.current = novaIntencao;
+    await transmitir(novaIntencao);
+  }
+  async function tentarEnviarNovamente() {
+    if (!intencao.current || !incerta) return;
+    await transmitir(intencao.current);
+  }
+  function descartarRascunho() {
+    intencao.current = null;
+    setIncerta(false);
+    setTexto("");
+    setErro("");
   }
   async function enviarImagem(event) {
     const arquivo = event.target.files?.[0];
@@ -387,7 +436,39 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           </p>
         )}
         {incerta && (
-          <p>Uma nova tentativa envia a mesma mensagem, sem duplicá-la.</p>
+          <div className="chat-pending-actions">
+            <p>
+              O envio não foi confirmado. Tentar novamente reenviará a mesma
+              mensagem sem duplicá-la; o texto editado ficará como próximo
+              rascunho.
+            </p>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando}
+              onClick={tentarEnviarNovamente}
+            >
+              Reenviar mensagem pendente
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando}
+              onClick={descartarRascunho}
+            >
+              Descartar rascunho
+            </button>
+          </div>
+        )}
+        {texto && !acesso.podeEnviar && (
+          <button
+            type="button"
+            className="mini-btn"
+            disabled={enviando}
+            onClick={descartarRascunho}
+          >
+            Descartar rascunho
+          </button>
         )}
         <form className="chat-composer" onSubmit={enviar}>
           <label className="sr-only" htmlFor="chat-image">
@@ -420,14 +501,14 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
             value={texto}
             maxLength={4000}
             rows={2}
-            disabled={!acesso.podeEnviar || enviando || incerta}
+            disabled={!acesso.podeEnviar || enviando}
             onChange={(e) => setTexto(e.target.value)}
             placeholder="Digite uma mensagem."
           />
           <button
             type="submit"
-            disabled={!acesso.podeEnviar || enviando || !texto.trim()}
-            aria-label={incerta ? "Tentar enviar novamente" : "Enviar mensagem"}
+            disabled={!acesso.podeEnviar || enviando || incerta || !texto.trim()}
+            aria-label="Enviar mensagem"
           >
             <Icon name="send" size={18} />
           </button>

@@ -22,6 +22,8 @@ export function repositorioEmMemoria<
         if (op._type === 'isNull') return atual == null;
         if (op._type === 'moreThan') return atual != null && atual > op._value;
         if (op._type === 'lessThan') return atual != null && atual < op._value;
+        if (op._type === 'lessThanOrEqual')
+          return atual != null && atual <= op._value;
         throw new Error(`Operador de teste não implementado: ${op._type}`);
       }
       return atual === valor;
