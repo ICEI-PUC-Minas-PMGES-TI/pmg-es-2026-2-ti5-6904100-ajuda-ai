@@ -15,7 +15,6 @@ import 'tela_padrinho_definido.dart';
 import 'tela_status_candidatura.dart';
 import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
-import 'widgets/aviso_mapa.dart';
 import 'widgets/navegacao_app.dart';
 import 'widgets/progresso_gamificacao.dart';
 import 'widgets/perfil_componentes.dart';
@@ -563,7 +562,13 @@ class _ProfilePageState extends State<ProfilePage> {
                     status == StatusParticipacao.padrinhoEmAnalise ||
                     status == StatusParticipacao.explorar) ...[
                   const SizedBox(height: 14),
-                  CardEnquantoIsso(onTap: () => mostrarAvisoMapa(context)),
+                  CardEnquantoIsso(
+                    onTap: () => navegarDestino(
+                      context,
+                      AppDestination.mapa,
+                      atual: AppDestination.perfil,
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 28),
                 SizedBox(
@@ -620,7 +625,11 @@ class _ProfilePageState extends State<ProfilePage> {
     ItemAcessoRapido(
       Icons.map_outlined,
       'Explorar mapa',
-      () => mostrarAvisoMapa(context),
+      () => navegarDestino(
+        context,
+        AppDestination.mapa,
+        atual: AppDestination.perfil,
+      ),
     ),
     ItemAcessoRapido(
       Icons.bar_chart_rounded,

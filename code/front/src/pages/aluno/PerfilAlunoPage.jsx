@@ -4,12 +4,10 @@ import { api } from '../../api/client';
 import { iniciaisDe, rotuloPeriodo } from '../../auth/sessaoAluno';
 import { EmblemaNivel } from '../../components/EmblemaNivel';
 import Icon from '../../components/Icon';
-import { AVISO_MAPA, useToast } from '../../components/Toast';
 import { EstadoCarregando, EstadoErro, PageHeader } from './partes';
 
 export default function PerfilAlunoPage() {
   const { email, perfil, situacao, carregando, erro, recarregar, resolucao } = useOutletContext();
-  const mostrarToast = useToast();
   const [historico, setHistorico] = useState(null);
   const [foto, setFoto] = useState(null);
   const [erroFoto, setErroFoto] = useState('');
@@ -45,7 +43,7 @@ export default function PerfilAlunoPage() {
     ehPadrinho && { to: '/aluno/padrinho', icon: 'groups', label: 'Meus apadrinhados' },
     ehCandidato && { to: '/aluno/candidatura', icon: 'clipboard', label: 'Status da candidatura' },
     { to: '/aluno/historico', icon: 'history', label: 'Histórico de participação' },
-    { acao: () => mostrarToast(AVISO_MAPA), icon: 'map', label: 'Explorar mapa' },
+    { to: '/aluno/mapa', icon: 'map', label: 'Explorar mapa' },
     { to: '/aluno/configuracoes', icon: 'settings', label: 'Configurações da conta' },
     { to: '/aluno/configuracoes#suporte', icon: 'help', label: 'Ajuda e suporte' },
   ].filter(Boolean);
@@ -112,14 +110,14 @@ export default function PerfilAlunoPage() {
         </ul>
       </section>
 
-      <button type="button" className="meanwhile-card" onClick={() => mostrarToast(AVISO_MAPA)}>
+      <Link to="/aluno/mapa" className="meanwhile-card">
         <span className="meanwhile-icon" aria-hidden="true"><Icon name="map" size={24} /></span>
         <span>
           <small>ENQUANTO ISSO</small>
           <strong>Conheça as PUC Stops</strong>
         </span>
         <Icon name="chevron" size={20} />
-      </button>
+      </Link>
     </div>
   );
 }
