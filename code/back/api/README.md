@@ -82,10 +82,13 @@ inicie o serviço local com `docker compose up -d rabbitmq` (a partir de `code`)
 Com a URL configurada, a indisponibilidade do broker mantém a outbox pendente
 até a reconexão. Se `RABBITMQ_URL` estiver ausente, configure-a e reinicie a API
 para ativar o publicador.
-O publicador consulta a outbox em intervalos de 1 segundo e o SSE revalida o
-estado em intervalos de 2 segundos como recuperação; portanto, notificações
-podem levar até alguns segundos, mesmo com o broker disponível. Eventos já
-publicados são removidos após 24 horas para limitar o crescimento da outbox.
+O publicador consulta a outbox em intervalos de 1 segundo. O SSE revalida o
+estado a cada 15 segundos com o RabbitMQ conectado e a cada 2 segundos como
+fallback quando desconectado; avisos recebidos pela fila continuam provocando
+consulta imediata. Eventos da outbox, publicados ou pendentes, expiram após
+24 horas; são avisos transitórios e não a fonte de verdade das mensagens.
+Sem `RABBITMQ_URL`, o SSE continua usando a consulta de fallback e a outbox não
+cresce indefinidamente. O rollback da migration descarta esses avisos transitórios.
 
 Uploads incluem `clientId` (UUID) no multipart. Clientes devem reutilizar o mesmo
 UUID ao repetir um envio cujo resultado HTTP ficou incerto; a API devolve a
@@ -93,9 +96,10 @@ mensagem já persistida, recusa reutilizar o UUID com outros bytes e não cria u
 segunda mensagem. URLs SAS de imagem expiram; use a rota autenticada de renovação
 quando uma imagem antiga deixar de abrir. A rota revalida o período de acesso ao
 histórico antes de emitir uma nova URL, sem persistir a SAS.
-No desenvolvimento, a web também permite upload via HTTP no IP da rede local:
-quando `SubtleCrypto` não está disponível, calcula SHA-256 em JavaScript e gera
-o UUID de idempotência sem depender de `crypto.randomUUID`.
+No desenvolvimento, a web também permite upload via HTTP no IP da rede local.
+Para repetir o mesmo envio após uma resposta incerta, identifica o arquivo por
+nome, tamanho e data de modificação e gera UUID sem depender de
+`crypto.randomUUID`; a API valida o conteúdo com SHA-256.
 O app mobile permite visualizar imagens e renovar URLs expiradas; o envio de
 imagens está disponível na interface web, não no app mobile.
 

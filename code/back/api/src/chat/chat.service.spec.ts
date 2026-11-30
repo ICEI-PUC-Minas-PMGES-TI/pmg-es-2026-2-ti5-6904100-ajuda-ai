@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
 import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
 
@@ -420,6 +421,32 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(JSON.stringify(eventos)).not.toContain('Segredo');
     sub.unsubscribe();
   });
+  it('consulta o estado a cada 15 segundos quando o RabbitMQ está conectado', async () => {
+    vi.useFakeTimers();
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const eventos = {
+      observar: () => new Subject(),
+      conectado: vi.fn(() => true),
+    };
+    (c.servicoChat as any).eventos = eventos;
+    const consultar = vi.spyOn(c.servicoChat as any, 'comAcesso');
+    const stream = await c.servicoChat.observarMensagens(
+      grupo(c).id,
+      email(c, 100),
+      Date.now() + 60000,
+    );
+    const assinatura = stream.subscribe();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(consultar).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(14998);
+    expect(consultar).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(consultar).toHaveBeenCalledTimes(3);
+
+    assinatura.unsubscribe();
+  });
   it('a conexão encerra quando o token expira e libera os timers', async () => {
     vi.useFakeTimers();
     const c = cenario();
@@ -529,6 +556,27 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(pagina.mensagens[0].imagemUrl).toBeNull();
     expect(pagina.mensagens[0].temImagem).toBe(true);
     expect(pagina.podeEnviar).toBe(true);
+  });
+
+  it('responde 410 quando a mensagem existe mas sua imagem foi removida', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      randomUUID(),
+    );
+    c.mensagens.find((mensagem) => mensagem.id === enviada.id)!.imagemChave =
+      null;
+
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, email(c, 100)),
+    ).rejects.toMatchObject({ status: 410 });
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it('recupera a mensagem concorrente após colisão da chave idempotente', async () => {

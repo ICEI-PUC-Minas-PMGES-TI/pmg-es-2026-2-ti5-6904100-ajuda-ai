@@ -251,6 +251,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
   String? _erro, _clientId, _conteudo;
   int _tentativas = 0;
   final Set<int> _imagensRenovadas = {};
+  final Set<int> _imagensIndisponiveis = {};
   int get _id => (widget.chat['id'] as num).toInt();
   bool get _valida => !_bloqueada && (widget.escopoValido?.call() ?? true);
   @override
@@ -560,7 +561,10 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     } catch (erro) {
       if (mounted && _valida) {
         setState(() {
-          if (erro is ApiException && [401, 403, 404].contains(erro.statusCode)) {
+          if (erro is ApiException && erro.statusCode == 410) {
+            _imagensIndisponiveis.add(id);
+          } else if (erro is ApiException &&
+              [401, 403, 404].contains(erro.statusCode)) {
             _falha(erro);
           } else {
             _erro = '$erro';
@@ -643,7 +647,11 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
-                            if (m['imagemUrl']
+                            if (_imagensIndisponiveis.contains(
+                              (m['id'] as num).toInt(),
+                            ))
+                              const Text('Esta imagem não está mais disponível.')
+                            else if (m['imagemUrl']
                                 case final String imagemUrl
                                 when imagemUrl.isNotEmpty)
                               ConstrainedBox(

@@ -40,13 +40,14 @@ describe('ChatEventosOutbox', () => {
     expect(query.mock.calls[0][0]).toContain('information_schema.tables');
   });
 
-  it('preserva a tabela se ainda houver eventos pendentes', async () => {
-    const { queryRunner: runner, query } = queryRunner([
-      [{ '?column?': 1 }],
-      [{ pendentes: 2 }],
-    ]);
+  it('remove a outbox com eventos pendentes durante rollback', async () => {
+    const { queryRunner: runner, query } = queryRunner([[{ '?column?': 1 }]]);
 
-    await expect(migration.down(runner)).rejects.toThrow(/2 evento/);
+    await migration.down(runner);
+
     expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1][0]).toContain(
+      'DROP TABLE IF EXISTS "feed"."chat_event_outbox"',
+    );
   });
 });

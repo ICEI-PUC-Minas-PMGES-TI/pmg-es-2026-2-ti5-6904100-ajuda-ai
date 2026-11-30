@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { after, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +8,7 @@ import {
   mesclarMensagens,
   buscarPaginasChat,
   tituloConversa,
-  hashArquivoChat,
+  identidadeArquivoChat,
   novoIdClienteChat,
 } from "../src/pages/aluno/chatDados.js";
 
@@ -53,10 +52,25 @@ test("lista distingue grupo, privado, não lidas e histórico", () => {
   assert.equal(tituloConversa(chats[1]), "Ana");
 });
 
-test("hash de imagem usa SHA-256 alternativo quando SubtleCrypto não existe", async () => {
-  const conteudo = Buffer.alloc(128_000, 97);
-  const hash = await hashArquivoChat(new Blob([conteudo]), {});
-  assert.equal(hash, createHash("sha256").update(conteudo).digest("hex"));
+test("identidade da imagem usa nome, tamanho e data de modificação", () => {
+  const arquivo = { name: "foto.png", size: 128_000, lastModified: 123 };
+  assert.equal(identidadeArquivoChat(arquivo), identidadeArquivoChat(arquivo));
+  assert.notEqual(
+    identidadeArquivoChat(arquivo),
+    identidadeArquivoChat({ ...arquivo, lastModified: 124 }),
+  );
+});
+
+test("imagem removida mostra erro local sem ação para bloquear a conversa", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(MensagensChat, {
+      mensagens: [{ id: 8, temImagem: true, imagemUrl: null }],
+      meusIds: [],
+      imagensIndisponiveis: new Set([8]),
+    }),
+  );
+  assert.ok(html.includes("Esta imagem não está mais disponível."));
+  assert.ok(!html.includes("Tentar obter link da imagem"));
 });
 
 test("UUID de idempotência tem fallback quando randomUUID não está disponível", () => {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
@@ -461,11 +462,10 @@ export class ChatService {
       const mensagem = await manager
         .getRepository(MensagemChatEntity)
         .findOne({ where: { id: mensagemId, chatId } });
-      if (
-        !mensagem?.imagemChave ||
-        !mensagemNoHistorico(mensagem.id, c.intervalos)
-      )
+      if (!mensagem || !mensagemNoHistorico(mensagem.id, c.intervalos))
         throw new NotFoundException('Imagem não encontrada.');
+      if (!mensagem.imagemChave)
+        throw new GoneException('Esta imagem não está mais disponível.');
       const sas = this.exigirStorage().sasLeitura(
         'chat',
         mensagem.imagemChave.slice('chat/'.length),
@@ -844,9 +844,15 @@ export class ChatService {
         ?.observar(chatId)
         .subscribe(() => void consultar());
       void consultar();
-      const timer = setInterval(() => {
-        void consultar();
-      }, 2000);
+      let timer: ReturnType<typeof setTimeout>;
+      const agendarConsulta = () => {
+        const intervalo = this.eventos?.conectado() ? 15000 : 2000;
+        timer = setTimeout(() => {
+          void consultar();
+          agendarConsulta();
+        }, intervalo);
+      };
+      agendarConsulta();
       const expirar = setTimeout(
         () => {
           terminado = true;
@@ -856,7 +862,7 @@ export class ChatService {
       );
       return () => {
         terminado = true;
-        clearInterval(timer);
+        clearTimeout(timer);
         clearTimeout(expirar);
         assinatura?.unsubscribe();
       };

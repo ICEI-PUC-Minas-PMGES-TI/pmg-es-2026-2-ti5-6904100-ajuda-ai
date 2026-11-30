@@ -32,16 +32,8 @@ export class ChatEventosOutbox1796300000000 implements MigrationInterface {
       [schemaNome],
     )) as unknown[];
     if (!tabela.length) return;
-    const [{ pendentes }] = (await queryRunner.query(
-      `SELECT count(*)::int AS pendentes FROM ${schema}."chat_event_outbox" WHERE "publicado_em" IS NULL`,
-    )) as Array<{ pendentes: number }>;
-    if (pendentes)
-      throw new Error(
-        `Rollback recusado: ${pendentes} evento(s) de chat ainda aguardam publicação.`,
-      );
     await queryRunner.query(
-      `DROP INDEX IF EXISTS ${schema}."idx_chat_event_outbox_pendente"; ` +
-        `DROP TABLE IF EXISTS ${schema}."chat_event_outbox"`,
+      `DROP TABLE IF EXISTS ${schema}."chat_event_outbox"`,
     );
   }
 }

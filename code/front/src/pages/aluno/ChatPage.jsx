@@ -7,7 +7,7 @@ import {
   alvoConversa,
   mesclarMensagens,
   buscarPaginasChat,
-  hashArquivoChat,
+  identidadeArquivoChat,
   novoIdClienteChat,
   tituloConversa,
   horarioMensagem,
@@ -71,7 +71,12 @@ export function ListaConversas({ conversas, selecionada, onSelecionar }) {
   );
 }
 
-export function MensagensChat({ mensagens, meusIds, onRenovarImagem }) {
+export function MensagensChat({
+  mensagens,
+  meusIds,
+  onRenovarImagem,
+  imagensIndisponiveis = new Set(),
+}) {
   const [falhasImagem, setFalhasImagem] = useState({});
   return mensagens.map((m) => {
     const minha = meusIds.includes(m.remetenteParticipacaoId);
@@ -82,7 +87,9 @@ export function MensagensChat({ mensagens, meusIds, onRenovarImagem }) {
       >
         <div className="chat-bubble">
           {!minha && m.remetenteNome && <strong>{m.remetenteNome}</strong>}
-          {m.temImagem && m.imagemUrl ? (
+          {m.temImagem && imagensIndisponiveis.has(m.id) ? (
+            <p>Esta imagem não está mais disponível.</p>
+          ) : m.temImagem && m.imagemUrl ? (
             <>
               <a
                 href={m.imagemUrl}
@@ -149,6 +156,9 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     [erro, setErro] = useState("");
   const [acesso, setAcesso] = useState(chat),
     [temMais, setTemMais] = useState(false),
+    [imagensIndisponiveis, setImagensIndisponiveis] = useState(
+      () => new Set(),
+    ),
     [carregando, setCarregando] = useState(false),
     [enviando, setEnviando] = useState(false),
     [incerta, setIncerta] = useState(false),
@@ -362,11 +372,13 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     setEnviando(true);
     setErro("");
     try {
-      const hash = await hashArquivoChat(arquivo);
+      const identidade = identidadeArquivoChat(arquivo);
       const tentativa = idempotenciaImagem.current;
       const clientId =
-        tentativa?.hash === hash ? tentativa.clientId : novoIdClienteChat();
-      idempotenciaImagem.current = { hash, clientId };
+        tentativa?.identidade === identidade
+          ? tentativa.clientId
+          : novoIdClienteChat();
+      idempotenciaImagem.current = { identidade, clientId };
       const mensagem = await api.enviarImagemChat(
         chat.id,
         arquivo,
@@ -399,7 +411,13 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       const mensagem = mensagensRef.current.find((m) => m.id === mensagemId);
       if (mensagem) atualizarMensagens([{ ...mensagem, ...imagem }]);
     } catch (error) {
-      if (vivo.current) bloquear(error);
+      if (vivo.current) {
+        if (error.status === 410) {
+          setImagensIndisponiveis((atuais) => new Set(atuais).add(mensagemId));
+        } else {
+          bloquear(error);
+        }
+      }
     }
   }
   const ids = acesso.minhasParticipacoesIds || [acesso.minhaParticipacaoId];
@@ -456,6 +474,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         <MensagensChat
           mensagens={mensagens}
           meusIds={ids}
+          imagensIndisponiveis={imagensIndisponiveis}
           onRenovarImagem={(id, forcar) => renovarImagem(id, forcar)}
         />
       </div>
