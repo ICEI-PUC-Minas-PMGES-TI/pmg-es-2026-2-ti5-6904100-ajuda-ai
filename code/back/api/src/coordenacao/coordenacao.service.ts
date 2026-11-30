@@ -205,7 +205,7 @@ export class CoordenacaoService implements OnModuleInit {
           continue;
         }
         const extras: Record<string, string | string[] | boolean> = {
-          ...(registro.respostas?.extras ?? {}),
+          ...registro.respostas?.extras,
         };
         if (extras[perguntaId] != null) continue;
         extras[perguntaId] = [alternativa];
@@ -289,8 +289,10 @@ export class CoordenacaoService implements OnModuleInit {
         r.status === 'concluido',
     ).length;
     // Vínculos do programa em lote (sem uma consulta por pessoa).
-    const comVinculo =
-      await this.participacoesService.idsComVinculoValido(registros);
+    const comVinculo = await this.participacoesService.idsComVinculoValido(
+      registros,
+      { programaCompleto: true },
+    );
     const ativos = padrinhos.filter((r) => comVinculo.has(r.id));
     const padrinhosComVinculo = ativos.length;
     const gruposFormados = ativos.length;
@@ -534,8 +536,10 @@ export class CoordenacaoService implements OnModuleInit {
     const registros = await this.participacoesService.listarPorPrograma({
       programa,
     });
-    const comVinculo =
-      await this.participacoesService.idsComVinculoValido(registros);
+    const comVinculo = await this.participacoesService.idsComVinculoValido(
+      registros,
+      { programaCompleto: true },
+    );
     return CoordenacaoService.padrinhosSemVinculoDe(registros, comVinculo);
   }
 

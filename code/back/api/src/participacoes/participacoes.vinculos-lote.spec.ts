@@ -110,5 +110,13 @@ describe('ParticipacoesService.idsComVinculoValido', () => {
     expect([...lote].sort()).toEqual([padrinhoOk.id, apadrinhadoOk.id].sort());
     // Um programa: programa + participações + vínculos.
     expect(consultas() - antes).toBe(3);
+
+    // Com o programa inteiro em mãos, as participações são reaproveitadas.
+    const antesCompleto = consultas();
+    const completo = await service.idsComVinculoValido(pessoas, {
+      programaCompleto: true,
+    });
+    expect([...completo].sort()).toEqual([...individual].sort());
+    expect(consultas() - antesCompleto).toBe(2);
   });
 });

@@ -233,6 +233,10 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     const participacoes = (service as any).participacoesService;
     await service.obterDashboard('2026/2');
     expect(participacoes.idsComVinculoValido).toHaveBeenCalledTimes(1);
+    // O painel já tem todas as participações do programa: reaproveita.
+    expect(participacoes.idsComVinculoValido).toHaveBeenCalledWith(todos, {
+      programaCompleto: true,
+    });
     expect(participacoes.temVinculoValido).not.toHaveBeenCalled();
     await service.listarCandidaturas('2026/2', 'sem_vinculo', 'padrinho');
     await service.listarCandidaturas('2026/2', 'sem_vinculo');

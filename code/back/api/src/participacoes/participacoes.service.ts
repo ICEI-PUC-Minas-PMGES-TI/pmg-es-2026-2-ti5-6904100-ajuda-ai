@@ -719,9 +719,14 @@ export class ParticipacoesService {
    * Ids das participações com vínculo válido, em lote: três consultas por
    * programa em vez de três por pessoa (painel e listas da coordenação).
    * Mesma regra de `temVinculoValido`.
+   *
+   * `programaCompleto`: `registros` já são TODAS as participações do
+   * programa (ex.: `listarPorPrograma` sem filtro). Elas são reaproveitadas
+   * e a consulta das participações não se repete.
    */
   async idsComVinculoValido(
     registros: ParticipacaoEntity[],
+    opcoes: { programaCompleto?: boolean } = {},
   ): Promise<Set<number>> {
     const alvo = registros.filter((r) =>
       ['padrinho', 'apadrinhado'].includes(r.papel),
@@ -740,9 +745,11 @@ export class ParticipacoesService {
         .getRepository(ProgramaEntity)
         .findOne({ where: { codigo } });
       if (!ciclo) continue;
-      const pessoas = await fonte
-        .getRepository(ParticipacaoEntity)
-        .find({ where: { programa: codigo } });
+      const pessoas = opcoes.programaCompleto
+        ? registros.filter((r) => r.programa === codigo)
+        : await fonte
+            .getRepository(ParticipacaoEntity)
+            .find({ where: { programa: codigo } });
       const vinculos = await fonte
         .getRepository(MatchingVinculoEntity)
         .find({ where: { programaId: ciclo.id, ativo: true } });
