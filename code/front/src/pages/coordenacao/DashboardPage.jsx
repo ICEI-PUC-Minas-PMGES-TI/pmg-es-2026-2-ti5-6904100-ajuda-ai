@@ -15,6 +15,98 @@ function formatarAtualizacao(iso) {
   return `Atualizado às ${data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+const plural = (n, s, p = `${s}s`) => `${n} ${n === 1 ? s : p}`;
+
+/**
+ * Cards do painel (F10) a partir de `indicadores` do backend. Cada card leva
+ * à lista que tem exatamente aquela contagem. Indicadores ausentes (API
+ * antiga) não viram card: o painel não mostra número que não veio do banco.
+ */
+export function kpisDoPainel(indicadores = {}) {
+  const i = indicadores;
+  const cards = [];
+  if (i.candidaturasPendentes) {
+    cards.push({
+      key: 'pendentes',
+      titulo: 'Candidaturas em análise',
+      valor: i.candidaturasPendentes.valor,
+      contexto: i.candidaturasPendentes.detalhe || `${i.candidaturasPendentes.valor} de ${i.candidaturasPendentes.total} inscritas`,
+      hint: 'Soma de novas + em análise (aguardando decisão)',
+      icon: 'clipboard',
+      tom: 'purple',
+      destino: 'candidaturas',
+      query: { status: 'aguardando' },
+    });
+  }
+  if (i.padrinhosAprovados) {
+    cards.push({
+      key: 'padrinhos',
+      titulo: 'Padrinhos aprovados',
+      valor: i.padrinhosAprovados.valor,
+      contexto: i.padrinhosAprovados.detalhe || `${i.padrinhosAprovados.valor} de ${i.padrinhosAprovados.total}`,
+      icon: 'checkCircle',
+      tom: 'green',
+      destino: 'candidaturas',
+      query: { status: 'aprovadas' },
+    });
+  }
+  const apadrinhados = i.apadrinhadosAprovados || i.apadrinhadosAtivos;
+  if (apadrinhados) {
+    cards.push({
+      key: 'apadrinhados',
+      titulo: i.apadrinhadosAprovados ? 'Apadrinhados aprovados' : 'Apadrinhados ativos',
+      valor: apadrinhados.valor,
+      contexto: apadrinhados.detalhe || '',
+      icon: 'person',
+      tom: 'purple',
+      // Usuários lista também cadastros pendentes; esta lista bate com o card.
+      destino: 'candidaturas',
+      query: { status: 'aprovado', publico: 'apadrinhado' },
+    });
+  }
+  if (i.candidatosNaoAprovados) {
+    cards.push({
+      key: 'nao_aprovados',
+      titulo: 'Candidatos não aprovados',
+      valor: i.candidatosNaoAprovados.valor,
+      contexto: i.candidatosNaoAprovados.detalhe || '',
+      icon: 'close',
+      tom: 'pink',
+      destino: 'candidaturas',
+      query: { status: 'nao_aprovado' },
+    });
+  }
+  if (i.participantesSemVinculo) {
+    const sv = i.participantesSemVinculo;
+    cards.push({
+      key: 'sem_vinculo',
+      titulo: 'Participantes sem vínculo',
+      valor: sv.valor,
+      contexto: sv.detalhe || `${plural(sv.apadrinhados ?? 0, 'apadrinhado')} · ${plural(sv.padrinhos ?? 0, 'padrinho')}`,
+      hint: 'Apadrinhados aprovados sem padrinho e padrinhos aprovados sem apadrinhado',
+      icon: 'link',
+      tom: 'amber',
+      // Abre Candidaturas › Padrinhos › Sem vínculo; os apadrinhados sem
+      // vínculo ficam em Apadrinhados › Sem vínculo, na mesma tela.
+      destino: 'candidaturas',
+      query: { status: 'sem_vinculo', publico: 'padrinho' },
+    });
+  }
+  if (i.gruposFormados) {
+    cards.push({
+      key: 'grupos',
+      titulo: 'Grupos confirmados',
+      valor: i.gruposFormados.valor,
+      contexto: i.gruposFormados.detalhe || `${i.gruposFormados.valor} de ${i.gruposFormados.total} previstos`,
+      icon: 'groups',
+      tom: 'blue',
+      destino: 'programas',
+      query: {},
+    });
+  }
+  return cards;
+}
+
 function badgeClass(status) {
   if (status === 'pendente') return 'nova';
   if (status === 'em_analise') return 'analise';
@@ -121,7 +213,7 @@ export default function DashboardPage() {
     { key: 'aprovadas', label: 'Aprovadas', valor: chart.aprovadas, tom: 'green' },
     { key: 'rejeitadas', label: 'Rejeitadas', valor: chart.rejeitadas, tom: 'pink' },
   ];
-  const aguardando = indicadores.candidaturasPendentes;
+  const kpis = kpisDoPainel(indicadores);
   const somenteLeitura = Boolean(acoes?.somenteLeitura || resumo?.encerrado);
   const statusCiclo = [
     dados.programa.statusRotulo,
@@ -138,6 +230,11 @@ export default function DashboardPage() {
             {dados.programa.nome || `Programa ${dados.programa.codigo}`}
             {statusCiclo ? ` · ${statusCiclo}` : ''}.
           </p>
+          {dados.etapaAtual && (
+            <p className="dash-etapa-atual">
+              <Icon name="calendar" size={15} /> Etapa atual: <strong>{dados.etapaAtual.titulo}</strong>
+            </p>
+          )}
         </div>
         <div className="dash-header-tools">
           <span className="dash-updated">
@@ -154,91 +251,86 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <section className="dash-kpis" aria-label="Indicadores">
-        <KpiCard
-          titulo="Candidaturas pendentes"
-          valor={aguardando.valor}
-          contexto={aguardando.detalhe || `${aguardando.valor} de ${aguardando.total} inscritas`}
-          hint="Soma de novas + em análise (aguardando decisão)"
-          icon="clipboard"
-          tom="purple"
-          onClick={() => ir('candidaturas', { status: 'aguardando' })}
-        />
-        <KpiCard
-          titulo="Padrinhos aprovados"
-          valor={indicadores.padrinhosAprovados.valor}
-          contexto={indicadores.padrinhosAprovados.detalhe || `${indicadores.padrinhosAprovados.valor} de ${indicadores.padrinhosAprovados.total}`}
-          icon="checkCircle"
-          tom="green"
-          onClick={() => ir('candidaturas', { status: 'aprovadas' })}
-        />
-        <KpiCard
-          titulo="Apadrinhados ativos"
-          valor={indicadores.apadrinhadosAtivos.valor}
-          contexto={indicadores.apadrinhadosAtivos.detalhe || `${indicadores.apadrinhadosAtivos.valor} de ${indicadores.apadrinhadosAtivos.total} vagas`}
-          icon="person"
-          tom="purple"
-          onClick={() => ir('usuarios')}
-        />
-        <KpiCard
-          titulo="Grupos formados"
-          valor={indicadores.gruposFormados.valor}
-          contexto={indicadores.gruposFormados.detalhe || `${indicadores.gruposFormados.valor} de ${indicadores.gruposFormados.total} previstos`}
-          icon="groups"
-          tom="blue"
-          onClick={() => ir('programas')}
-        />
-      </section>
+      {dados.semRegistros ? (
+        <section className="dash-card dash-empty-program" aria-label="Indicadores">
+          <Icon name="users" size={26} />
+          <div>
+            <h2>Nenhum participante registrado neste programa</h2>
+            <p>
+              Ainda não há candidaturas, padrinhos ou apadrinhados em{' '}
+              {dados.programa.nome || `Programa ${dados.programa.codigo}`}. Os indicadores aparecem
+              assim que houver registros. Troque de programa no seletor acima para ver outro ciclo.
+            </p>
+          </div>
+        </section>
+      ) : (
+        <section className="dash-kpis" aria-label="Indicadores">
+          {kpis.map((kpi) => (
+            <KpiCard
+              key={kpi.key}
+              titulo={kpi.titulo}
+              valor={kpi.valor}
+              contexto={kpi.contexto}
+              hint={kpi.hint}
+              icon={kpi.icon}
+              tom={kpi.tom}
+              onClick={() => ir(kpi.destino, kpi.query)}
+            />
+          ))}
+        </section>
+      )}
 
       <section className="dash-mid">
-        <article className="dash-card chart-card">
-          <div className="dash-card-head">
-            <div>
-              <h2>{chart.titulo || 'Visão geral das candidaturas'}</h2>
-              <p className="chart-caption">
-                {chart.descricao || 'Candidaturas a padrinho por status'}
-                {typeof chart.total === 'number' ? ` · total ${chart.total}` : ''}
-              </p>
-            </div>
-            <Link
-              className="text-link"
-              to={`/coordenacao/candidaturas?programa=${encodeURIComponent(dados.programa.codigo)}`}
-            >
-              Ver todas
-            </Link>
-          </div>
-          <p className="sr-only">
-            Candidaturas a padrinho: {barras.map((b) => `${b.label} ${b.valor}`).join(', ')}.
-            O card de pendentes soma novas ({chart.pendentes}) e em análise ({chart.emAnalise}).
-          </p>
-          <div className="bar-chart" role="img" aria-label="Gráfico de candidaturas a padrinho">
-            {barras.map((barra) => (
-              <div key={barra.key} className="bar-col">
-                <span className="bar-value">{barra.valor}</span>
-                <div className="bar-track">
-                  <div
-                    className={`bar-fill ${barra.tom}`}
-                    style={{
-                      height: barra.valor === 0 ? '0%' : `${Math.max(12, (barra.valor / maxBar) * 100)}%`,
-                    }}
-                  />
-                </div>
-                <span className="bar-label">{barra.label}</span>
+        {!dados.semRegistros && (
+          <article className="dash-card chart-card">
+            <div className="dash-card-head">
+              <div>
+                <h2>{chart.titulo || 'Visão geral das candidaturas'}</h2>
+                <p className="chart-caption">
+                  {chart.descricao || 'Candidaturas a padrinho por status'}
+                  {typeof chart.total === 'number' ? ` · total ${chart.total}` : ''}
+                </p>
               </div>
-            ))}
-          </div>
-          <ul className="chart-legend">
-            {barras.map((b) => (
-              <li key={b.key}>
-                <span className={`dot ${b.tom}`} />
-                {b.label}: {b.valor}
+              <Link
+                className="text-link"
+                to={`/coordenacao/candidaturas?programa=${encodeURIComponent(dados.programa.codigo)}`}
+              >
+                Ver todas
+              </Link>
+            </div>
+            <p className="sr-only">
+              Candidaturas a padrinho: {barras.map((b) => `${b.label} ${b.valor}`).join(', ')}.
+              O card de pendentes soma novas ({chart.pendentes}) e em análise ({chart.emAnalise}).
+            </p>
+            <div className="bar-chart" role="img" aria-label="Gráfico de candidaturas a padrinho">
+              {barras.map((barra) => (
+                <div key={barra.key} className="bar-col">
+                  <span className="bar-value">{barra.valor}</span>
+                  <div className="bar-track">
+                    <div
+                      className={`bar-fill ${barra.tom}`}
+                      style={{
+                        height: barra.valor === 0 ? '0%' : `${Math.max(12, (barra.valor / maxBar) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="bar-label">{barra.label}</span>
+                </div>
+              ))}
+            </div>
+            <ul className="chart-legend">
+              {barras.map((b) => (
+                <li key={b.key}>
+                  <span className={`dot ${b.tom}`} />
+                  {b.label}: {b.valor}
+                </li>
+              ))}
+              <li className="legend-note">
+                Pendentes no card = novas + em análise ({chart.pendentes + chart.emAnalise})
               </li>
-            ))}
-            <li className="legend-note">
-              Pendentes no card = novas + em análise ({chart.pendentes + chart.emAnalise})
-            </li>
-          </ul>
-        </article>
+            </ul>
+          </article>
+        )}
 
         <article className="dash-card stages-card">
           <h2>Etapas do semestre</h2>

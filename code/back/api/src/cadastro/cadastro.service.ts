@@ -447,7 +447,11 @@ export class CadastroService {
 
   /* ===================== Coordenação ===================== */
 
-  private statusDoCiclo(participacao: ParticipacaoEntity): StatusCadastro {
+  /**
+   * Status de cadastro de uma participação no ciclo. Público: o painel da
+   * coordenação (F10) conta "Apadrinhados aprovados" com esta mesma regra.
+   */
+  static statusDoCiclo(participacao: ParticipacaoEntity): StatusCadastro {
     return participacao.status === 'nao_aprovado'
       ? 'rejeitado'
       : ['pendente', 'em_analise'].includes(participacao.status)
@@ -464,7 +468,7 @@ export class CadastroService {
       programa: ciclo.codigo,
     });
     return participacoes
-      .filter((p) => !filtro || this.statusDoCiclo(p) === filtro)
+      .filter((p) => !filtro || CadastroService.statusDoCiclo(p) === filtro)
       .map((participacao) => {
         const usuario = usuarios.find(
           (u) => u.email === participacao.usuarioId,
@@ -473,7 +477,7 @@ export class CadastroService {
           ...(usuario
             ? serializarUsuario(usuario)
             : { email: participacao.usuarioId }),
-          statusCadastro: this.statusDoCiclo(participacao),
+          statusCadastro: CadastroService.statusDoCiclo(participacao),
           tipoParticipacao:
             participacao.papel === 'candidato'
               ? 'padrinho'
@@ -500,7 +504,7 @@ export class CadastroService {
       ...serializarUsuario(usuario),
       iniciais: iniciaisDe(usuario.nome),
       statusCadastro: participacao
-        ? this.statusDoCiclo(participacao)
+        ? CadastroService.statusDoCiclo(participacao)
         : 'aprovado',
       tipoParticipacao:
         participacao?.papel === 'candidato'

@@ -9,6 +9,7 @@ import {
 import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { cicloDaData } from '../gamificacao/economia.js';
 import { validarPreferenciaGenero } from './preferencia-genero.js';
 import { parAtualValido, registroPrincipalDos } from './vinculos-atuais.js';
 import { notificacaoCandidatura } from '../notificacoes/notificacoes.js';
@@ -181,10 +182,12 @@ export class ParticipacoesService {
     }
   }
 
+  /**
+   * Semestre no fuso do campus, não no do servidor: com a API em UTC, 31/12
+   * às 22h em Belo Horizonte já seria 2027/1.
+   */
   static programaAtual(referencia = new Date()): string {
-    const ano = referencia.getFullYear();
-    const semestre = referencia.getMonth() < 6 ? 1 : 2;
-    return `${ano}/${semestre}`;
+    return cicloDaData(referencia);
   }
 
   /** Situação consolidada do aluno a partir dos registros de um ciclo. */
@@ -715,10 +718,60 @@ export class ParticipacoesService {
     return ParticipacoesService.vinculoValido(registro, grupo);
   }
 
+  /**
+   * Ids das participações com vínculo válido, em lote: três consultas por
+   * programa em vez de três por pessoa (painel e listas da coordenação).
+   * Mesma regra de `temVinculoValido`.
+   *
+   * `programaCompleto`: `registros` já são TODAS as participações do
+   * programa (ex.: `listarPorPrograma` sem filtro). Elas são reaproveitadas
+   * e a consulta das participações não se repete.
+   */
+  async idsComVinculoValido(
+    registros: ParticipacaoEntity[],
+    opcoes: { programaCompleto?: boolean } = {},
+  ): Promise<Set<number>> {
+    const alvo = registros.filter((r) =>
+      ['padrinho', 'apadrinhado'].includes(r.papel),
+    );
+    const ids = new Set<number>();
+    if (!alvo.length) return ids;
+    const fonte = this.dados?.isInitialized ? this.dados : null;
+    if (!fonte) {
+      // Sem banco conectado vale a regra do grupo legado, pessoa a pessoa.
+      for (const r of alvo) if (await this.temVinculoValido(r)) ids.add(r.id);
+      return ids;
+    }
+    const validos = new Set<number>();
+    for (const codigo of new Set(alvo.map((r) => r.programa))) {
+      const ciclo = await fonte
+        .getRepository(ProgramaEntity)
+        .findOne({ where: { codigo } });
+      if (!ciclo) continue;
+      const pessoas = opcoes.programaCompleto
+        ? registros.filter((r) => r.programa === codigo)
+        : await fonte
+            .getRepository(ParticipacaoEntity)
+            .find({ where: { programa: codigo } });
+      const vinculos = await fonte
+        .getRepository(MatchingVinculoEntity)
+        .find({ where: { programaId: ciclo.id, ativo: true } });
+      for (const v of vinculos) {
+        const padrinho = pessoas.find((x) => x.id === v.padrinhoParticipacaoId);
+        const apadrinhado = pessoas.find(
+          (x) => x.id === v.apadrinhadoParticipacaoId,
+        );
+        if (!parAtualValido(v, padrinho, apadrinhado, ciclo)) continue;
+        validos.add(v.padrinhoParticipacaoId);
+        validos.add(v.apadrinhadoParticipacaoId);
+      }
+    }
+    for (const r of alvo) if (validos.has(r.id)) ids.add(r.id);
+    return ids;
+  }
+
   /** Relações canônicas F11/F12 com a mesma elegibilidade das permissões. */
-  async listarVinculados(
-    registro: ParticipacaoEntity,
-  ): Promise<
+  async listarVinculados(registro: ParticipacaoEntity): Promise<
     Array<{
       participacao: ParticipacaoEntity;
       vinculoId: number;
