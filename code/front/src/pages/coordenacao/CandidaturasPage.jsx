@@ -75,6 +75,17 @@ function deduplicarPorId(lista) {
   return [...mapa.values()];
 }
 
+/**
+ * Status ao trocar de aba: o filtro atual se mantém se a outra aba também o
+ * tem (ex.: "Sem vínculo"). Senão, Apadrinhados abre na fila de matching
+ * (costuma ter trabalho) e Padrinhos em "Todas".
+ */
+export function statusAoTrocarPublico(novo, statusAtual) {
+  const filtros = novo === 'apadrinhado' ? FILTROS_APADRINHADO : FILTROS_PADRINHO;
+  if (statusAtual && filtros.some((f) => f.valor === statusAtual)) return statusAtual;
+  return novo === 'apadrinhado' ? 'sem_vinculo' : '';
+}
+
 export function resolverPublico(params) {
   const publico = params.get('publico');
   if (publico === 'padrinho') return 'padrinho';
@@ -200,10 +211,7 @@ export default function CandidaturasPage() {
 
   function trocarPublico(novo) {
     if (novo === publico) return;
-    atualizarParam('publico', novo === 'padrinho' ? '' : novo, {
-      // Apadrinhados: fila de matching primeiro (costuma ter trabalho); cadastros pendentes no chip.
-      status: novo === 'apadrinhado' ? 'sem_vinculo' : '',
-    });
+    atualizarParam('publico', novo, { status: statusAoTrocarPublico(novo, statusAtivo) });
   }
 
   function selecionar(id) {

@@ -51,6 +51,18 @@ test('painel: "sem vínculo" abre Candidaturas na aba Padrinhos, filtro Sem vín
   assert.equal(candidaturas.resolverPublico(p('')), 'padrinho');
 });
 
+test('candidaturas: trocar de aba mantém o filtro "Sem vínculo"', () => {
+  assert.equal(candidaturas.statusAoTrocarPublico('apadrinhado', 'sem_vinculo'), 'sem_vinculo');
+  assert.equal(candidaturas.statusAoTrocarPublico('padrinho', 'sem_vinculo'), 'sem_vinculo');
+  // E a aba nova continua resolvendo para ela mesma com esse filtro.
+  const url = (publico) => new URLSearchParams({ publico, status: 'sem_vinculo' });
+  assert.equal(candidaturas.resolverPublico(url('padrinho')), 'padrinho');
+  assert.equal(candidaturas.resolverPublico(url('apadrinhado')), 'apadrinhado');
+  // Filtro que a outra aba não tem: padrão da aba.
+  assert.equal(candidaturas.statusAoTrocarPublico('apadrinhado', 'aguardando'), 'sem_vinculo');
+  assert.equal(candidaturas.statusAoTrocarPublico('padrinho', 'rejeitado'), '');
+});
+
 test('painel: indicador que o servidor não mandou não vira card (sem número fictício)', () => {
   assert.deepEqual(painel.kpisDoPainel({}), []);
   assert.deepEqual(painel.kpisDoPainel(undefined), []);
