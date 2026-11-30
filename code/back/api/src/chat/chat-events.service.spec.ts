@@ -20,7 +20,12 @@ describe('ChatEventsService', () => {
   it('remove em lotes eventos pendentes ou publicados há mais de 24 horas', async () => {
     const antigos = Array.from({ length: 1000 }, (_, i) => ({ id: `${i}` }));
     const query = vi
-      .fn(async (_sql: string, _parametros: unknown[]) => [])
+      .fn(
+        async (
+          _sql: string,
+          _parametros: [Date, number],
+        ): Promise<Array<{ id: string }>> => [],
+      )
       .mockResolvedValueOnce(antigos)
       .mockResolvedValueOnce([]);
     const service = new ChatEventsService(new ConfigService({}), {
@@ -31,7 +36,7 @@ describe('ChatEventsService', () => {
     await service.limparExpirados();
 
     expect(query).toHaveBeenCalledTimes(2);
-    const [sql, [corte, lote]] = query.mock.calls[0];
+    const [sql, [corte, lote]] = query.mock.calls[0]!;
     expect(sql).toContain('"feed""chat"."chat_event_outbox"');
     expect(sql).toContain('"criado_em" < $1');
     expect(sql).not.toContain('"publicado_em" < $1');

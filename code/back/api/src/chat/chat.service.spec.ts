@@ -104,7 +104,8 @@ describe('Chat integrado ao domínio de vínculos', () => {
     let simular = true;
     vi.spyOn(repo, 'find').mockImplementation(async (opcoes: any) => {
       const copia = structuredClone(await buscar(opcoes));
-      const filtros = Array.isArray(opcoes?.where)
+      const filtros: Array<Record<string, unknown> | undefined> =
+        Array.isArray(opcoes?.where)
         ? opcoes.where
         : [opcoes?.where];
       if (

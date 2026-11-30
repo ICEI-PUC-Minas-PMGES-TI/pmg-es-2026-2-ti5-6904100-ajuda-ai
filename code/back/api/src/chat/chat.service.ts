@@ -49,6 +49,19 @@ import {
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
 type ChatImageStorage = Pick<AzureBlobStorageService, 'enviar' | 'sasLeitura'>;
+type MensagemChatSerializada = {
+  id: number;
+  chatId: number;
+  remetenteParticipacaoId: number;
+  texto: string;
+  imagemUrl: string | null;
+  temImagem: boolean;
+  remetenteNome: string | null;
+  clientId: string | null;
+  criadaEm: Date;
+  estado: 'enviada' | 'entregue' | 'lida';
+  recibos: { total: number; entregues: number; lidas: number };
+};
 
 const UUID_CLIENTE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -226,7 +239,7 @@ export class ChatService {
   private async serializar(
     manager: EntityManager,
     mensagens: MensagemChatEntity[],
-  ) {
+  ): Promise<MensagemChatSerializada[]> {
     if (!mensagens.length) return [];
     const estados = await this.estadosRecibos(
       manager,
@@ -263,6 +276,16 @@ export class ChatService {
         recibos: recibos.recibos,
       };
     });
+  }
+
+  private async serializarUma(
+    manager: EntityManager,
+    mensagem: MensagemChatEntity,
+  ): Promise<MensagemChatSerializada> {
+    const [serializada] = await this.serializar(manager, [mensagem]);
+    if (!serializada)
+      throw new Error('A mensagem do chat não pôde ser serializada.');
+    return serializada;
   }
 
   private async estadosRecibos(
@@ -559,7 +582,7 @@ export class ChatService {
         atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
         participantes: this.perfis(c),
         ultimaMensagem: ultima
-          ? (await this.serializar(manager, [ultima]))[0]
+          ? await this.serializarUma(manager, ultima)
           : null,
         naoLidas: new Set(
           recibos
@@ -725,7 +748,7 @@ export class ChatService {
             );
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
             throw new NotFoundException('Mensagem não encontrada.');
-          return (await this.serializar(manager, [anterior]))[0];
+          return this.serializarUma(manager, anterior);
         }
       }
       if (!c.podeEnviar)
@@ -774,7 +797,7 @@ export class ChatService {
           { mensagemId: mensagem.id },
           { revisao: c.chat.revisao },
         );
-      return (await this.serializar(manager, [mensagem]))[0];
+      return this.serializarUma(manager, mensagem);
     });
   }
 
@@ -783,7 +806,7 @@ export class ChatService {
     email: string,
     arquivo: Buffer | undefined,
     clientId?: string,
-  ) {
+  ): Promise<MensagemChatSerializada> {
     if (!arquivo?.length || arquivo.length > 5 * 1024 * 1024)
       throw new BadRequestException('Envie uma imagem de até 5 MB.');
     const tipo = detectarTipoImagem(arquivo);
@@ -834,17 +857,19 @@ export class ChatService {
           if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           return {
-            mensagem: (await this.serializar(manager, [anterior]))[0],
+            tipo: 'existente' as const,
+            mensagem: await this.serializarUma(manager, anterior),
           };
         }
         if (!contexto.podeEnviar)
           throw new ConflictException(contexto.motivoBloqueio!);
         return {
+          tipo: 'novo' as const,
           nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
         };
       },
     );
-    if ('mensagem' in preparacao) return preparacao.mensagem;
+    if (preparacao.tipo === 'existente') return preparacao.mensagem;
 
     const nome = preparacao.nome;
     const chave = `chat/${nome}`;
@@ -911,7 +936,7 @@ export class ChatService {
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           if (reserva) await reservas.delete({ imagemChave: chave });
-          return (await this.serializar(manager, [anterior]))[0];
+          return this.serializarUma(manager, anterior);
         }
         if (!reserva)
           throw new ConflictException(
@@ -960,7 +985,7 @@ export class ChatService {
             { mensagemId: mensagem.id },
             { revisao: c.chat.revisao },
           );
-        const serializada = (await this.serializar(manager, [mensagem]))[0];
+        const serializada = await this.serializarUma(manager, mensagem);
         await reservas.delete({ imagemChave: chave });
         return serializada;
       });
@@ -1002,7 +1027,7 @@ export class ChatService {
               await manager
                 .getRepository(ChatImagemUploadEntity)
                 .delete({ imagemChave: chave });
-              return (await this.serializar(manager, [anterior]))[0];
+              return this.serializarUma(manager, anterior);
             },
           );
           if (existente) return existente;
