@@ -85,9 +85,10 @@ export function kpisDoPainel(indicadores = {}) {
       hint: 'Apadrinhados aprovados sem padrinho e padrinhos aprovados sem apadrinhado',
       icon: 'link',
       tom: 'amber',
-      // Candidaturas com apadrinhados e padrinhos sem vínculo juntos: a lista bate com o card.
+      // Abre Candidaturas › Padrinhos › Sem vínculo; os apadrinhados sem
+      // vínculo ficam em Apadrinhados › Sem vínculo, na mesma tela.
       destino: 'candidaturas',
-      query: { status: 'sem_vinculo', publico: 'todos' },
+      query: { status: 'sem_vinculo', publico: 'padrinho' },
     });
   }
   if (i.gruposFormados) {

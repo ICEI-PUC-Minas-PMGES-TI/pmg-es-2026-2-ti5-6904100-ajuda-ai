@@ -24,17 +24,6 @@ const FILTROS_PADRINHO = [
   { valor: 'nao_aprovado', rotulo: 'Rejeitadas' },
 ];
 
-/**
- * `?publico=todos&status=sem_vinculo`: card "Participantes sem vínculo" do
- * painel (F10). Apadrinhados e padrinhos aprovados ainda sem par, na mesma
- * lista, para a quantidade bater com o card.
- */
-const PUBLICO_TODOS = 'todos';
-const ROTULO_PAPEL_SEM_VINCULO = {
-  apadrinhado: 'Apadrinhado · sem vínculo',
-  padrinho: 'Padrinho · sem vínculo',
-  candidato: 'Padrinho · sem vínculo',
-};
 
 /** Filtros do público apadrinhado: aprovação de cadastro + matching. */
 const FILTROS_APADRINHADO = [
@@ -88,23 +77,12 @@ function deduplicarPorId(lista) {
 
 export function resolverPublico(params) {
   const publico = params.get('publico');
-  if (publico === PUBLICO_TODOS && params.get('status') === 'sem_vinculo') return PUBLICO_TODOS;
   if (publico === 'padrinho') return 'padrinho';
   // Sem público, `sem_vinculo` continua sendo a fila de apadrinhados (links antigos e app).
   if (publico === 'apadrinhado' || params.get('status') === 'sem_vinculo') {
     return 'apadrinhado';
   }
   return 'padrinho';
-}
-
-/** Junta apadrinhados e padrinhos sem vínculo; apadrinhados primeiro. */
-export function juntarSemVinculo(apadrinhados = [], padrinhos = []) {
-  const vistos = new Set();
-  return [...apadrinhados, ...padrinhos].filter((item) => {
-    if (item?.id == null || vistos.has(item.id)) return false;
-    vistos.add(item.id);
-    return true;
-  });
 }
 
 export default function CandidaturasPage() {
@@ -115,7 +93,6 @@ export default function CandidaturasPage() {
   const idSelecionado = Number(params.get('id')) || null;
   const mostrarToast = useToast();
 
-  const modoTodos = publico === PUBLICO_TODOS;
   const modoApadrinhado = publico === 'apadrinhado';
   const modoSemVinculo = modoApadrinhado && statusParam === 'sem_vinculo';
   const modoPadrinhoSemVinculo = publico === 'padrinho' && statusParam === 'sem_vinculo';
@@ -125,7 +102,7 @@ export default function CandidaturasPage() {
     : 'sem_vinculo';
   const statusPadrinho = FILTROS_PADRINHO.some((f) => f.valor === statusParam) ? statusParam : '';
   const conferenciaParam = params.get('conferencia') || '';
-  const filtroConferencia = !modoApadrinhado && !modoTodos && FILTROS_CONFERENCIA.some((f) => f.valor === conferenciaParam)
+  const filtroConferencia = !modoApadrinhado && FILTROS_CONFERENCIA.some((f) => f.valor === conferenciaParam)
     ? conferenciaParam
     : '';
 
@@ -144,13 +121,7 @@ export default function CandidaturasPage() {
     setCarregando(true);
     setErro('');
     try {
-      if (publico === PUBLICO_TODOS) {
-        const [apadrinhados, padrinhos] = await Promise.all([
-          api.candidaturas(programa || undefined, 'sem_vinculo'),
-          api.candidaturas(programa || undefined, 'sem_vinculo', { papel: 'padrinho' }),
-        ]);
-        setItens(juntarSemVinculo(apadrinhados, padrinhos));
-      } else if (publico === 'apadrinhado') {
+      if (publico === 'apadrinhado') {
         if (statusApadrinhado === 'sem_vinculo') {
           setItens(await api.candidaturas(programa || undefined, 'sem_vinculo'));
         } else {
@@ -300,7 +271,7 @@ export default function CandidaturasPage() {
   }
 
   const nomesPorId = useMemo(() => Object.fromEntries(itens.map((i) => [i.id, i.nome])), [itens]);
-  const filtros = modoTodos ? [] : modoApadrinhado ? FILTROS_APADRINHADO : FILTROS_PADRINHO;
+  const filtros = modoApadrinhado ? FILTROS_APADRINHADO : FILTROS_PADRINHO;
   const statusAtivo = modoApadrinhado ? statusApadrinhado : statusPadrinho;
 
   const detalheVisivel = idSelecionado && filtrados.some((i) => i.id === idSelecionado);
@@ -312,9 +283,7 @@ export default function CandidaturasPage() {
           <div className="cand-top-copy">
             <h1>Candidaturas</h1>
             <p>
-              {modoTodos
-                ? 'Participantes sem vínculo: apadrinhados e padrinhos aprovados ainda sem par.'
-                : modoApadrinhado
+              {modoApadrinhado
                 ? 'Aprove cadastros e defina vínculos.'
                 : 'Revise, aprove ou rejeite com o mínimo de cliques.'}
               {programa ? ` · ${programa}` : ''}
@@ -342,7 +311,6 @@ export default function CandidaturasPage() {
             <span className="sr-only">Buscar</span>
             <input type="search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar por nome, curso ou período…" />
           </label>
-          {!modoTodos && (
           <label className="filter-select">
             <Icon name="filter" size={16} />
             <span className="sr-only">Filtrar por status</span>
@@ -350,8 +318,7 @@ export default function CandidaturasPage() {
               {filtros.map((f) => <option key={f.valor || 'todas'} value={f.valor}>{f.rotulo}</option>)}
             </select>
           </label>
-          )}
-          {!modoApadrinhado && !modoTodos && (
+          {!modoApadrinhado && (
             <label className="filter-select cand-conferencia-filtro">
               <Icon name="userSearch" size={16} />
               <span className="sr-only">Filtrar pela conferência acadêmica</span>
@@ -424,9 +391,7 @@ export default function CandidaturasPage() {
               <p className="empty-copy">
                 {busca
                   ? 'Nenhum resultado para a busca.'
-                  : modoTodos
-                    ? 'Todos os participantes aprovados já têm vínculo.'
-                    : modoPadrinhoSemVinculo
+                  : modoPadrinhoSemVinculo
                     ? 'Todos os padrinhos aprovados já têm apadrinhado.'
                     : modoSemVinculo
                     ? 'Todos os apadrinhados já têm padrinho.'
@@ -471,16 +436,14 @@ export default function CandidaturasPage() {
                     )}
                   </span>
                   <span className={`status-pill cand-status ${
-                    modoSemVinculo || modoTodos || modoPadrinhoSemVinculo
+                    modoSemVinculo || modoPadrinhoSemVinculo
                       ? 'analise'
                       : modoCadastroApadrinhado
                         ? statusCadastroTom(item.statusCadastro)
                         : badgeClass(item.status, item.papel)
                   }`}
                   >
-                    {modoTodos || modoPadrinhoSemVinculo
-                      ? ROTULO_PAPEL_SEM_VINCULO[item.papel] || 'Sem vínculo'
-                      : modoSemVinculo
+                    {modoSemVinculo || modoPadrinhoSemVinculo
                       ? 'Sem vínculo'
                       : modoCadastroApadrinhado
                         ? ROTULO_STATUS_CADASTRO[item.statusCadastro] || item.statusCadastro
@@ -506,7 +469,7 @@ export default function CandidaturasPage() {
               key={`${idSelecionado}-${versao}`}
               id={idSelecionado}
               programa={programa}
-              modoApadrinhado={modoSemVinculo || (modoTodos && filtrados.find((i) => i.id === idSelecionado)?.papel === 'apadrinhado')}
+              modoApadrinhado={modoSemVinculo}
               onFechar={() => selecionar(null)}
               onAtualizado={aoAtualizarDetalhe}
             />

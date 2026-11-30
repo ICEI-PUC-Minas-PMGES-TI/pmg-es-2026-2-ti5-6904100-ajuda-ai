@@ -37,25 +37,18 @@ test('painel: seis indicadores com os números do servidor, cada um levando à s
   assert.equal(porChave.grupos.titulo, 'Grupos confirmados');
   assert.deepEqual([porChave.pendentes.destino, porChave.pendentes.query], ['candidaturas', { status: 'aguardando' }]);
   assert.deepEqual([porChave.nao_aprovados.destino, porChave.nao_aprovados.query], ['candidaturas', { status: 'nao_aprovado' }]);
-  assert.deepEqual([porChave.sem_vinculo.destino, porChave.sem_vinculo.query], ['candidaturas', { status: 'sem_vinculo', publico: 'todos' }]);
+  assert.deepEqual([porChave.sem_vinculo.destino, porChave.sem_vinculo.query], ['candidaturas', { status: 'sem_vinculo', publico: 'padrinho' }]);
 });
 
-test('painel: "sem vínculo" abre Candidaturas com apadrinhados e padrinhos juntos', () => {
+test('painel: "sem vínculo" abre Candidaturas na aba Padrinhos, filtro Sem vínculo', () => {
   const [sv] = painel.kpisDoPainel({ participantesSemVinculo: { valor: 3, apadrinhados: 2, padrinhos: 1 } });
   assert.equal(sv.destino, 'candidaturas');
+  assert.equal(candidaturas.resolverPublico(new URLSearchParams(sv.query)), 'padrinho');
   const p = (q) => new URLSearchParams(q);
-  assert.equal(candidaturas.resolverPublico(new URLSearchParams(sv.query)), 'todos');
   // Links antigos e app: `sem_vinculo` sem público continua na fila de apadrinhados.
   assert.equal(candidaturas.resolverPublico(p('status=sem_vinculo')), 'apadrinhado');
-  assert.equal(candidaturas.resolverPublico(p('status=sem_vinculo&publico=padrinho')), 'padrinho');
-  assert.equal(candidaturas.resolverPublico(p('publico=todos')), 'padrinho');
-
-  const lista = candidaturas.juntarSemVinculo(
-    [{ id: 1, nome: 'Camila', papel: 'apadrinhado' }, { id: 2, nome: 'Lucas', papel: 'apadrinhado' }],
-    [{ id: 3, nome: 'Thiago', papel: 'padrinho' }],
-  );
-  assert.deepEqual(lista.map((i) => [i.nome, i.papel]), [['Camila', 'apadrinhado'], ['Lucas', 'apadrinhado'], ['Thiago', 'padrinho']]);
-  assert.equal(lista.length, sv.valor);
+  assert.equal(candidaturas.resolverPublico(p('status=sem_vinculo&publico=apadrinhado')), 'apadrinhado');
+  assert.equal(candidaturas.resolverPublico(p('')), 'padrinho');
 });
 
 test('painel: indicador que o servidor não mandou não vira card (sem número fictício)', () => {
