@@ -77,7 +77,12 @@
 .conferencia-dados > summary::-webkit-details-marker { display: none; }
 .conferencia-dados > summary > span { flex: 1; }
 .conferencia-dados > summary small { display: block; margin-top: 4px; color: var(--muted); font-size: .65rem; font-weight: 400; }
-.cand-page.cand-review .conference-query > .mini-btn { margin: 0; min-height: 36px; font-size: .7rem; }
+.cand-page.cand-review .conference-fact dd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.conference-fact dd > span { min-width: 0; user-select: text; }
+.conference-copy { display: grid; place-items: center; flex: 0 0 30px; height: 30px; padding: 0; border: 1px solid #e4dced; border-radius: 7px; color: #8e73ab; background: #fff; cursor: pointer; transition: background .15s, color .15s; }
+.conference-copy:hover:not(:disabled) { border-color: #c4afe0; color: var(--purple); background: #f4eefb; }
+.conference-copy.copied { border-color: #c4e1d2; color: #188054; background: #f0f9f4; }
+.conference-copy:disabled { opacity: .35; cursor: not-allowed; }
 .cand-page.cand-review .conferencia .detail-sub { margin: 16px 0 8px; color: var(--ink); font-size: .75rem; font-weight: 600; }
 .cand-page.cand-review .conferencia-dados .mini-btn { min-height: 34px; font-size: .7rem; }
 .conference-progress { margin: 22px 0 16px; }
