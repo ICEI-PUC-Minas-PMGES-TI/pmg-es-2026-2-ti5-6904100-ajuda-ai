@@ -31,6 +31,7 @@ const FOTO_CACHE_POSITIVO_MS = 5_000;
 const FOTO_CACHE_NEGATIVO_MS = 2_000;
 const FOTO_SAS_FOLGA_MS = 5_000;
 const MAX_CONSULTAS_FOTO = 8;
+const MAX_CACHE_FOTOS_PERFIL = 500;
 
 export interface BlobGravado {
   container: ContainerArmazenamento;
@@ -61,9 +62,8 @@ export class AzureBlobStorageService {
   >();
   private readonly fotosPerfilPendentes = new Map<
     number,
-    Promise<string | null>
+    { token: symbol; promessa: Promise<string | null> }
   >();
-  private readonly revisoesFotoPerfil = new Map<number, number>();
   private readonly filaFotosPerfil: Array<() => void> = [];
   private consultasFotoAtivas = 0;
 
@@ -173,18 +173,23 @@ export class AzureBlobStorageService {
     if (!Number.isSafeInteger(usuarioId) || usuarioId < 1)
       throw new BadRequestException('Identificador de perfil inválido.');
     const agora = Date.now();
+    this.limparCacheFotosPerfil(agora);
     const cache = this.cacheFotosPerfil.get(usuarioId);
-    if (cache && cache.expiraEm > agora) return cache.url;
-    if (cache) this.cacheFotosPerfil.delete(usuarioId);
+    if (cache) {
+      this.cacheFotosPerfil.delete(usuarioId);
+      this.cacheFotosPerfil.set(usuarioId, cache);
+      return cache.url;
+    }
 
     const pendente = this.fotosPerfilPendentes.get(usuarioId);
-    if (pendente) return pendente;
+    if (pendente) return pendente.promessa;
 
-    const revisao = this.revisoesFotoPerfil.get(usuarioId) ?? 0;
-    const consulta = this.consultarUrlFotoPerfil(usuarioId, revisao);
+    const token = Symbol();
+    const promessa = this.consultarUrlFotoPerfil(usuarioId, token);
+    const consulta = { token, promessa };
     this.fotosPerfilPendentes.set(usuarioId, consulta);
     try {
-      return await consulta;
+      return await promessa;
     } finally {
       if (this.fotosPerfilPendentes.get(usuarioId) === consulta)
         this.fotosPerfilPendentes.delete(usuarioId);
@@ -193,13 +198,13 @@ export class AzureBlobStorageService {
 
   private async consultarUrlFotoPerfil(
     usuarioId: number,
-    revisao: number,
+    token: symbol,
   ): Promise<string | null> {
     return this.comLimiteFotosPerfil(async () => {
       const blobName = `usuarios/${usuarioId}/avatar.img`;
       if (!(await this.existe('profiles', blobName))) {
-        if ((this.revisoesFotoPerfil.get(usuarioId) ?? 0) === revisao)
-          this.cacheFotosPerfil.set(usuarioId, {
+        if (this.fotosPerfilPendentes.get(usuarioId)?.token === token)
+          this.guardarCacheFotoPerfil(usuarioId, {
             url: null,
             expiraEm: Date.now() + FOTO_CACHE_NEGATIVO_MS,
           });
@@ -214,11 +219,31 @@ export class AzureBlobStorageService {
       );
       if (
         expiraEm > agora &&
-        (this.revisoesFotoPerfil.get(usuarioId) ?? 0) === revisao
-      )
-        this.cacheFotosPerfil.set(usuarioId, { url: sas.url, expiraEm });
+        this.fotosPerfilPendentes.get(usuarioId)?.token === token
+      ) {
+        this.guardarCacheFotoPerfil(usuarioId, { url: sas.url, expiraEm });
+      }
       return sas.url;
     });
+  }
+
+  private limparCacheFotosPerfil(agora: number): void {
+    for (const [usuarioId, cache] of this.cacheFotosPerfil) {
+      if (cache.expiraEm <= agora) this.cacheFotosPerfil.delete(usuarioId);
+    }
+  }
+
+  private guardarCacheFotoPerfil(
+    usuarioId: number,
+    cache: { url: string | null; expiraEm: number },
+  ): void {
+    this.cacheFotosPerfil.delete(usuarioId);
+    this.cacheFotosPerfil.set(usuarioId, cache);
+    while (this.cacheFotosPerfil.size > MAX_CACHE_FOTOS_PERFIL) {
+      const maisAntigo = this.cacheFotosPerfil.keys().next().value;
+      if (maisAntigo === undefined) return;
+      this.cacheFotosPerfil.delete(maisAntigo);
+    }
   }
 
   private async comLimiteFotosPerfil<T>(acao: () => Promise<T>): Promise<T> {
@@ -243,10 +268,6 @@ export class AzureBlobStorageService {
     const id = /^usuarios\/([1-9][0-9]*)\/avatar\.img$/.exec(blobName)?.[1];
     if (id) {
       const usuarioId = Number(id);
-      this.revisoesFotoPerfil.set(
-        usuarioId,
-        (this.revisoesFotoPerfil.get(usuarioId) ?? 0) + 1,
-      );
       this.cacheFotosPerfil.delete(usuarioId);
       this.fotosPerfilPendentes.delete(usuarioId);
     }

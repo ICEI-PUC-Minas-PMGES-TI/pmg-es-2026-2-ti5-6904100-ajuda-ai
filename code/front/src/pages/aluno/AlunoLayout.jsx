@@ -8,6 +8,7 @@ import {
   iniciaisDe,
   lerPreferencias,
 } from '../../auth/sessaoAluno';
+import { criarControleFotoPerfil } from '../../auth/avatarFoto';
 import Icon from '../../components/Icon';
 import CelebracaoAutomatica from '../../components/levelup/CelebracaoAutomatica';
 import { formatarData } from './util';
@@ -61,6 +62,10 @@ export default function AlunoLayout() {
   const consultaAtual = useRef(0);
   const confirmada = useRef(false);
   const emVoo = useRef(null);
+  const [controleFoto] = useState(() => criarControleFotoPerfil(setFotoUrl));
+  const atualizarFoto = useCallback((foto) => {
+    controleFoto.atualizar(foto);
+  }, [controleFoto]);
   const email = sessao?.email || '';
   useEffect(() => {
     if (!email || sessao?.onboardingToken) return undefined;
@@ -133,6 +138,7 @@ export default function AlunoLayout() {
   }, [recarregar, location.pathname]);
   useEffect(() => {
     let ativo = true;
+    const consulta = controleFoto.iniciarConsulta();
     setFotoUrl(null);
     const sessaoAtual = getAlunoSession();
     if (!email || !token || sessao?.onboardingToken || sessaoAtual?.email !== email || sessaoAtual?.accessToken !== token) {
@@ -142,10 +148,12 @@ export default function AlunoLayout() {
     api.fotoAluno()
       .then((foto) => {
         if (ativo && getAlunoSession()?.email === email && getAlunoSession()?.accessToken === token) {
-          setFotoUrl(foto?.url || null);
+          controleFoto.atualizarSeAtual(consulta, foto?.url);
         }
       })
-      .catch(() => { if (ativo) setFotoUrl(null); });
+      .catch(() => {
+        if (ativo) controleFoto.atualizarSeAtual(consulta, null);
+      });
     return () => { ativo = false; };
   }, [email, token, sessao?.onboardingToken]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
@@ -179,7 +187,7 @@ export default function AlunoLayout() {
       {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
     ]},
   ].filter((grupo) => grupo.itens.length > 0);
-  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, podeLerFeed, qaLiberado, qaConferido,
+  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, podeLerFeed, qaLiberado, qaConferido, atualizarFoto,
     atualizarSessao: parcial => setSessao(atual => ({...atual, ...parcial}))};
   function trocarCiclo(novo) {
     if (novo === codigo) return;

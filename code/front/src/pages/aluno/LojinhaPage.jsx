@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api } from '../../api/client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, getAlunoSession } from '../../api/client';
 import Icon from '../../components/Icon';
 import { EstadoCarregando, EstadoErro, EstadoVazio } from './partes';
+import {
+  criarControleDetalhe,
+  criarOperacaoResgate,
+  erroRejeicaoDefinitiva,
+} from './lojinhaFlow';
 import './lojinha.css';
 
 const moeda = (valor) => Number(valor || 0).toLocaleString('pt-BR');
@@ -33,13 +38,6 @@ function podeResgatar(item, saldo) {
   );
 }
 
-function chaveIdempotencia() {
-  if (!globalThis.crypto?.randomUUID) {
-    throw new Error('Este navegador não permite gerar uma chave segura para o resgate.');
-  }
-  return globalThis.crypto.randomUUID();
-}
-
 export default function LojinhaPage() {
   const [itens, setItens] = useState(null);
   const [saldo, setSaldo] = useState(null);
@@ -52,6 +50,15 @@ export default function LojinhaPage() {
   const [comprovante, setComprovante] = useState(null);
   const [erro, setErro] = useState('');
   const [erroModal, setErroModal] = useState('');
+  const controleDetalhe = useRef(null);
+  const operacaoResgate = useRef(null);
+  const resgateEmVoo = useRef(false);
+  if (!controleDetalhe.current) controleDetalhe.current = criarControleDetalhe();
+  if (!operacaoResgate.current) operacaoResgate.current = criarOperacaoResgate();
+
+  useEffect(() => () => {
+    controleDetalhe.current.invalidate();
+  }, []);
 
   const carregar = useCallback(async () => {
     setErro('');
@@ -81,46 +88,107 @@ export default function LojinhaPage() {
   }, []);
 
   async function abrirDetalhe(item) {
+    const consulta = controleDetalhe.current.iniciar();
     setSelecionada(item);
     setConfirmando(false);
     setErroModal('');
     setCarregandoDetalhe(true);
     try {
-      setSelecionada(await api.detalheLojinhaAluno(item.id));
+      const detalhe = await api.detalheLojinhaAluno(item.id);
+      if (controleDetalhe.current.estaAtual(consulta)) setSelecionada(detalhe);
     } catch (error) {
-      setErroModal(error.message || 'Não foi possível carregar os detalhes.');
+      if (controleDetalhe.current.estaAtual(consulta)) {
+        setErroModal(error.message || 'Não foi possível carregar os detalhes.');
+      }
     } finally {
-      setCarregandoDetalhe(false);
+      if (controleDetalhe.current.estaAtual(consulta)) {
+        setCarregandoDetalhe(false);
+      }
     }
   }
 
+  function fecharDetalhe() {
+    controleDetalhe.current.invalidar();
+    setSelecionada(null);
+    setConfirmando(false);
+    setCarregandoDetalhe(false);
+    setErroModal('');
+  }
+
   async function confirmarResgate() {
-    if (!selecionada || ocupado) return;
+    if (!selecionada || resgateEmVoo.current) return;
+    const sessao = getAlunoSession();
+    const usuario = sessao?.email?.trim().toLowerCase();
+    if (!usuario) {
+      setErroModal('Sua sessão expirou. Entre novamente antes de confirmar o resgate.');
+      return;
+    }
+
+    resgateEmVoo.current = true;
     setOcupado(true);
     setErroModal('');
+    let chave;
+    let requisicaoEnviada = false;
     try {
+      chave = await operacaoResgate.current.chavePara(usuario, selecionada.id);
+      if (getAlunoSession()?.email?.trim().toLowerCase() !== usuario) {
+        await operacaoResgate.current.limpar(usuario, selecionada.id, chave);
+        throw new Error('Sua conta mudou e o resgate não foi enviado. Confirme novamente.');
+      }
+
+      requisicaoEnviada = true;
       const resultado = await api.resgatarLojinhaAluno(selecionada.id, {
-        chaveIdempotencia: chaveIdempotencia(),
+        chaveIdempotencia: chave,
         versao: selecionada.versao,
         custoXp: selecionada.custoXp,
       });
+      let avisoPersistencia = '';
+      try {
+        await operacaoResgate.current.limpar(usuario, selecionada.id, chave);
+      } catch (erroLimpeza) {
+        avisoPersistencia = `Resgate confirmado, mas não foi possível limpar o registro local: ${erroLimpeza.message}`;
+      }
       setComprovante(resultado);
       setSelecionada(null);
       setConfirmando(false);
       await carregar();
+      if (avisoPersistencia) setErro(avisoPersistencia);
     } catch (error) {
-      setErroModal(error.message || 'Não foi possível concluir o resgate.');
-      if (error.status === 409) {
+      let avisoPersistencia = '';
+      if (requisicaoEnviada && chave && erroRejeicaoDefinitiva(error)) {
         try {
-          setSelecionada(await api.detalheLojinhaAluno(selecionada.id));
-          setConfirmando(false);
-        } catch (atualizarError) {
-          setErroModal(
-            `${error.message || 'O resgate não foi concluído.'} Não foi possível atualizar os detalhes: ${atualizarError.message}`,
+          await operacaoResgate.current.limpar(
+            usuario,
+            selecionada.id,
+            chave,
           );
+        } catch (erroLimpeza) {
+          avisoPersistencia = ` O registro local seguro não pôde ser limpo: ${erroLimpeza.message}`;
+        }
+      }
+      const resultadoDesconhecido =
+        requisicaoEnviada && !erroRejeicaoDefinitiva(error);
+      setErroModal(
+        `${error.message || 'Não foi possível concluir o resgate.'}${resultadoDesconhecido ? ' O resultado pode ser desconhecido; uma nova tentativa usará a mesma chave.' : ''}${avisoPersistencia}`,
+      );
+      if (error.status === 409) {
+        const consulta = controleDetalhe.current.iniciar();
+        try {
+          const detalhe = await api.detalheLojinhaAluno(selecionada.id);
+          if (controleDetalhe.current.estaAtual(consulta)) {
+            setSelecionada(detalhe);
+            setConfirmando(false);
+          }
+        } catch (atualizarError) {
+          if (controleDetalhe.current.estaAtual(consulta)) {
+            setErroModal(
+              `${error.message || 'O resgate não foi concluído.'} Não foi possível atualizar os detalhes: ${atualizarError.message}`,
+            );
+          }
         }
       }
     } finally {
+      resgateEmVoo.current = false;
       setOcupado(false);
     }
   }
@@ -231,10 +299,10 @@ export default function LojinhaPage() {
 
       {selecionada && (
         <div className="lojinha-modal-fundo" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !ocupado) setSelecionada(null);
+          if (event.target === event.currentTarget && !ocupado) fecharDetalhe();
         }}>
           <section className="lojinha-modal" role="dialog" aria-modal="true" aria-labelledby="lojinha-modal-titulo">
-            <button type="button" className="lojinha-fechar" aria-label="Fechar detalhes" disabled={ocupado} onClick={() => setSelecionada(null)}>×</button>
+            <button type="button" className="lojinha-fechar" aria-label="Fechar detalhes" disabled={ocupado} onClick={fecharDetalhe}>×</button>
             {selecionada.imagemUrl && <img className="lojinha-modal-imagem" src={selecionada.imagemUrl} alt="" />}
             <h2 id="lojinha-modal-titulo">{confirmando ? 'Confirmar resgate' : selecionada.nome}</h2>
             {carregandoDetalhe ? (
@@ -251,7 +319,7 @@ export default function LojinhaPage() {
                 </dl>
                 <div className="lojinha-condicoes"><strong>Condições de retirada</strong><p>{selecionada.condicoesRetirada}</p></div>
                 <div className="lojinha-modal-acoes">
-                  <button type="button" className="outline-button" onClick={() => setSelecionada(null)}>Voltar</button>
+                  <button type="button" className="outline-button" onClick={fecharDetalhe}>Voltar</button>
                   <button
                     type="button"
                     className="primary-button inline"

@@ -124,6 +124,37 @@ void main() {
     expect(api.perfilSalvo?['nome'], 'Fernanda Soares');
   });
 
+  testWidgets('remover foto atualiza a sessão ao confirmar o perfil', (
+    tester,
+  ) async {
+    api.fotoUrl = 'https://storage.test/foto-atual';
+    SessaoUsuario.atual.fotoUrl = api.fotoUrl;
+    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Editar perfil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remover foto'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirmar'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+
+    expect(SessaoUsuario.atual.fotoUrl, isNull);
+    expect(
+      api.requisicoes.any(
+        (requisicao) =>
+            requisicao.method == 'DELETE' &&
+            requisicao.url.path == '/me/foto',
+      ),
+      isTrue,
+    );
+  });
+
   testWidgets('sair da conta retorna para o login', (tester) async {
     SessaoUsuario.atual.definir(
       dadosCadastro: const DadosCadastro(

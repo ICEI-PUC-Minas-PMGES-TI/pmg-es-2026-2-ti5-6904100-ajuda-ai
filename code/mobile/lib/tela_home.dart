@@ -388,26 +388,42 @@ class _AvatarPerfil extends StatefulWidget {
 }
 
 class _AvatarPerfilState extends State<_AvatarPerfil> {
-  String? _fotoUrl = SessaoUsuario.atual.fotoUrl;
+  SessaoUsuario get _sessao => SessaoUsuario.atual;
 
   @override
   void initState() {
     super.initState();
+    _sessao.mudancas.addListener(_fotoMudou);
     // Sem conta autenticada não há foto para buscar (e a requisição ficaria
     // pendente à toa). Mesma regra da tela de perfil.
-    if (_fotoUrl == null && SessaoUsuario.atual.identidade != null) {
+    if (_sessao.fotoUrl == null && _sessao.identidade != null) {
       unawaited(_carregarFoto());
     }
   }
 
+  @override
+  void dispose() {
+    _sessao.mudancas.removeListener(_fotoMudou);
+    super.dispose();
+  }
+
+  void _fotoMudou() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _carregarFoto() async {
-    final email = SessaoUsuario.atual.identidade?.email;
+    final sessao = _sessao;
+    final email = sessao.identidade?.email;
+    final versaoFoto = sessao.versaoFoto;
     try {
-      final url = await SessaoUsuario.atual.participacoesApi.foto();
+      final url = await sessao.participacoesApi.foto();
       // Descarta a resposta se a tela fechou ou a conta mudou no meio.
-      if (!mounted || email != SessaoUsuario.atual.identidade?.email) return;
-      SessaoUsuario.atual.fotoUrl = url;
-      setState(() => _fotoUrl = url);
+      if (!mounted ||
+          email != sessao.identidade?.email ||
+          versaoFoto != sessao.versaoFoto) {
+        return;
+      }
+      sessao.fotoUrl = url;
     } catch (erro) {
       debugPrint('Não foi possível carregar o avatar: $erro');
     }
@@ -423,7 +439,7 @@ class _AvatarPerfilState extends State<_AvatarPerfil> {
         children: [
           AvatarUsuario(
             iniciais: widget.iniciais,
-            fotoUrl: _fotoUrl,
+            fotoUrl: SessaoUsuario.atual.fotoUrl,
             tamanho: 84,
             cor: const Color(0xFF9B5DE5),
           ),

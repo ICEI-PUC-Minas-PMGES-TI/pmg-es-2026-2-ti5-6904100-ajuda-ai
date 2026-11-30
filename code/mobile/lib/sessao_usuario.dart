@@ -81,7 +81,17 @@ class SessaoUsuario {
 
   /// JWT curto para completar o perfil; não acessa consultas de participação.
   String? onboardingToken;
-  String? fotoUrl;
+  String? _fotoUrl;
+  int _versaoFoto = 0;
+  String? get fotoUrl => _fotoUrl;
+  int get versaoFoto => _versaoFoto;
+  set fotoUrl(String? valor) {
+    _versaoFoto++;
+    if (_fotoUrl == valor) return;
+    _fotoUrl = valor;
+    _mudancas.avisar();
+  }
+
   int _versaoConta = 0;
   bool inscricoesDisponiveis = false;
   List<Map<String, dynamic>> programas = const [];
@@ -412,7 +422,8 @@ class SessaoUsuario {
     situacao = null;
     candidaturaEnviadaEm = null;
     historicoParticipacoes = const [];
-    fotoUrl = null;
+    _fotoUrl = null;
+    _versaoFoto++;
     programas = const [];
     inscricoesDisponiveis = false;
     _api.programa = null;

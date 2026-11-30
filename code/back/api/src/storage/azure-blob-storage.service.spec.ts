@@ -285,6 +285,90 @@ describe('operações no container', () => {
     }
   });
 
+  it('limpa entradas expiradas de outros usuários e mantém as ainda válidas', async () => {
+    const { service, exists } = servicoMockado();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    try {
+      await service.urlFotoPerfil(42);
+      vi.advanceTimersByTime(3_000);
+      await service.urlFotoPerfil(43);
+      vi.advanceTimersByTime(3_000);
+      await service.urlFotoPerfil(44);
+
+      const cache = Reflect.get(service, 'cacheFotosPerfil') as Map<
+        number,
+        { url: string | null; expiraEm: number }
+      >;
+      expect([...cache.keys()]).toEqual([43, 44]);
+      await service.urlFotoPerfil(43);
+      expect(exists).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mantém o cache limitado e só retém tokens enquanto há consultas pendentes', async () => {
+    const { service } = servicoMockado();
+
+    for (let usuarioId = 1; usuarioId <= 501; usuarioId++) {
+      await service.urlFotoPerfil(usuarioId);
+    }
+
+    const cache = Reflect.get(service, 'cacheFotosPerfil') as Map<
+      number,
+      { url: string | null; expiraEm: number }
+    >;
+    const pendentes = Reflect.get(service, 'fotosPerfilPendentes') as Map<
+      number,
+      unknown
+    >;
+    expect(cache.size).toBeLessThanOrEqual(500);
+    expect(cache.has(1)).toBe(false);
+    expect(pendentes.size).toBe(0);
+    expect(Reflect.get(service, 'revisoesFotoPerfil')).toBeUndefined();
+  });
+
+  it('deduplica consultas simultâneas e não recacheia resposta invalidada por upload', async () => {
+    const { service, exists } = servicoMockado();
+    let resolverExistencia!: (existe: boolean) => void;
+    exists.mockReturnValueOnce(
+      new Promise<boolean>((resolver) => {
+        resolverExistencia = resolver;
+      }),
+    );
+
+    const primeira = service.urlFotoPerfil(42);
+    const simultanea = service.urlFotoPerfil(42);
+    await vi.waitFor(() => expect(exists).toHaveBeenCalledTimes(1));
+    resolverExistencia(true);
+    await expect(Promise.all([primeira, simultanea])).resolves.toEqual([
+      expect.stringContaining('/usuarios/42/avatar.img?'),
+      expect.stringContaining('/usuarios/42/avatar.img?'),
+    ]);
+
+    const outroServico = servicoMockado();
+    let liberarConsulta!: (existe: boolean) => void;
+    outroServico.exists.mockReturnValueOnce(
+      new Promise<boolean>((resolver) => {
+        liberarConsulta = resolver;
+      }),
+    );
+    const consultaAntiga = outroServico.service.urlFotoPerfil(42);
+    await vi.waitFor(() =>
+      expect(outroServico.exists).toHaveBeenCalledTimes(1),
+    );
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    await outroServico.service.substituirFotoPerfil(
+      'usuarios/42/avatar.img',
+      png,
+    );
+    liberarConsulta(true);
+    await consultaAntiga;
+    await outroServico.service.urlFotoPerfil(42);
+    expect(outroServico.exists).toHaveBeenCalledTimes(2);
+  });
+
   it('limita a oito consultas simultâneas de fotos distintas', async () => {
     const { service, exists } = servicoMockado();
     let ativas = 0;

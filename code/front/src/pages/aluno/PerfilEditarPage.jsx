@@ -9,7 +9,7 @@ import { CURSOS, Field, INTERESSES, TURNOS } from '../cadastro/partes';
 import { PageHeader } from './partes';
 
 export default function PerfilEditarPage() {
-  const { perfil, recarregar } = useOutletContext();
+  const { perfil, recarregar, atualizarFoto } = useOutletContext();
   const navigate = useNavigate();
   const [dados, setDados] = useState(perfil || {});
   const [foto, setFoto] = useState(null);
@@ -114,6 +114,7 @@ export default function PerfilEditarPage() {
         try {
           await api.removerFoto();
           setUrl(null);
+          atualizarFoto(null);
           setRemoverFoto(false);
           setErroFoto('');
         } catch (err) {
@@ -124,6 +125,7 @@ export default function PerfilEditarPage() {
         try {
           const f = await api.salvarFoto(foto);
           setUrl(f.url);
+          atualizarFoto(f.url);
           setFoto(null);
           setPreviewLocal(null);
           setErroFoto('');

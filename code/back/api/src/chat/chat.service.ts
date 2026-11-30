@@ -19,6 +19,7 @@ import {
 import { Observable } from 'rxjs';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
+import { UsuarioEntity } from '../usuarios/entities/usuario.entity.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
 import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
@@ -39,6 +40,18 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
+type PerfilChat = {
+  participacaoId: number;
+  id: number;
+  nome: string;
+  email: string;
+  papel: string;
+  fotoUrl?: string | null;
+};
+type PerfilChatPendenteFoto = {
+  perfil: PerfilChat;
+  usuarioId: number | null;
+};
 
 @Injectable()
 export class ChatService {
@@ -275,47 +288,70 @@ export class ChatService {
     );
   }
 
-  private resumo(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (manager, c) => {
-      const where = this.filtros(c);
-      const ultima = where.length
-        ? await manager
-            .getRepository(MensagemChatEntity)
-            .findOne({ where, order: { id: 'DESC' } })
-        : null;
-      await this.registrarRecebimento(manager, c);
-      const recibos = await manager.getRepository(ChatDestinatarioEntity).find({
-        where: { chatId, participacaoId: In(c.ids), lidaEm: IsNull() },
-      });
-      return {
-        id: chatId,
-        programaId: c.programa.id,
-        programa: c.programa.codigo,
-        tipo: c.chat.tipo,
-        grupoId: c.chat.grupoId,
-        matchingVinculoId: c.chat.matchingVinculoId,
-        titulo: c.chat.titulo,
-        atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
-        participantes: await this.perfis(c),
-        ultimaMensagem: ultima
-          ? (await this.serializar(manager, [ultima]))[0]
-          : null,
-        naoLidas: new Set(
-          recibos
-            .filter((r) => mensagemNoHistorico(r.mensagemId, c.intervalos))
-            .map((r) => r.mensagemId),
-        ).size,
-        ...this.acesso(c),
-      };
-    });
+  private async resumo(chatId: number, email: string) {
+    const resumo = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => {
+        const where = this.filtros(c);
+        const ultima = where.length
+          ? await manager
+              .getRepository(MensagemChatEntity)
+              .findOne({ where, order: { id: 'DESC' } })
+          : null;
+        await this.registrarRecebimento(manager, c);
+        const recibos = await manager
+          .getRepository(ChatDestinatarioEntity)
+          .find({
+            where: { chatId, participacaoId: In(c.ids), lidaEm: IsNull() },
+          });
+        return {
+          id: chatId,
+          programaId: c.programa.id,
+          programa: c.programa.codigo,
+          tipo: c.chat.tipo,
+          grupoId: c.chat.grupoId,
+          matchingVinculoId: c.chat.matchingVinculoId,
+          titulo: c.chat.titulo,
+          atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
+          participantes: await this.perfis(c, manager),
+          ultimaMensagem: ultima
+            ? (await this.serializar(manager, [ultima]))[0]
+            : null,
+          naoLidas: new Set(
+            recibos
+              .filter((r) => mensagemNoHistorico(r.mensagemId, c.intervalos))
+              .map((r) => r.mensagemId),
+          ).size,
+          ...this.acesso(c),
+        };
+      },
+    );
+    return {
+      ...resumo,
+      participantes: await this.fotosDosPerfis(resumo.participantes),
+    };
   }
 
-  private async perfis(c: Contexto) {
+  private async perfis(
+    c: Contexto,
+    manager: EntityManager,
+  ): Promise<PerfilChatPendenteFoto[]> {
     const usuarios =
-      this.usuarios && this.storage
-        ? await this.usuarios.buscarAutoresPorEmails(
-            c.participantes.map((p) => p.usuarioId),
-          )
+      this.usuarios && this.storage && c.participantes.length
+        ? await manager.getRepository(UsuarioEntity).find({
+            where: {
+              email: In([
+                ...new Set(
+                  c.participantes.map((p) =>
+                    UsuariosService.normalizarEmail(p.usuarioId),
+                  ),
+                ),
+              ]),
+            },
+            select: { id: true, email: true },
+          })
         : [];
     const porEmail = new Map(
       usuarios.map((usuario) => [
@@ -325,21 +361,34 @@ export class ChatService {
     );
     return Promise.all(
       c.participantes.map(async (p) => {
-        const perfil = {
-          participacaoId: p.id,
-          id: p.id,
-          nome: p.respostas?.nome?.trim() || p.usuarioId,
-          email: p.usuarioId,
-          papel: p.papel,
+        return {
+          perfil: {
+            participacaoId: p.id,
+            id: p.id,
+            nome: p.respostas?.nome?.trim() || p.usuarioId,
+            email: p.usuarioId,
+            papel: p.papel,
+          },
+          usuarioId:
+            this.usuarios && this.storage
+              ? (porEmail.get(
+                  UsuariosService.normalizarEmail(p.usuarioId),
+                )?.id ?? null)
+              : null,
         };
-        if (!this.usuarios || !this.storage) return perfil;
-        const usuario = porEmail.get(
-          UsuariosService.normalizarEmail(p.usuarioId),
-        );
-        if (!usuario) return perfil;
+      }),
+    );
+  }
+
+  private async fotosDosPerfis(
+    perfis: PerfilChatPendenteFoto[],
+  ): Promise<PerfilChat[]> {
+    return Promise.all(
+      perfis.map(async ({ perfil, usuarioId }) => {
+        if (!this.storage || usuarioId === null) return perfil;
         return {
           ...perfil,
-          fotoUrl: await fotoPerfilOpcional(this.storage, usuario.id),
+          fotoUrl: await fotoPerfilOpcional(this.storage, usuarioId),
         };
       }),
     );
@@ -599,9 +648,13 @@ export class ChatService {
   }
 
   async buscarParticipantes(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (_m, c) =>
-      this.perfis(c),
+    const perfis = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => this.perfis(c, manager),
     );
+    return this.fotosDosPerfis(perfis);
   }
 
   async criarParaVinculo(
