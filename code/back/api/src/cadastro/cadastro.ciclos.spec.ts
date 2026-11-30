@@ -5,7 +5,10 @@ import {
 } from '../../test/helpers/repositorio-memoria.js';
 import type { AuthService } from '../auth/auth.service.js';
 import { CoordenacaoService } from '../coordenacao/coordenacao.service.js';
-import { ParticipacaoEntity, type RespostasCadastro } from '../participacoes/entities/participacao.entity.js';
+import {
+  ParticipacaoEntity,
+  type RespostasCadastro,
+} from '../participacoes/entities/participacao.entity.js';
 import { ParticipacoesService } from '../participacoes/participacoes.service.js';
 import { conferirTudo } from '../../test/helpers/conferencia-academica.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
@@ -76,6 +79,7 @@ describe('Cadastro × ciclos, requisitos e transição', () => {
       null as never,
       null as never,
       repoParticipacoes,
+      null as never,
     );
     for (const codigo of ['2025/2', '2026/2', '2027/1', '2027/2']) {
       await programasService.criarNovoCiclo(codigo, cronograma);

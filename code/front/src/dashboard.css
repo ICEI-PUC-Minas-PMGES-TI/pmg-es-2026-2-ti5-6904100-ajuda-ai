@@ -298,7 +298,8 @@
 
 .dash-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* F10: seis indicadores (3 × 2). */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 .kpi-card {
@@ -328,6 +329,24 @@
 .kpi-card.purple .kpi-icon { background: #efe8ff; color: var(--purple); }
 .kpi-card.green .kpi-icon { background: #e7f8f1; color: var(--green); }
 .kpi-card.blue .kpi-icon { background: #e8f1ff; color: #3b6ded; }
+.kpi-card.pink .kpi-icon { background: #fde8f0; color: #c2416f; }
+.kpi-card.amber .kpi-icon { background: #fff4d6; color: #9a6b00; }
+.dash-etapa-atual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.86rem;
+  color: var(--muted, #5d5a72);
+}
+.dash-empty-program {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  color: var(--purple);
+}
+.dash-empty-program h2 { margin: 0 0 4px; font-size: 1rem; color: inherit; }
+.dash-empty-program p { margin: 0; color: var(--muted, #5d5a72); }
 .kpi-copy { min-width: 0; display: grid; gap: 1px; }
 .kpi-title {
   display: block;

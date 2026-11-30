@@ -85,6 +85,13 @@ import { XpService } from './xp/xp.service.js';
     QaGamificacaoGuard,
     RegrasXpService,
   ],
-  exports: [ConquistasService, MissoesService, RegrasXpService],
+  // O feed confere as conquistas de publicação e comentário (F32); o painel
+  // da coordenação conta os resgates aguardando entrega (F10).
+  exports: [
+    ConquistasService,
+    MissoesService,
+    RegrasXpService,
+    ResgatesAdminService,
+  ],
 })
 export class GamificacaoModule {}

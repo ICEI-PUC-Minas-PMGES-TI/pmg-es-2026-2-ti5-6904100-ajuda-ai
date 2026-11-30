@@ -300,6 +300,16 @@ describe.skipIf(!URL_TESTE)(
         expect(pendentes.contagem.aguardando_entrega).toBeGreaterThanOrEqual(1);
 
         expect(ids(await listar('?programa=2026%2F2'))).toEqual([resgateId]);
+        // Painel da coordenação (F10): mesma contagem da fila do programa.
+        const doPrograma = await listar(
+          '?programa=2026%2F2&situacao=aguardando_entrega',
+        );
+        await expect(
+          app.get(ResgatesAdminService).contarAguardandoEntrega('2026/2'),
+        ).resolves.toBe(doPrograma.contagem.aguardando_entrega);
+        await expect(
+          app.get(ResgatesAdminService).contarAguardandoEntrega('1999/1'),
+        ).resolves.toBe(0);
         expect(ids(await listar('?situacao=entregue'))).not.toContain(
           resgateId,
         );

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
@@ -51,6 +52,20 @@ export function consultaResgates({ situacao = '', programa = '', busca = '', cur
     limite: PAGINA_RESGATES,
     cursor: cursor || undefined,
   };
+}
+
+/**
+ * Filtros com que a fila abre. O menu da coordenação sempre leva `?programa=`
+ * do seletor, e a fila continua abrindo com todos os programas, como antes.
+ * Só o atalho do painel (F10), que manda também `?situacao=`, abre a fila
+ * filtrada pelo programa: assim a lista bate com a quantidade do painel.
+ */
+export function filtrosIniciaisResgates(params) {
+  const situacao = params?.get?.('situacao');
+  if (situacao == null || !Object.hasOwn(ROTULO_SITUACAO, situacao)) {
+    return { situacao: 'aguardando_entrega', programa: '' };
+  }
+  return { situacao, programa: params.get('programa') || '' };
 }
 
 /** Contagem depois de um desfecho local (aguardando → entregue/cancelado). */
@@ -204,8 +219,10 @@ export default function ResgatesPage() {
   /** `{ itens, proximoCursor, contagem }` da consulta atual; `null` carregando. */
   const [pagina, setPagina] = useState(null);
   const [programas, setProgramas] = useState([]);
-  const [programa, setPrograma] = useState('');
-  const [situacao, setSituacao] = useState('aguardando_entrega');
+  const [params] = useSearchParams();
+  const [iniciais] = useState(() => filtrosIniciaisResgates(params));
+  const [programa, setPrograma] = useState(iniciais.programa);
+  const [situacao, setSituacao] = useState(iniciais.situacao);
   const [busca, setBusca] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
   const [erro, setErro] = useState('');

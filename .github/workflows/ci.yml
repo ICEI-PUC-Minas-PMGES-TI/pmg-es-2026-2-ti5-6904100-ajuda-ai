@@ -59,12 +59,47 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Lint
         run: npm run lint
+      - name: Tipos (código e testes)
+        # O build ignora *.spec.ts; esta checagem pega construtores e mocks
+        # desatualizados nos testes.
+        run: npx tsc --noEmit -p tsconfig.json
       - name: Testes (unitários; os de integração com banco ficam pulados sem DB)
         run: npm test
       - name: Build
         run: npm run build
       - name: Imagem Docker (só build, sem publicar)
         run: docker build --build-arg APP_VERSION=${{ github.sha }} -t ajudaai-api:ci .
+
+  api-integracao:
+    # Testes contra PostgreSQL real (PostGIS, mesma imagem do docker-compose).
+    # Cada teste cria e apaga o próprio banco temporário.
+    needs: mudancas
+    if: needs.mudancas.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: code/back/api } }
+    services:
+      postgres:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: ajudaai
+          POSTGRES_PASSWORD: ajudaai
+          POSTGRES_DB: ajudaai
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ajudaai -d ajudaai"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      MAPA_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: code/back/api/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Resgates e XP (F26/F29) e contagem do painel (F10)
+        run: npx vitest run test/resgates-xp.integration.spec.ts
 
   web:
     needs: mudancas
