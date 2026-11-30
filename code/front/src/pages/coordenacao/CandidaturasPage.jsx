@@ -75,14 +75,33 @@ function deduplicarPorId(lista) {
   return [...mapa.values()];
 }
 
+/** Filtro equivalente na outra aba (os nomes diferem entre os públicos). */
+const FILTRO_EQUIVALENTE = {
+  apadrinhado: {
+    pendente: 'pendente',
+    em_analise: 'pendente',
+    aguardando: 'pendente',
+    aprovadas: 'aprovado',
+    nao_aprovado: 'rejeitado',
+    sem_vinculo: 'sem_vinculo',
+  },
+  padrinho: {
+    pendente: 'aguardando',
+    aprovado: 'aprovadas',
+    rejeitado: 'nao_aprovado',
+    sem_vinculo: 'sem_vinculo',
+  },
+};
+
 /**
- * Status ao trocar de aba: o filtro atual se mantém se a outra aba também o
- * tem (ex.: "Sem vínculo"). Senão, Apadrinhados abre na fila de matching
- * (costuma ter trabalho) e Padrinhos em "Todas".
+ * Status ao trocar de aba: o filtro atual vira o equivalente da outra aba
+ * (Aguardando decisão ↔ Aguardando aprovação, Aprovadas ↔ Aprovados,
+ * Rejeitadas ↔ Rejeitados, Sem vínculo ↔ Sem vínculo). Sem equivalente,
+ * Apadrinhados abre na fila de matching e Padrinhos em "Todas".
  */
 export function statusAoTrocarPublico(novo, statusAtual) {
-  const filtros = novo === 'apadrinhado' ? FILTROS_APADRINHADO : FILTROS_PADRINHO;
-  if (statusAtual && filtros.some((f) => f.valor === statusAtual)) return statusAtual;
+  const equivalente = FILTRO_EQUIVALENTE[novo]?.[statusAtual];
+  if (equivalente) return equivalente;
   return novo === 'apadrinhado' ? 'sem_vinculo' : '';
 }
 

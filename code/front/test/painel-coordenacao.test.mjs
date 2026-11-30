@@ -51,16 +51,29 @@ test('painel: "sem vínculo" abre Candidaturas na aba Padrinhos, filtro Sem vín
   assert.equal(candidaturas.resolverPublico(p('')), 'padrinho');
 });
 
-test('candidaturas: trocar de aba mantém o filtro "Sem vínculo"', () => {
+test('candidaturas: trocar de aba mantém o filtro (equivalente na outra aba)', () => {
   assert.equal(candidaturas.statusAoTrocarPublico('apadrinhado', 'sem_vinculo'), 'sem_vinculo');
   assert.equal(candidaturas.statusAoTrocarPublico('padrinho', 'sem_vinculo'), 'sem_vinculo');
   // E a aba nova continua resolvendo para ela mesma com esse filtro.
   const url = (publico) => new URLSearchParams({ publico, status: 'sem_vinculo' });
   assert.equal(candidaturas.resolverPublico(url('padrinho')), 'padrinho');
   assert.equal(candidaturas.resolverPublico(url('apadrinhado')), 'apadrinhado');
-  // Filtro que a outra aba não tem: padrão da aba.
-  assert.equal(candidaturas.statusAoTrocarPublico('apadrinhado', 'aguardando'), 'sem_vinculo');
-  assert.equal(candidaturas.statusAoTrocarPublico('padrinho', 'rejeitado'), '');
+  // Cards do painel: em análise, aprovados e não aprovados.
+  const ida = (s) => candidaturas.statusAoTrocarPublico('apadrinhado', s);
+  const volta = (s) => candidaturas.statusAoTrocarPublico('padrinho', s);
+  assert.equal(ida('aguardando'), 'pendente');
+  assert.equal(ida('pendente'), 'pendente');
+  assert.equal(ida('em_analise'), 'pendente');
+  assert.equal(ida('aprovadas'), 'aprovado');
+  assert.equal(ida('nao_aprovado'), 'rejeitado');
+  assert.equal(volta('pendente'), 'aguardando');
+  assert.equal(volta('aprovado'), 'aprovadas');
+  assert.equal(volta('rejeitado'), 'nao_aprovado');
+  // Ida e volta devolve o mesmo filtro.
+  for (const s of ['aguardando', 'aprovadas', 'nao_aprovado', 'sem_vinculo']) assert.equal(volta(ida(s)), s);
+  // Sem equivalente ("Todas"): padrão da aba.
+  assert.equal(ida(''), 'sem_vinculo');
+  assert.equal(volta(''), '');
 });
 
 test('painel: indicador que o servidor não mandou não vira card (sem número fictício)', () => {
