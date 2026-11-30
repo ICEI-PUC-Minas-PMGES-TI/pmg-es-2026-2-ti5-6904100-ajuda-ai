@@ -9,6 +9,7 @@ import {
 import { ModuleRef } from '@nestjs/core';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { cicloDaData } from '../gamificacao/economia.js';
 import { validarPreferenciaGenero } from './preferencia-genero.js';
 import { parAtualValido, registroPrincipalDos } from './vinculos-atuais.js';
 import { notificacaoCandidatura } from '../notificacoes/notificacoes.js';
@@ -181,10 +182,12 @@ export class ParticipacoesService {
     }
   }
 
+  /**
+   * Semestre no fuso do campus, não no do servidor: com a API em UTC, 31/12
+   * às 22h em Belo Horizonte já seria 2027/1.
+   */
   static programaAtual(referencia = new Date()): string {
-    const ano = referencia.getFullYear();
-    const semestre = referencia.getMonth() < 6 ? 1 : 2;
-    return `${ano}/${semestre}`;
+    return cicloDaData(referencia);
   }
 
   /** Situação consolidada do aluno a partir dos registros de um ciclo. */
@@ -716,9 +719,7 @@ export class ParticipacoesService {
   }
 
   /** Relações canônicas F11/F12 com a mesma elegibilidade das permissões. */
-  async listarVinculados(
-    registro: ParticipacaoEntity,
-  ): Promise<
+  async listarVinculados(registro: ParticipacaoEntity): Promise<
     Array<{
       participacao: ParticipacaoEntity;
       vinculoId: number;

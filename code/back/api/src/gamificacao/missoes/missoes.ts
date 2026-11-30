@@ -42,6 +42,7 @@ export const REQUISITOS_MISSAO = [
   'FEED_CURTIDAS',
   'CHAT_MENSAGENS',
   'CODIGO',
+  'ENCONTRO',
 ] as const;
 export type RequisitoMissao = (typeof REQUISITOS_MISSAO)[number];
 
@@ -51,12 +52,14 @@ export const REQUISITOS_CONTADOS: readonly RequisitoMissao[] = [
   'FEED_COMENTARIOS',
   'FEED_CURTIDAS',
   'CHAT_MENSAGENS',
+  'ENCONTRO',
 ];
 
 export const QUANTIDADE_MISSAO_MAX = 20;
 export const COMENTARIO_MISSAO_MIN = 10;
 export const PUBLICACAO_MISSAO_MIN = 10;
 export const MENSAGEM_MISSAO_MIN = 10;
+export const TRAVA_CATALOGO_MISSOES = 73_013;
 export const CHECKIN_ANTECEDENCIA_MIN = 30;
 export const RAIO_EVENTO_METROS = 60;
 export const CODIGO_MISSAO = /^[A-Z0-9-]{4,20}$/;
@@ -69,8 +72,12 @@ export function normalizarCodigo(codigo: string): string {
   return codigo.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 }
 
-export function sqlMissaoVisivel(m: string): string {
-  return `${m}."ativa" AND ${m}."requisito" IS NOT NULL AND (${m}."inicio" IS NULL OR ${m}."inicio" <= now()) AND (${m}."fim" IS NULL OR ${m}."fim" > now())`;
+export function sqlMissaoVisivel(m: string, instante = 'now()'): string {
+  return (
+    `${m}."ativa" AND ${m}."requisito" IS NOT NULL ` +
+    `AND (${m}."inicio" IS NULL OR ${m}."inicio" <= ${instante}) ` +
+    `AND (${m}."fim" IS NULL OR ${m}."fim" > ${instante})`
+  );
 }
 
 const mp = `"${SCHEMA_MAPA}"`;

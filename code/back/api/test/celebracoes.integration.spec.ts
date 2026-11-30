@@ -33,6 +33,7 @@ import { PucStopsAdminController } from '../src/gamificacao/pucstops/pucstops-ad
 import { PucStopsAdminService } from '../src/gamificacao/pucstops/pucstops-admin.service.js';
 import { PucStopsController } from '../src/gamificacao/pucstops/pucstops.controller.js';
 import { PucStopsService } from '../src/gamificacao/pucstops/pucstops.service.js';
+import { RegrasXpService } from '../src/gamificacao/regras-xp/regras-xp.service.js';
 import { XpController } from '../src/gamificacao/xp/xp.controller.js';
 import { XpService } from '../src/gamificacao/xp/xp.service.js';
 import { importarSnapshot } from '../src/mapa/importacao/importar-snapshot.js';
@@ -45,6 +46,9 @@ import { PucStopsEXpGlobal1792279161187 } from '../src/migrations/1792279161187-
 import { GamificacaoNiveisMoedasCiclos1794000000000 } from '../src/migrations/1794000000000-GamificacaoNiveisMoedasCiclos.js';
 import { CelebracoesNivel1795500000000 } from '../src/migrations/1795500000000-CelebracoesNivel.js';
 import { ReivindicacaoCelebracoesNivel1795600000000 } from '../src/migrations/1795600000000-ReivindicacaoCelebracoesNivel.js';
+import { RegrasXp1796500000000 } from '../src/migrations/1796500000000-RegrasXp.js';
+import { RegrasXpPorPrograma1797000000000 } from '../src/migrations/1797000000000-RegrasXpPorPrograma.js';
+import { CombinacaoXpDaVisita1797500000000 } from '../src/migrations/1797500000000-CombinacaoXpDaVisita.js';
 
 const URL_TESTE = process.env.MAPA_TEST_DB_URL;
 const SEGREDO = 'segredo-de-teste-celebracoes';
@@ -56,6 +60,9 @@ const MIGRATIONS_ATE_HOJE: Array<new () => MigrationInterface> = [
   CriaTabelasMapa1792263378657,
   PucStopsEXpGlobal1792279161187,
   GamificacaoNiveisMoedasCiclos1794000000000,
+  RegrasXp1796500000000,
+  RegrasXpPorPrograma1797000000000,
+  CombinacaoXpDaVisita1797500000000,
 ];
 const mapa = validarSnapshot(
   JSON.parse(
@@ -246,6 +253,7 @@ describe.skipIf(!URL_TESTE)('Celebração de nível com PostgreSQL real', () => 
       controllers: [PucStopsController, XpController, PucStopsAdminController],
       providers: [
         PucStopsService,
+        RegrasXpService,
         PucStopsAdminService,
         XpService,
         JwtAuthGuard,
@@ -258,7 +266,7 @@ describe.skipIf(!URL_TESTE)('Celebração de nível com PostgreSQL real', () => 
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }),
     );
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     jwt = modulo.get(JwtService);
 
     for (const [nome, predio, xp] of [

@@ -27,6 +27,8 @@ import { QaGamificacaoGuard } from './qa/qa-gamificacao.guard.js';
 import { QaGamificacaoService } from './qa/qa-gamificacao.service.js';
 import { RecompensasAdminController } from './recompensas/recompensas-admin.controller.js';
 import { RecompensasAdminService } from './recompensas/recompensas-admin.service.js';
+import { RegrasXpController } from './regras-xp/regras-xp.controller.js';
+import { RegrasXpService } from './regras-xp/regras-xp.service.js';
 import { ResgatesAdminController } from './resgates/resgates-admin.controller.js';
 import { ResgatesAdminService } from './resgates/resgates-admin.service.js';
 import { XpAdminController } from './xp/xp-admin.controller.js';
@@ -64,6 +66,7 @@ import { XpService } from './xp/xp.service.js';
     ConquistasController,
     ConquistasAdminController,
     QaGamificacaoController,
+    RegrasXpController,
   ],
   providers: [
     PucStopsService,
@@ -80,8 +83,8 @@ import { XpService } from './xp/xp.service.js';
     ConquistasAdminService,
     QaGamificacaoService,
     QaGamificacaoGuard,
+    RegrasXpService,
   ],
-  // O feed confere as conquistas de publicação e comentário (F32).
-  exports: [ConquistasService],
+  exports: [ConquistasService, MissoesService, RegrasXpService],
 })
 export class GamificacaoModule {}
