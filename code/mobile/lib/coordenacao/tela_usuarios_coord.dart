@@ -150,7 +150,7 @@ class _TelaUsuariosCoordState extends State<TelaUsuariosCoord> {
     var situacao = _situacao;
     final situacoes = {
       ..._itens.map((i) => '${i['situacao']}'),
-      if (_situacao != null) _situacao!,
+      ?_situacao,
     }.toList();
     final resultado = await showModalBottomSheet<(String?, String?)>(
       context: context,
