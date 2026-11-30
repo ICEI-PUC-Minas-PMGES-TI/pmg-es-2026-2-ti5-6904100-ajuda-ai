@@ -8,7 +8,7 @@ import {
   mesclarMensagens,
   buscarPaginasChat,
   tituloConversa,
-  identidadeArquivoChat,
+  mesmosBytesImagemChat,
   novoIdClienteChat,
 } from "../src/pages/aluno/chatDados.js";
 
@@ -52,13 +52,22 @@ test("lista distingue grupo, privado, não lidas e histórico", () => {
   assert.equal(tituloConversa(chats[1]), "Ana");
 });
 
-test("identidade da imagem usa nome, tamanho e data de modificação", () => {
-  const arquivo = { name: "foto.png", size: 128_000, lastModified: 123 };
-  assert.equal(identidadeArquivoChat(arquivo), identidadeArquivoChat(arquivo));
-  assert.notEqual(
-    identidadeArquivoChat(arquivo),
-    identidadeArquivoChat({ ...arquivo, lastModified: 124 }),
+test("reenvio de imagem compara bytes independentemente dos metadados", async () => {
+  const arquivo = (nome, bytes) =>
+    new File([new Uint8Array(bytes)], nome, { type: "image/png", lastModified: 123 });
+  const original = arquivo("foto.png", [1, 2]);
+  const diferente = arquivo("foto.png", [1, 3]);
+  const renomeada = arquivo("outra.png", [1, 2]);
+  const [bytesOriginais, bytesDiferentes, bytesRenomeados] = await Promise.all(
+    [original, diferente, renomeada].map(async (imagem) =>
+      new Uint8Array(await imagem.arrayBuffer()),
+    ),
   );
+
+  assert.equal(original.size, diferente.size);
+  assert.equal(mesmosBytesImagemChat(bytesOriginais, bytesDiferentes), false);
+  assert.equal(mesmosBytesImagemChat(bytesOriginais, bytesRenomeados), true);
+  assert.equal(mesmosBytesImagemChat(undefined, bytesOriginais), false);
 });
 
 test("imagem removida mostra erro local sem ação para bloquear a conversa", () => {

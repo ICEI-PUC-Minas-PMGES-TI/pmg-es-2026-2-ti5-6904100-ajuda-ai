@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 import { IsNull } from 'typeorm';
 import {
   ChatEntity,
   ChatEventOutboxEntity,
+  ChatImagemUploadEntity,
+  MensagemChatEntity,
 } from '../src/chat/entities/chat.entity.js';
 import { ChatEventsService } from '../src/chat/chat-events.service.js';
+import { ChatService } from '../src/chat/chat.service.js';
 import {
   bancoMatchingIsolado,
   semearCenarioMatching,
@@ -67,6 +71,134 @@ describe.skipIf(
     expect(
       (await outbox.find()).every((evento) => evento.criadoEm > antigo),
     ).toBe(true);
+  }, 30_000);
+
+  it('permite que outra instância publique enquanto o primeiro evento aguarda confirmação', async () => {
+    banco = await bancoMatchingIsolado();
+    const c = await semearCenarioMatching(banco.dados);
+    await c.operacoes.vincular(c.a[0].id, c.p[0].id, 'coord@teste.local');
+    await banco.outra.initialize();
+    const outbox = banco.dados.getRepository(ChatEventOutboxEntity);
+    const pendentes = () => outbox.count({ where: { publicadoEm: IsNull() } });
+    const antes = await pendentes();
+    expect(antes).toBeGreaterThan(1);
+
+    let publicar!: () => void;
+    let confirmar!: () => void;
+    const aguardandoConfirmacao = new Promise<void>((resolve) => {
+      publicar = resolve;
+    });
+    const confirmado = new Promise<void>((resolve) => {
+      confirmar = resolve;
+    });
+    const publicador = (
+      dados: typeof banco.dados,
+      publish: () => Promise<void>,
+    ) => {
+      const service = new ChatEventsService(new ConfigService({}), dados);
+      // Mantém a confirmação sob controle do teste, usando locks reais do PostgreSQL.
+      Object.assign(service, {
+        pronto: true,
+        conexao: { isConnected: () => true, close: async () => {} },
+        canal: { publish },
+      });
+      eventos.push(service);
+      return service;
+    };
+    const primeiro = publicador(banco.dados, async () => {
+      publicar();
+      await confirmado;
+    });
+    const segundo = publicador(banco.outra, async () => {});
+    const primeiraEntrega = primeiro.despachar();
+    try {
+      await Promise.race([
+        aguardandoConfirmacao,
+        primeiraEntrega.then(() => {
+          throw new Error('O primeiro publicador não iniciou a entrega.');
+        }),
+      ]);
+      await segundo.despachar();
+      expect(await pendentes()).toBe(1);
+    } finally {
+      confirmar();
+      await primeiraEntrega;
+    }
+    expect(await pendentes()).toBe(0);
+  }, 30_000);
+
+  it('duas reservas de upload simultâneas confirmam a mesma mensagem', async () => {
+    banco = await bancoMatchingIsolado();
+    const c = await semearCenarioMatching(banco.dados);
+    const vinculo = (
+      await c.operacoes.vincular(c.a[0].id, c.p[0].id, 'coord@teste.local')
+    ).vinculo;
+    const chat = await banco.dados
+      .getRepository(ChatEntity)
+      .findOneByOrFail({ matchingVinculoId: vinculo.id });
+    const blobs = new Set<string>();
+    const service = new ChatService(banco.dados, {
+      enviar: async (container, blobName) => {
+        if (blobs.has(blobName)) throw new ConflictException('Blob existente');
+        blobs.add(blobName);
+        return {
+          container,
+          blobName,
+          chave: `${container}/${blobName}`,
+          url: null,
+        };
+      },
+      existe: async (_container, blobName) => blobs.has(blobName),
+      sasLeitura: (container, blobName) => ({
+        container,
+        blobName,
+        chave: `${container}/${blobName}`,
+        url: `https://storage.test/${container}/${blobName}`,
+        expiraEm: new Date(),
+      }),
+    });
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const clientId = randomUUID();
+    const tabela = `"${banco.schema}"."chat_imagens_uploads"`;
+    const trava = banco.dados.createQueryRunner();
+    await trava.startTransaction();
+    // Permite SELECT e segura as duas escritas até ambas chegarem à tabela.
+    await trava.query(`LOCK TABLE ${tabela} IN SHARE MODE`);
+    const enviarImagem = () =>
+      service.enviarImagem(chat.id, c.a[0].usuarioId, imagem, clientId);
+    const tentativas = Promise.allSettled([enviarImagem(), enviarImagem()]);
+    let esperando = 0;
+    try {
+      for (let i = 0; i < 200 && esperando !== 2; i++) {
+        const [{ total }] = (await banco.dados.query(
+          `SELECT count(*)::int AS total FROM pg_locks
+           WHERE relation = $1::regclass AND mode = 'RowExclusiveLock' AND NOT granted`,
+          [tabela],
+        )) as Array<{ total: number }>;
+        esperando = total;
+        if (esperando !== 2)
+          await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    } finally {
+      await trava.rollbackTransaction();
+      await trava.release();
+    }
+    const resultados = await tentativas;
+    expect(esperando).toBe(2);
+    const mensagens = await banco.dados
+      .getRepository(MensagemChatEntity)
+      .findBy({ chatId: chat.id, clientId });
+    expect(mensagens).toHaveLength(1);
+    expect(resultados).toEqual(
+      Array.from({ length: 2 }, () => ({
+        status: 'fulfilled',
+        value: expect.objectContaining({ id: mensagens[0].id, clientId }),
+      })),
+    );
+    expect(blobs.size).toBe(1);
+    expect(await banco.dados.getRepository(ChatImagemUploadEntity).count()).toBe(
+      0,
+    );
   }, 30_000);
 
   it.skipIf(!brokerUrl)(

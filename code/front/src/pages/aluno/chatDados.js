@@ -17,8 +17,11 @@ export function novoIdClienteChat(cripto = globalThis.crypto) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function identidadeArquivoChat(arquivo) {
-  return JSON.stringify([arquivo.name, arquivo.size, arquivo.lastModified]);
+export function mesmosBytesImagemChat(anteriores, atuais) {
+  return (
+    anteriores?.length === atuais.length &&
+    atuais.every((byte, indice) => byte === anteriores[indice])
+  );
 }
 
 export function mesclarMensagens(atuais, novas) {

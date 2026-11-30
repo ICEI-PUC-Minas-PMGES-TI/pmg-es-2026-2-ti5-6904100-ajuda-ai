@@ -890,10 +890,9 @@ export class ChatService {
 
     const nome = preparacao.nome;
     const chave = `chat/${nome}`;
-    await this.dados.transaction(async (manager) => {
-      const reservas = manager.getRepository(ChatImagemUploadEntity);
-      await reservas.save(reservas.create({ imagemChave: chave }));
-    });
+    await this.dados
+      .getRepository(ChatImagemUploadEntity)
+      .upsert({ imagemChave: chave, atualizadoEm: new Date() }, ['imagemChave']);
     let renovando = false;
     const renovarReserva = setInterval(() => {
       if (renovando) return;

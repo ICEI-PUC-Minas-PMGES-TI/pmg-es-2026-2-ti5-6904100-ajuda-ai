@@ -207,6 +207,7 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
           .createQueryBuilder('evento')
           .where('evento.publicado_em IS NULL')
           .orderBy('evento.criado_em', 'ASC')
+          .take(1)
           .setLock('pessimistic_write')
           .setOnLocked('skip_locked')
           .getOne();

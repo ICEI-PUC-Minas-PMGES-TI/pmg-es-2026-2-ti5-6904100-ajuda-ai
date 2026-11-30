@@ -7,7 +7,7 @@ import {
   alvoConversa,
   mesclarMensagens,
   buscarPaginasChat,
-  identidadeArquivoChat,
+  mesmosBytesImagemChat,
   novoIdClienteChat,
   tituloConversa,
   horarioMensagem,
@@ -449,13 +449,13 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     setEnviando(true);
     setErro("");
     try {
-      const identidade = identidadeArquivoChat(arquivo);
+      const bytes = new Uint8Array(await arquivo.arrayBuffer());
+      if (!acessoVigente(versao)) return;
       const tentativa = idempotenciaImagem.current;
-      const clientId =
-        tentativa?.identidade === identidade
-          ? tentativa.clientId
-          : novoIdClienteChat();
-      idempotenciaImagem.current = { identidade, clientId };
+      const clientId = mesmosBytesImagemChat(tentativa?.bytes, bytes)
+        ? tentativa.clientId
+        : novoIdClienteChat();
+      idempotenciaImagem.current = { bytes, clientId };
       const mensagem = await api.enviarImagemChat(
         chat.id,
         arquivo,
@@ -469,7 +469,11 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       await carregar();
       onAtualizarLista();
     } catch (error) {
-      if (acessoVigente(versao)) bloquear(error);
+      if (acessoVigente(versao)) {
+        if ([400, 409, 410].includes(error.status))
+          idempotenciaImagem.current = null;
+        bloquear(error);
+      }
     } finally {
       envioRef.current = false;
       if (vivo.current) setEnviando(false);
