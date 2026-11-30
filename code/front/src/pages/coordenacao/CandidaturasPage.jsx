@@ -24,7 +24,6 @@ const FILTROS_PADRINHO = [
   { valor: 'nao_aprovado', rotulo: 'Rejeitadas' },
 ];
 
-
 /** Filtros do público apadrinhado: aprovação de cadastro + matching. */
 const FILTROS_APADRINHADO = [
   { valor: 'pendente', rotulo: 'Aguardando aprovação' },
@@ -168,7 +167,7 @@ export default function CandidaturasPage() {
         const lista = status === 'sem_vinculo'
           ? await api.candidaturas(programa || undefined, status, { papel: 'padrinho' })
           : status
-          ? await api.candidaturas(programa || undefined, status)
+            ? await api.candidaturas(programa || undefined, status)
           : deduplicarPorId((await Promise.all([
               api.candidaturas(programa || undefined),
               api.candidaturas(programa || undefined, 'aprovadas'),

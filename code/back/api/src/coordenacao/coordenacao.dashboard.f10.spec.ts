@@ -7,6 +7,7 @@ import type {
 import type { ParticipacoesService } from '../participacoes/participacoes.service.js';
 import type { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import type { ProgramasService } from '../programas/programas.service.js';
+import { CadastroService } from '../cadastro/cadastro.service.js';
 import { CoordenacaoService } from './coordenacao.service.js';
 
 /**
@@ -76,6 +77,10 @@ function montar(
       papel ? registros.filter((r) => r.papel === papel) : registros,
     ),
     temVinculoValido: vi.fn(async (r: ParticipacaoEntity) => comVinculo.has(r)),
+    idsComVinculoValido: vi.fn(
+      async (rs: ParticipacaoEntity[]) =>
+        new Set(rs.filter((r) => comVinculo.has(r)).map((r) => r.id)),
+    ),
   } as unknown as ParticipacoesService;
   return new CoordenacaoService(
     programas,
@@ -87,7 +92,7 @@ function montar(
     {} as never,
     {} as never,
     {} as never,
-    opcoes.resgates,
+    opcoes.resgates ?? resgatesCom(0),
   );
 }
 
@@ -196,15 +201,42 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     );
   });
 
-  it('sem a lojinha (ou se a consulta falhar), a pendência fica null e não vira ponto de atenção', async () => {
-    for (const resgates of [undefined, resgatesCom(new Error('sem schema'))]) {
-      const service = montar(todos, { comVinculo, resgates });
-      const dados = (await service.obterDashboard('2026/2')) as any;
-      expect(dados.pendencias.resgatesAguardandoEntrega).toBeNull();
-      expect(
-        dados.pontosAtencao.some((p: { id: string }) => p.id === 'resgates'),
-      ).toBe(false);
-    }
+  it('se a contagem de resgates falhar, a pendência fica null e não vira ponto de atenção', async () => {
+    const service = montar(todos, {
+      comVinculo,
+      resgates: resgatesCom(new Error('sem schema')),
+    });
+    const dados = (await service.obterDashboard('2026/2')) as any;
+    expect(dados.pendencias.resgatesAguardandoEntrega).toBeNull();
+    expect(
+      dados.pontosAtencao.some((p: { id: string }) => p.id === 'resgates'),
+    ).toBe(false);
+  });
+
+  it('falha da contagem de resgates avisa uma vez, não a cada carga do painel', async () => {
+    const service = montar(todos, {
+      comVinculo,
+      resgates: resgatesCom(
+        new Error('relation "resgate_desfechos" does not exist'),
+      ),
+    });
+    const logger = (service as any).logger;
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const debug = vi.spyOn(logger, 'debug').mockImplementation(() => undefined);
+    for (let i = 0; i < 3; i++) await service.obterDashboard('2026/2');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledTimes(2);
+  });
+
+  it('consulta os vínculos em lote: uma chamada por carga, nenhuma por pessoa', async () => {
+    const service = montar(todos, { comVinculo, resgates: resgatesCom(0) });
+    const participacoes = (service as any).participacoesService;
+    await service.obterDashboard('2026/2');
+    expect(participacoes.idsComVinculoValido).toHaveBeenCalledTimes(1);
+    expect(participacoes.temVinculoValido).not.toHaveBeenCalled();
+    await service.listarCandidaturas('2026/2', 'sem_vinculo', 'padrinho');
+    await service.listarCandidaturas('2026/2', 'sem_vinculo');
+    expect(participacoes.temVinculoValido).not.toHaveBeenCalled();
   });
 
   it('durante as inscrições não aponta padrinhos sem vínculo (matching ainda não começou)', async () => {
@@ -279,7 +311,7 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     ).toBeLessThanOrEqual(dados.indicadores.padrinhosAprovados.valor);
   });
 
-  it('"Apadrinhados aprovados" usa a regra da lista Apadrinhados › Aprovados (cadastro aprovado)', async () => {
+  it('"Apadrinhados aprovados" usa a mesma função da lista Apadrinhados › Aprovados', async () => {
     const apadrinhadoRejeitado = registro(
       'apadrinhado',
       'nao_aprovado',
@@ -293,5 +325,22 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     const dados = (await service.obterDashboard('2026/2')) as any;
     // hugo, iara (em andamento) e joao (concluído); fora: kaio, nina, otto.
     expect(dados.indicadores.apadrinhadosAprovados.valor).toBe(3);
+    // Para qualquer status, o card conta exatamente quem a lista mostra.
+    const status = [
+      'pendente',
+      'em_analise',
+      'aprovado',
+      'em_andamento',
+      'concluido',
+      'nao_aprovado',
+    ] as const;
+    for (const st of status) {
+      const unico = registro('apadrinhado', st, `x-${st}`);
+      const s = montar([unico], { resgates: resgatesCom(0) });
+      const d = (await s.obterDashboard('2026/2')) as any;
+      const naLista =
+        CadastroService.statusDoCiclo(unico) === 'aprovado' ? 1 : 0;
+      expect(d.indicadores.apadrinhadosAprovados.valor).toBe(naLista);
+    }
   });
 });

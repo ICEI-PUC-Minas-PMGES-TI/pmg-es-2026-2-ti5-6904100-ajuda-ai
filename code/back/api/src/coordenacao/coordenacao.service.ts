@@ -4,7 +4,6 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
-  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -31,10 +30,10 @@ import {
 } from '../formularios/respostas-formulario.js';
 import { CadastroService } from '../cadastro/cadastro.service.js';
 import { seedDemoHabilitado } from '../config/seguranca.js';
+import { ResgatesAdminService } from '../gamificacao/resgates/resgates-admin.service.js';
 import { CriterioCatalogoService } from '../matching/criterio-catalogo.service.js';
 import { MatchingService } from '../matching/matching.service.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
-import { ResgatesAdminService } from '../gamificacao/resgates/resgates-admin.service.js';
 import type { EntradaVerificacao } from '../participacoes/verificacao-academica.js';
 /** "Situação da análise" na listagem: conferência acadêmica registrada ou não. */
 const FILTROS_CONFERENCIA = [
@@ -46,6 +45,8 @@ const FILTROS_CONFERENCIA = [
 @Injectable()
 export class CoordenacaoService implements OnModuleInit {
   private readonly logger = new Logger(CoordenacaoService.name);
+  /** Última falha avisada da contagem de resgates: avisa uma vez, não a cada carga. */
+  private falhaResgatesAvisada: string | null = null;
 
   constructor(
     private readonly programasService: ProgramasService,
@@ -58,8 +59,8 @@ export class CoordenacaoService implements OnModuleInit {
     private readonly criterioCatalogoService: CriterioCatalogoService,
     @InjectRepository(ParticipacaoEntity)
     private readonly participacoes: Repository<ParticipacaoEntity>,
-    /** Lojinha (F29): sem ela, o painel não mostra a pendência de resgates. */
-    @Optional() private readonly resgatesAdmin?: ResgatesAdminService,
+    /** Lojinha (F29): pendência de resgates do painel. */
+    private readonly resgatesAdmin: ResgatesAdminService,
   ) {}
 
   /** Base demo (ciclos, requisitos, participações): só com SEED_DEMO_DATA=true. */
@@ -259,12 +260,12 @@ export class CoordenacaoService implements OnModuleInit {
     const apadrinhados = registros.filter(
       (r) => r.papel === 'apadrinhado' && r.status === 'em_andamento',
     );
-    // Mesma regra de Candidaturas › Apadrinhados › Aprovados (cadastro com
-    // status de ciclo "aprovado"), que é para onde o card leva.
+    // Mesma função da lista Candidaturas › Apadrinhados › Aprovados
+    // (GET /coordenacao/cadastros?status=aprovado), para onde o card leva.
     const apadrinhadosAprovados = registros.filter(
       (r) =>
         r.papel === 'apadrinhado' &&
-        !['pendente', 'em_analise', 'nao_aprovado'].includes(r.status),
+        CadastroService.statusDoCiclo(r) === 'aprovado',
     ).length;
     const cadastrosApadrinhadoPendentes = registros.filter(
       (r) => r.papel === 'apadrinhado' && r.status === 'pendente',
@@ -287,16 +288,15 @@ export class CoordenacaoService implements OnModuleInit {
         r.status === 'em_andamento' ||
         r.status === 'concluido',
     ).length;
-    const ativos: ParticipacaoEntity[] = [];
-    for (const padrinho of padrinhos) {
-      if (await this.participacoesService.temVinculoValido(padrinho))
-        ativos.push(padrinho);
-    }
+    // Vínculos do programa em lote (sem uma consulta por pessoa).
+    const comVinculo =
+      await this.participacoesService.idsComVinculoValido(registros);
+    const ativos = padrinhos.filter((r) => comVinculo.has(r.id));
     const padrinhosComVinculo = ativos.length;
     const gruposFormados = ativos.length;
     const padrinhosSemVinculo = CoordenacaoService.padrinhosSemVinculoDe(
       registros,
-      ativos,
+      comVinculo,
     ).length;
 
     const candidaturasInscritas =
@@ -310,11 +310,7 @@ export class CoordenacaoService implements OnModuleInit {
       .slice(0, 6)
       .map((item) => this.enriquecerCandidatura(item));
 
-    const semVinculoLista: ParticipacaoEntity[] = [];
-    for (const apadrinhado of apadrinhados) {
-      if (!(await this.participacoesService.temVinculoValido(apadrinhado)))
-        semVinculoLista.push(apadrinhado);
-    }
+    const semVinculoLista = apadrinhados.filter((r) => !comVinculo.has(r.id));
     const gruposIncompletos = Math.max(
       0,
       (programa.gruposPrevistos || 0) - gruposFormados,
@@ -523,14 +519,14 @@ export class CoordenacaoService implements OnModuleInit {
    */
   private static padrinhosSemVinculoDe(
     registros: ParticipacaoEntity[],
-    comVinculo: ParticipacaoEntity[],
+    comVinculo: Set<number>,
   ): ParticipacaoEntity[] {
     return registros.filter(
       (r) =>
         (r.papel === 'candidato' && r.status === 'aprovado') ||
         (r.papel === 'padrinho' &&
           r.status === 'em_andamento' &&
-          !comVinculo.includes(r)),
+          !comVinculo.has(r.id)),
     );
   }
 
@@ -538,14 +534,8 @@ export class CoordenacaoService implements OnModuleInit {
     const registros = await this.participacoesService.listarPorPrograma({
       programa,
     });
-    const comVinculo: ParticipacaoEntity[] = [];
-    for (const r of registros) {
-      if (
-        r.papel === 'padrinho' &&
-        (await this.participacoesService.temVinculoValido(r))
-      )
-        comVinculo.push(r);
-    }
+    const comVinculo =
+      await this.participacoesService.idsComVinculoValido(registros);
     return CoordenacaoService.padrinhosSemVinculoDe(registros, comVinculo);
   }
 
@@ -556,15 +546,12 @@ export class CoordenacaoService implements OnModuleInit {
       papel: 'apadrinhado',
     });
     if (filtro === 'sem_vinculo') {
-      const semVinculo: ParticipacaoEntity[] = [];
-      for (const registro of apadrinhados) {
-        if (
-          registro.status === 'em_andamento' &&
-          !(await this.participacoesService.temVinculoValido(registro))
-        )
-          semVinculo.push(registro);
-      }
-      return semVinculo;
+      const emAndamento = apadrinhados.filter(
+        (r) => r.status === 'em_andamento',
+      );
+      const comVinculo =
+        await this.participacoesService.idsComVinculoValido(emAndamento);
+      return emAndamento.filter((r) => !comVinculo.has(r.id));
     }
     if (filtro === 'aguardando')
       return apadrinhados.filter((r) =>
@@ -793,17 +780,25 @@ export class CoordenacaoService implements OnModuleInit {
     return itens.sort((a, b) => b.urgencia - a.urgencia);
   }
 
-  /** `null` = lojinha indisponível (módulo ausente ou consulta falhou). */
+  /**
+   * `null` = contagem indisponível (ex.: banco sem a migration da lojinha).
+   * Avisa uma vez por falha distinta; as cargas seguintes vão para debug.
+   */
   private async contarResgatesAguardando(
     programa: string,
   ): Promise<number | null> {
-    if (!this.resgatesAdmin) return null;
     try {
-      return await this.resgatesAdmin.contarAguardandoEntrega(programa);
+      const total = await this.resgatesAdmin.contarAguardandoEntrega(programa);
+      this.falhaResgatesAvisada = null;
+      return total;
     } catch (error) {
-      this.logger.warn(
-        `Resgates aguardando entrega indisponíveis: ${(error as Error).message}`,
-      );
+      const motivo = (error as Error)?.message ?? String(error);
+      const texto = `Resgates aguardando entrega indisponíveis: ${motivo}`;
+      if (this.falhaResgatesAvisada === motivo) this.logger.debug(texto);
+      else {
+        this.falhaResgatesAvisada = motivo;
+        this.logger.warn(texto);
+      }
       return null;
     }
   }

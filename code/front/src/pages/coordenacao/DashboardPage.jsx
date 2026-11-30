@@ -282,54 +282,54 @@ export default function DashboardPage() {
 
       <section className="dash-mid">
         {!dados.semRegistros && (
-        <article className="dash-card chart-card">
-          <div className="dash-card-head">
-            <div>
-              <h2>{chart.titulo || 'Visão geral das candidaturas'}</h2>
-              <p className="chart-caption">
-                {chart.descricao || 'Candidaturas a padrinho por status'}
-                {typeof chart.total === 'number' ? ` · total ${chart.total}` : ''}
-              </p>
-            </div>
-            <Link
-              className="text-link"
-              to={`/coordenacao/candidaturas?programa=${encodeURIComponent(dados.programa.codigo)}`}
-            >
-              Ver todas
-            </Link>
-          </div>
-          <p className="sr-only">
-            Candidaturas a padrinho: {barras.map((b) => `${b.label} ${b.valor}`).join(', ')}.
-            O card de pendentes soma novas ({chart.pendentes}) e em análise ({chart.emAnalise}).
-          </p>
-          <div className="bar-chart" role="img" aria-label="Gráfico de candidaturas a padrinho">
-            {barras.map((barra) => (
-              <div key={barra.key} className="bar-col">
-                <span className="bar-value">{barra.valor}</span>
-                <div className="bar-track">
-                  <div
-                    className={`bar-fill ${barra.tom}`}
-                    style={{
-                      height: barra.valor === 0 ? '0%' : `${Math.max(12, (barra.valor / maxBar) * 100)}%`,
-                    }}
-                  />
-                </div>
-                <span className="bar-label">{barra.label}</span>
+          <article className="dash-card chart-card">
+            <div className="dash-card-head">
+              <div>
+                <h2>{chart.titulo || 'Visão geral das candidaturas'}</h2>
+                <p className="chart-caption">
+                  {chart.descricao || 'Candidaturas a padrinho por status'}
+                  {typeof chart.total === 'number' ? ` · total ${chart.total}` : ''}
+                </p>
               </div>
-            ))}
-          </div>
-          <ul className="chart-legend">
-            {barras.map((b) => (
-              <li key={b.key}>
-                <span className={`dot ${b.tom}`} />
-                {b.label}: {b.valor}
+              <Link
+                className="text-link"
+                to={`/coordenacao/candidaturas?programa=${encodeURIComponent(dados.programa.codigo)}`}
+              >
+                Ver todas
+              </Link>
+            </div>
+            <p className="sr-only">
+              Candidaturas a padrinho: {barras.map((b) => `${b.label} ${b.valor}`).join(', ')}.
+              O card de pendentes soma novas ({chart.pendentes}) e em análise ({chart.emAnalise}).
+            </p>
+            <div className="bar-chart" role="img" aria-label="Gráfico de candidaturas a padrinho">
+              {barras.map((barra) => (
+                <div key={barra.key} className="bar-col">
+                  <span className="bar-value">{barra.valor}</span>
+                  <div className="bar-track">
+                    <div
+                      className={`bar-fill ${barra.tom}`}
+                      style={{
+                        height: barra.valor === 0 ? '0%' : `${Math.max(12, (barra.valor / maxBar) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="bar-label">{barra.label}</span>
+                </div>
+              ))}
+            </div>
+            <ul className="chart-legend">
+              {barras.map((b) => (
+                <li key={b.key}>
+                  <span className={`dot ${b.tom}`} />
+                  {b.label}: {b.valor}
+                </li>
+              ))}
+              <li className="legend-note">
+                Pendentes no card = novas + em análise ({chart.pendentes + chart.emAnalise})
               </li>
-            ))}
-            <li className="legend-note">
-              Pendentes no card = novas + em análise ({chart.pendentes + chart.emAnalise})
-            </li>
-          </ul>
-        </article>
+            </ul>
+          </article>
         )}
 
         <article className="dash-card stages-card">
