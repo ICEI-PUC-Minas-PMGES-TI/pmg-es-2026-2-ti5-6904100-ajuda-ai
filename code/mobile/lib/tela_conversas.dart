@@ -567,7 +567,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     }
     FilePickerResult? resultado;
     try {
-      resultado = await FilePicker.platform.pickFiles(
+      resultado = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
         withData: true,
