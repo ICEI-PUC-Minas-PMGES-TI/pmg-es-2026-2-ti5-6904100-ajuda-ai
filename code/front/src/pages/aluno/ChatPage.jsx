@@ -211,11 +211,6 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           ativo: () => vivo.current,
           avancarCursor: cursor => { cursorMensagens.current = cursor; },
           aplicar: pagina => {
-            if (Number.isSafeInteger(pagina.recibosRevisao))
-              recibosRevisao.current = Math.max(
-                recibosRevisao.current,
-                pagina.recibosRevisao,
-              );
             setAcesso(a => ({ ...a, ...pagina }));
             atualizarMensagens(pagina.mensagens);
           },
@@ -224,6 +219,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         if (resultado.inicial || anteriores) setTemMais(resultado.temMais);
         const ultimaId = mensagensRef.current.at(-1)?.id;
         if (!anteriores && ultimaId != null) {
+          // A revisão das páginas não confirma recibos das mensagens já em memória.
           const estados = await api.recibosChat(chat.id, email, recibosRevisao.current, ultimaId);
           if (!vivo.current) return;
           const conhecidas = new Set(mensagensRef.current.map(m => m.id));

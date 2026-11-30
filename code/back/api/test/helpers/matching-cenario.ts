@@ -202,7 +202,7 @@ export function cenarioMatching(
   const manager = repos.ProgramaEntity.manager;
   const armazenamento: Pick<
     AzureBlobStorageService,
-    'enviar' | 'excluir' | 'sasLeitura'
+    'enviar' | 'excluir' | 'existe' | 'sasLeitura'
   > = {
     enviar: async (container, blobName) => ({
       container,
@@ -211,6 +211,7 @@ export function cenarioMatching(
       url: null,
     }),
     excluir: async () => {},
+    existe: async () => false,
     sasLeitura: (container, blobName) => ({
       container,
       blobName,

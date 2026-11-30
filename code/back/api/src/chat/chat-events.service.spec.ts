@@ -24,10 +24,11 @@ describe('ChatEventsService', () => {
         async (
           _sql: string,
           _parametros: [Date, number],
-        ): Promise<Array<{ id: string }>> => [],
+        ): Promise<[Array<{ id: string }>, number]> => [[], 0],
       )
-      .mockResolvedValueOnce(antigos)
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([antigos, 1000])
+      .mockResolvedValueOnce([antigos, 1000])
+      .mockResolvedValueOnce([antigos.slice(0, 123), 123]);
     const service = new ChatEventsService(new ConfigService({}), {
       options: { schema: 'feed"chat' },
       query,
@@ -35,7 +36,7 @@ describe('ChatEventsService', () => {
 
     await service.limparExpirados();
 
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
     const [sql, [corte, lote]] = query.mock.calls[0]!;
     expect(sql).toContain('"feed""chat"."chat_event_outbox"');
     expect(sql).toContain('"criado_em" < $1');

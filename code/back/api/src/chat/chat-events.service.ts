@@ -143,7 +143,8 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
     );
     let removidos: number;
     do {
-      const linhas = (await this.dados.query(
+      // DELETE no driver PostgreSQL do TypeORM retorna [linhas, total afetado].
+      const [, quantidade] = (await this.dados.query(
         `DELETE FROM ${schema}."chat_event_outbox" ` +
           `WHERE "id" IN (` +
           `SELECT "id" FROM ${schema}."chat_event_outbox" ` +
@@ -151,8 +152,8 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
           `ORDER BY "criado_em" ASC LIMIT $2` +
           `) RETURNING "id"`,
         [antesDe, ChatEventsService.LOTE_LIMPEZA],
-      )) as Array<{ id: string }>;
-      removidos = linhas.length;
+      )) as [Array<{ id: string }>, number];
+      removidos = quantidade;
     } while (removidos === ChatEventsService.LOTE_LIMPEZA);
   }
 

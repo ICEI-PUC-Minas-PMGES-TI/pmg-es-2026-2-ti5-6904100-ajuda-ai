@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
 import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
@@ -577,6 +578,90 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(enviada).not.toHaveProperty('imagemChave');
     expect(c.recibos).toHaveLength(1);
     await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(0);
+  });
+
+  it.each(['persistência da mensagem', 'resposta do upload'])(
+    'reconcilia o blob existente ao repetir após falha na %s',
+    async (falha) => {
+      const c = cenario();
+      await c.operacoes.vincular(100, 1, autor);
+      const chat = grupo(c).id;
+      const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      const clientId = randomUUID();
+      const blobs = new Set<string>();
+      const enviar = c.armazenamento.enviar.bind(c.armazenamento);
+      const enviarBlob = vi
+        .spyOn(c.armazenamento, 'enviar')
+        .mockImplementation(async (...args) => {
+          const chave = `${args[0]}/${args[1]}`;
+          if (blobs.has(chave)) throw new ConflictException('Blob existente');
+          blobs.add(chave);
+          if (falha === 'resposta do upload') throw new Error('Resposta perdida');
+          return enviar(...args);
+        });
+      const existe = vi
+        .spyOn(c.armazenamento, 'existe')
+        .mockImplementation(async (container, nome) =>
+          blobs.has(`${container}/${nome}`),
+        );
+      if (falha === 'persistência da mensagem')
+        vi.spyOn(c.repos.MensagemChatEntity, 'save').mockRejectedValueOnce(
+          new Error('Falha ao persistir'),
+        );
+
+      await expect(
+        c.servicoChat.enviarImagem(chat, email(c, 100), imagem, clientId),
+      ).rejects.toThrow();
+      expect(blobs.size).toBe(1);
+      expect(c.mensagens).toHaveLength(0);
+      await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+        1,
+      );
+
+      const enviada = await c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        imagem,
+        clientId,
+      );
+      const repetida = await c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        imagem,
+        clientId,
+      );
+
+      expect(repetida.id).toBe(enviada.id);
+      expect(c.mensagens).toHaveLength(1);
+      expect(c.recibos).toHaveLength(1);
+      expect(blobs.size).toBe(1);
+      expect(enviarBlob).toHaveBeenCalledTimes(2);
+      expect(existe).toHaveBeenCalledWith('chat', enviarBlob.mock.calls[0]![1]);
+      await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+        0,
+      );
+    },
+  );
+
+  it('não confirma a mensagem quando o upload conflita mas o blob não existe', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    vi.spyOn(c.armazenamento, 'enviar').mockRejectedValue(
+      new ConflictException('Blob existente'),
+    );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(false);
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        grupo(c).id,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(existe).toHaveBeenCalledTimes(1);
+    expect(c.mensagens).toHaveLength(0);
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(1);
   });
 
   it('renova o link de uma imagem e respeita a autorização', async () => {

@@ -48,7 +48,10 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
-type ChatImageStorage = Pick<AzureBlobStorageService, 'enviar' | 'sasLeitura'>;
+type ChatImageStorage = Pick<
+  AzureBlobStorageService,
+  'enviar' | 'existe' | 'sasLeitura'
+>;
 type MensagemChatSerializada = {
   id: number;
   chatId: number;
@@ -901,9 +904,19 @@ export class ChatService {
     }, 5 * 60 * 1000);
     renovarReserva.unref();
     try {
-      const blob = await storage.enviar('chat', nome, arquivo, tipo, {
-        cacheControl: 'private, no-store',
-      });
+      try {
+        await storage.enviar('chat', nome, arquivo, tipo, {
+          cacheControl: 'private, no-store',
+        });
+      } catch (erro) {
+        // A chave inclui o SHA-256 dos bytes: uma tentativa anterior ou
+        // concorrente pode ter salvo o mesmo blob antes de confirmar a mensagem.
+        if (
+          !(erro instanceof ConflictException) ||
+          !(await storage.existe('chat', nome))
+        )
+          throw erro;
+      }
       return await this.comAcesso(chatId, email, true, async (manager, c) => {
         const reservas = manager.getRepository(ChatImagemUploadEntity);
         const reserva = await reservas.findOne({
@@ -948,7 +961,7 @@ export class ChatService {
             chatId,
             remetenteParticipacaoId: c.minhaParticipacaoId,
             texto: 'Imagem',
-            imagemChave: blob.chave,
+            imagemChave: chave,
             remetenteNome: (
               c.atuais.find((p) => p.id === c.minhaParticipacaoId)?.respostas
                 ?.nome || email
