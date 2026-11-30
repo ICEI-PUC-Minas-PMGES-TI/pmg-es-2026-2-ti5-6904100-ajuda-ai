@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { bancoMatchingIsolado } from './helpers/matching-postgres.js';
+import {
+  bancoMatchingIsolado,
+  MIGRACOES_MATCHING_NOVO,
+} from './helpers/matching-postgres.js';
 import { ProgramaEntity } from '../src/programas/entities/programa.entity.js';
 import { ParticipacaoEntity } from '../src/participacoes/entities/participacao.entity.js';
 import { ChatService } from '../src/chat/chat.service.js';
@@ -137,7 +140,7 @@ describe.skipIf(
       [semOrigem, a1.id],
     );
 
-    expect(await banco.aplicarNovas()).toHaveLength(5);
+    expect(await banco.aplicarNovas()).toHaveLength(MIGRACOES_MATCHING_NOVO.length);
     expect(await banco.aplicarNovas()).toEqual([]);
     expect(
       (

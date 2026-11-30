@@ -6,6 +6,8 @@ import {
   bancoMatchingIsolado,
   semearCenarioMatching,
   servicosMatching,
+  MIGRACOES_ANTES_MATCHING_NOVO,
+  MIGRACOES_MATCHING_NOVO,
 } from './helpers/matching-postgres.js';
 import {
   MatchingConfiguracaoEntity,
@@ -160,13 +162,15 @@ describe.skipIf(
     30_000,
   );
 
-  it('aplica as 16 migrações em schema vazio e repetir não altera o banco', async () => {
+  it('aplica toda a cadeia de migrações em schema vazio sem repetir alterações', async () => {
     expect(await banco.dados.showMigrations()).toBe(false);
     expect(await banco.dados.runMigrations()).toEqual([]);
     const [{ total }] = await banco.dados.query(
       `SELECT count(*)::int AS total FROM "${banco.schema}".migrations`,
     );
-    expect(total).toBe(16);
+    expect(total).toBe(
+      MIGRACOES_ANTES_MATCHING_NOVO.length + MIGRACOES_MATCHING_NOVO.length,
+    );
     expect(banco.dados.options.synchronize).toBe(false);
   });
   it('aprovação sugerida e vínculo manual disputam a última vaga entre pools', async () => {

@@ -120,7 +120,9 @@ void main() {
       }),
     );
     await tester.pumpWidget(
-      MaterialApp(home: TelaConversaChat(api: api, chat: conversa(pode: false))),
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa(pode: false)),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(Image), findsOneWidget);
@@ -681,6 +683,111 @@ void main() {
       expect(streams.every((s) => s.fechou), isTrue);
     },
   );
+  testWidgets(
+    'SSE silencioso reconecta e recupera mensagens sem reabrir a tela',
+    (tester) async {
+      final streams = <StreamChat>[];
+      var novaDisponivel = false;
+      final api = ChatApi(
+        token: () => 'jwt',
+        baseUrl: '',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/recibos')) {
+            return json({'recibos': [], 'recibosRevisao': 2});
+          }
+          return json({
+            ...conversa(),
+            'mensagens': [
+              mensagem(1, 'Antes'),
+              if (novaDisponivel) mensagem(2, 'Recuperada após silêncio'),
+            ],
+            'temMais': false,
+          });
+        }),
+        streamClientFactory: () {
+          final stream = StreamChat();
+          streams.add(stream);
+          return stream;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelaConversaChat(api: api, chat: conversa()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      novaDisponivel = true;
+      await tester.pump(const Duration(seconds: 46));
+      await tester.pumpAndSettle();
+      expect(streams.first.fechou, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(streams, hasLength(2));
+      expect(find.text('Recuperada após silêncio'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      api.fechar();
+      expect(streams.every((stream) => stream.fechou), isTrue);
+    },
+  );
+
+  testWidgets('heartbeats renovam a conexão e cancelar libera o timeout', (
+    tester,
+  ) async {
+    final stream = StreamChat();
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient(
+        (_) async => json({...conversa(), 'mensagens': [], 'temMais': false}),
+      ),
+      streamClientFactory: () => stream,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 30));
+      stream.evento('chat.heartbeat');
+      await tester.pumpAndSettle();
+      expect(stream.fechou, isFalse);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 2));
+    expect(stream.fechou, isTrue);
+    api.fechar();
+  });
+
+  testWidgets('conexão sem primeiro evento expira e permite reconectar', (
+    tester,
+  ) async {
+    final corpo = StreamController<List<int>>();
+    final client = _SseFinito(corpo.stream);
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient(
+        (_) async => json({...conversa(), 'mensagens': [], 'temMais': false}),
+      ),
+      streamClientFactory: () => client,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(client.fechou, isFalse);
+    await tester.pump(const Duration(seconds: 46));
+    await tester.pumpAndSettle();
+    expect(client.fechou, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(corpo.close());
+    api.fechar();
+  });
+
   testWidgets('pausa fecha conexão e retomada recupera a conversa', (
     tester,
   ) async {

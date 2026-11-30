@@ -157,7 +157,7 @@ describe.skipIf(
       })
       .expect(201);
     await esperar('chat.access');
-    expect(eventos).toContain('"podeEnviar":false');
+    expect(eventos).toContain('"revogado":true');
     await reader.cancel();
     await http1
       .post(`/chats/${grupo.id}/mensagens`)

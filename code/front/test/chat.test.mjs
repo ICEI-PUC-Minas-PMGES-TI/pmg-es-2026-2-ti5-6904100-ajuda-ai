@@ -308,6 +308,95 @@ test("conexão SSE usa token no header e encerra ao sair da tela", async () => {
   }
 });
 
+test("SSE silencioso encerra a conexão para permitir reconexão", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const anterior = globalThis.fetch;
+  const email = "bia@pucminas.edu.br";
+  let cancelou = false, terminou = false, pronto;
+  const ready = new Promise((resolve) => { pronto = resolve; });
+  cliente.persistAlunoSession({ accessToken: "jwt-sse", usuario: { email } });
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('event: chat.ready\ndata: {"revisao":1}\n\n'));
+    },
+    cancel() { cancelou = true; },
+  }));
+  try {
+    const tarefa = cliente.streamChatMessages(7, email, pronto, new AbortController().signal)
+      .finally(() => { terminou = true; });
+    await ready;
+    t.mock.timers.tick(44_000);
+    await Promise.resolve();
+    assert.equal(terminou, false);
+    t.mock.timers.tick(1000);
+    await tarefa;
+    assert.equal(cancelou, true);
+    assert.equal(terminou, true);
+  } finally {
+    globalThis.fetch = anterior;
+    cliente.clearAlunoSession();
+  }
+});
+
+test("heartbeats mantêm SSE ativo e sair da tela libera o timeout", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const anterior = globalThis.fetch;
+  const email = "bia@pucminas.edu.br";
+  let fonte, avisar, cancelou = false;
+  const proximoEvento = () => new Promise((resolve) => { avisar = resolve; });
+  const ready = proximoEvento();
+  cliente.persistAlunoSession({ accessToken: "jwt-sse", usuario: { email } });
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(c) {
+      fonte = c;
+      c.enqueue(new TextEncoder().encode('event: chat.ready\ndata: {}\n\n'));
+    },
+    cancel() { cancelou = true; },
+  }));
+  const controller = new AbortController();
+  try {
+    const tarefa = cliente.streamChatMessages(7, email, () => avisar(), controller.signal);
+    await ready;
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(30_000);
+      const pulso = proximoEvento();
+      fonte.enqueue(new TextEncoder().encode('event: chat.heartbeat\ndata: {}\n\n'));
+      await pulso;
+      assert.equal(cancelou, false);
+    }
+    controller.abort();
+    await tarefa;
+    assert.equal(cancelou, true);
+    t.mock.timers.tick(120_000);
+  } finally {
+    controller.abort();
+    globalThis.fetch = anterior;
+    cliente.clearAlunoSession();
+  }
+});
+
+test("SSE sem primeiro evento também expira", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const anterior = globalThis.fetch;
+  const email = "bia@pucminas.edu.br";
+  let cancelou = false;
+  cliente.persistAlunoSession({ accessToken: "jwt-sse", usuario: { email } });
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    cancel() { cancelou = true; },
+  }));
+  try {
+    const tarefa = cliente.streamChatMessages(7, email, () => {}, new AbortController().signal);
+    // Entrega os headers e inicia a leitura antes de avançar o relógio.
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    t.mock.timers.tick(45_000);
+    await tarefa;
+    assert.equal(cancelou, true);
+  } finally {
+    globalThis.fetch = anterior;
+    cliente.clearAlunoSession();
+  }
+});
+
 test("fluxo SSE preserva eventos, dados e estado de conexão", async () => {
   const anterior = globalThis.fetch;
   const email = "bia@pucminas.edu.br";

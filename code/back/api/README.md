@@ -145,6 +145,9 @@ O container privado `chat` precisa existir na conta Azure, e a API precisa de
 permissão de escrita/leitura nesse container. A abertura SSE é limitada a 10
 segundos; a conexão encerra no vencimento do JWT. Os clientes usam retentativa
 progressiva e recuperam deltas de mensagens e recibos ao reconectar.
+Na web e no mobile, 45 segundos sem eventos encerram o stream para iniciar
+uma nova conexão; cada heartbeat renova esse prazo. O CI valida vínculos,
+grupos, SSE e recuperação da outbox com PostgreSQL e RabbitMQ reais.
 
 ### Coordenação (exige JWT com perfil `coordenador`)
 

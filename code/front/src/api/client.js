@@ -193,41 +193,46 @@ function query(params) {
 export async function streamChatMessages(chatId, email, onEvent, signal, onStatus = () => {}) {
   const token = getAlunoToken(email);
   if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
-  const abertura = new AbortController();
-  const abortarAbertura = () => abertura.abort();
-  if (signal?.aborted) abertura.abort();
-  else signal?.addEventListener('abort', abortarAbertura, { once: true });
-  const limite = globalThis.setTimeout(abortarAbertura, 12_000);
-  const response = await fetch(`${API_BASE}/chats/${chatId}/events`, {
-    headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
-    signal: abertura.signal,
-  }).finally(() => {
+  const conexao = new AbortController();
+  const abortar = () => conexao.abort();
+  if (signal?.aborted) conexao.abort();
+  else signal?.addEventListener('abort', abortar, { once: true });
+  let limite = globalThis.setTimeout(abortar, 12_000);
+  const renovarInatividade = () => {
     clearTimeout(limite);
-    signal?.removeEventListener('abort', abortarAbertura);
-  });
-  if (!response.ok) {
-    let message = `Erro ${response.status}`;
-    try {
-      const data = await response.json();
-      message = data.message || data.error || message;
-      if (Array.isArray(message)) message = message.join(', ');
-    } catch {
-      /* Mantém a resposta HTTP como erro quando o corpo não for JSON. */
-    }
-    throw Object.assign(new Error(message), { status: response.status });
-  }
-  if (!response.body) throw new Error('O servidor não iniciou o fluxo de mensagens.');
+    limite = globalThis.setTimeout(abortar, 45_000);
+  };
   try {
+    const response = await fetch(`${API_BASE}/chats/${chatId}/events`, {
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+      signal: conexao.signal,
+    });
+    renovarInatividade();
+    if (!response.ok) {
+      let message = `Erro ${response.status}`;
+      try {
+        const data = await response.json();
+        message = data.message || data.error || message;
+        if (Array.isArray(message)) message = message.join(', ');
+      } catch {
+        /* Mantém a resposta HTTP como erro quando o corpo não for JSON. */
+      }
+      throw Object.assign(new Error(message), { status: response.status });
+    }
+    if (!response.body) throw new Error('O servidor não iniciou o fluxo de mensagens.');
     await consumirEventosChat(
       response,
       (evento) => {
+        renovarInatividade();
         if (evento.tipo === 'chat.ready' || evento.tipo === 'chat.heartbeat')
           onStatus(true);
         onEvent(evento);
       },
-      signal,
+      conexao.signal,
     );
   } finally {
+    clearTimeout(limite);
+    signal?.removeEventListener('abort', abortar);
     onStatus(false);
   }
 }

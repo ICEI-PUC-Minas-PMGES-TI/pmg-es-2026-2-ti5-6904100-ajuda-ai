@@ -104,12 +104,10 @@ class ChatApi {
     ) as Map,
   );
 
-  Future<Map<String, dynamic>> renovarImagem(
-    int id,
-    int mensagemId,
-  ) async => Map<String, dynamic>.from(
-    await _request('/chats/$id/mensagens/$mensagemId/imagem') as Map,
-  );
+  Future<Map<String, dynamic>> renovarImagem(int id, int mensagemId) async =>
+      Map<String, dynamic>.from(
+        await _request('/chats/$id/mensagens/$mensagemId/imagem') as Map,
+      );
 
   Future<Map<String, dynamic>> enviar(
     int id,
@@ -129,10 +127,7 @@ class ChatApi {
     String clientId,
   ) async {
     final headers = _headers()..remove('content-type');
-    final request = http.MultipartRequest(
-      'POST',
-      _uri('/chats/$id/imagens'),
-    )
+    final request = http.MultipartRequest('POST', _uri('/chats/$id/imagens'))
       ..headers.addAll(headers)
       ..fields['clientId'] = clientId
       ..files.add(
@@ -155,10 +150,12 @@ class ChatApi {
     late StreamController<Map<String, dynamic>> controller;
     StreamSubscription<String>? linhas;
     http.Client? client;
+    Timer? inatividade;
     var terminou = false;
     Future<void> cancelar() async {
       final cancelarFonte = !terminou;
       terminou = true;
+      inatividade?.cancel();
       client?.close();
       client = null;
       if (cancelarFonte) await linhas?.cancel();
@@ -167,11 +164,22 @@ class ChatApi {
     void concluir([Object? erro, StackTrace? stack]) {
       if (terminou) return;
       terminou = true;
+      inatividade?.cancel();
       client?.close();
       client = null;
       if (erro != null) unawaited(linhas?.cancel());
       if (erro != null) controller.addError(erro, stack);
       unawaited(controller.close());
+    }
+
+    void renovarInatividade() {
+      inatividade?.cancel();
+      if (terminou || controller.isPaused) return;
+      // O servidor envia heartbeat a cada 15 s; três intervalos sem evento
+      // encerram uma conexão silenciosa para a tela recuperar os deltas.
+      inatividade = Timer(const Duration(seconds: 45), () {
+        concluir(const ApiIndisponivelException());
+      });
     }
 
     Future<void> abrir() async {
@@ -192,6 +200,7 @@ class ChatApi {
         }
         var tipo = 'message', tamanho = 0;
         final dados = <String>[];
+        renovarInatividade();
         linhas = response.stream
             .transform(utf8.decoder)
             .transform(const LineSplitter())
@@ -205,10 +214,9 @@ class ChatApi {
                   }
                   if (linha.isEmpty) {
                     if (dados.isNotEmpty) {
-                      controller.add({
-                        'tipo': tipo,
-                        'dados': jsonDecode(dados.join('\n')),
-                      });
+                      final evento = jsonDecode(dados.join('\n'));
+                      renovarInatividade();
+                      controller.add({'tipo': tipo, 'dados': evento});
                     }
                     tipo = 'message';
                     dados.clear();
@@ -238,8 +246,14 @@ class ChatApi {
         unawaited(abrir());
       },
       onCancel: cancelar,
-      onPause: () => linhas?.pause(),
-      onResume: () => linhas?.resume(),
+      onPause: () {
+        inatividade?.cancel();
+        linhas?.pause();
+      },
+      onResume: () {
+        linhas?.resume();
+        if (linhas != null) renovarInatividade();
+      },
     );
     return controller.stream;
   }

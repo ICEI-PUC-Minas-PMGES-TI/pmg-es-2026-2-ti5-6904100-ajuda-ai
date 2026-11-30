@@ -22,13 +22,51 @@ describe.skipIf(
   let banco: Awaited<ReturnType<typeof bancoMatchingIsolado>>;
   const apis: Awaited<ReturnType<typeof apiMatchingIsolada>>[] = [];
   const eventos: ChatEventsService[] = [];
+  let cancelarEvento = () => {};
 
   afterEach(async () => {
+    cancelarEvento();
+    cancelarEvento = () => {};
     await Promise.all(
       eventos.splice(0).map((evento) => evento.onModuleDestroy()),
     );
     await Promise.all(apis.splice(0).map((api) => api.app.close()));
     await banco?.limpar();
+  }, 30_000);
+
+  it('remove mais de dois lotes de eventos antigos sem apagar eventos recentes', async () => {
+    banco = await bancoMatchingIsolado();
+    const c = await semearCenarioMatching(banco.dados);
+    const vinculo = (
+      await c.operacoes.vincular(c.a[0].id, c.p[0].id, 'coord@teste.local')
+    ).vinculo;
+    const chat = await banco.dados
+      .getRepository(ChatEntity)
+      .findOneByOrFail({ matchingVinculoId: vinculo.id });
+    const outbox = banco.dados.getRepository(ChatEventOutboxEntity);
+    const recentes = await outbox.count();
+    const antigo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    await outbox.insert(
+      Array.from({ length: 2123 }, (_, i) => ({
+        id: randomUUID(),
+        chatId: chat.id,
+        revisao: 1,
+        criadoEm: antigo,
+        publicadoEm: i % 2 === 0 ? antigo : null,
+      })),
+    );
+    const limpeza = new ChatEventsService(
+      new ConfigService({ RABBITMQ_URL: '' }),
+      banco.dados,
+    );
+    eventos.push(limpeza);
+
+    await limpeza.limparExpirados();
+
+    expect(await outbox.count()).toBe(recentes);
+    expect(
+      (await outbox.find()).every((evento) => evento.criadoEm > antigo),
+    ).toBe(true);
   }, 30_000);
 
   it.skipIf(!brokerUrl)(
@@ -43,13 +81,21 @@ describe.skipIf(
         .getRepository(ChatEntity)
         .findOneByOrFail({ matchingVinculoId: vinculo.id });
       await banco.outra.initialize();
+      const outbox = banco.dados.getRepository(ChatEventOutboxEntity);
+      const pendentesAntes = await outbox.count({
+        where: { publicadoEm: IsNull() },
+      });
+      const configBroker = new ConfigService({
+        RABBITMQ_URL: brokerUrl,
+        RABBITMQ_CHAT_EXCHANGE: `ajuda-ai.chat.test.${randomUUID()}`,
+      });
 
       const semBroker = new ChatEventsService(
-        new ConfigService({}),
+        new ConfigService({ RABBITMQ_URL: '' }),
         banco.dados,
       );
       const consumidor = new ChatEventsService(
-        new ConfigService({ RABBITMQ_URL: brokerUrl }),
+        configBroker,
         banco.outra,
       );
       eventos.push(semBroker, consumidor);
@@ -66,7 +112,6 @@ describe.skipIf(
       }
       expect(conectado).toBe(true);
 
-      let cancelar = () => {};
       const eventoRecebido = new Promise<{ chatId: number; revisao: number }>(
         (resolve, reject) => {
           const timer = setTimeout(
@@ -74,11 +119,13 @@ describe.skipIf(
             10_000,
           );
           const assinatura = consumidor.observar(chat.id).subscribe((evento) => {
+            // Eventos da criação do vínculo também ficam pendentes na outbox.
+            if (evento.revisao <= chat.revisao) return;
             clearTimeout(timer);
             assinatura.unsubscribe();
             resolve(evento);
           });
-          cancelar = () => {
+          cancelarEvento = () => {
             clearTimeout(timer);
             assinatura.unsubscribe();
           };
@@ -98,10 +145,10 @@ describe.skipIf(
         await banco.dados.getRepository(ChatEventOutboxEntity).count({
           where: { publicadoEm: IsNull() },
         }),
-      ).toBe(1);
+      ).toBe(pendentesAntes + 1);
 
       const publicador = new ChatEventsService(
-        new ConfigService({ RABBITMQ_URL: brokerUrl }),
+        configBroker,
         banco.dados,
       );
       eventos.push(publicador);
@@ -113,7 +160,7 @@ describe.skipIf(
 
       const recebido = await eventoRecebido;
       expect(recebido.chatId).toBe(chat.id);
-      expect(recebido.revisao).toBeGreaterThan(0);
+      expect(recebido.revisao).toBe(chat.revisao + 1);
       let pendentes = 1;
       for (let i = 0; i < 100 && pendentes; i++) {
         pendentes = await banco.dados.getRepository(ChatEventOutboxEntity).count({
@@ -122,7 +169,7 @@ describe.skipIf(
         if (pendentes) await new Promise((resolve) => setTimeout(resolve, 100));
       }
       expect(pendentes).toBe(0);
-      cancelar();
+      cancelarEvento();
     },
     30_000,
   );
