@@ -105,6 +105,10 @@ Migrations não publicam GLBs nem importam conteúdo administrativo.
   aplica só a anterior). Antes dela, a reivindicação responde 503 e a
   animação não aparece (continua pendente no servidor). Validar com PostgreSQL
   antes de produção (`test/celebracoes.integration.spec.ts`).
+- `ChatImagemUploads` (`1797600000000`): cria as reservas de uploads de imagem
+  do chat, usadas para tornar os retries idempotentes e reconciliar uploads
+  órfãos. O timestamp vem depois das migrations atuais da Sprint-6 para evitar
+  colisões na integração.
 
 `ProgramaRecompensasFk` e `EntregaResgatesEAjustesXp` foram criadas como
 `1793700000000` e `1793600000000`, os mesmos timestamps de
