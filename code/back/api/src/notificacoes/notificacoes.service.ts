@@ -33,6 +33,11 @@ interface Linha {
   criado_em: Date;
 }
 
+/** Quem executa o SQL: o DataSource ou o QueryRunner de uma transação. */
+interface Executor {
+  query(sql: string, parametros?: unknown[]): Promise<unknown>;
+}
+
 function paraDto(l: Linha): NotificacaoDto {
   return {
     id: l.id,
@@ -145,6 +150,20 @@ export class NotificacoesService {
     }
   }
 
+  async criarParaUsuarios(
+    executor: Pick<DataSource, 'query'>,
+    usuarios: readonly number[],
+    nova: NovaNotificacao,
+  ): Promise<void> {
+    await executor.query(
+      `INSERT INTO ${this.tabela} ("usuario_id", "tipo", "titulo", "mensagem", "link", "chave", "criado_em")
+       SELECT usuario_id, $2, $3, $4, $5, $6, clock_timestamp()
+       FROM unnest($1::int[]) AS destinatarios(usuario_id)
+       ON CONFLICT ("usuario_id", "chave") DO NOTHING`,
+      [usuarios, nova.tipo, nova.titulo, nova.mensagem, nova.link, nova.chave],
+    );
+  }
+
   /**
    * Para quem é conhecido pelo e-mail (participações). Sem conta ainda,
    * não há sino para avisar. Nunca derruba quem chamou.
@@ -163,15 +182,29 @@ export class NotificacoesService {
     }
   }
 
+  /**
+   * Grava na transação de quem chama (ex.: o desbloqueio de uma conquista):
+   * o aviso e o fato que ele anuncia são confirmados ou desfeitos juntos.
+   * Ao contrário de `criar`, a falha sobe e desfaz a transação.
+   */
+  async criarNaTransacao(
+    executor: Executor,
+    usuarioId: number,
+    novas: NovaNotificacao[],
+  ): Promise<void> {
+    if (novas.length) await this.inserir(usuarioId, novas, executor);
+  }
+
   private async inserir(
     usuarioId: number,
     novas: NovaNotificacao[],
+    executor: Executor = this.dataSource,
   ): Promise<void> {
     const valores = novas.map((_, i) => {
       const p = 2 + i * 5;
       return `($1, $${p}, $${p + 1}, $${p + 2}, $${p + 3}, $${p + 4})`;
     });
-    await this.dataSource.query(
+    await executor.query(
       `INSERT INTO ${this.tabela} ("usuario_id", "tipo", "titulo", "mensagem", "link", "chave") ` +
         `VALUES ${valores.join(', ')} ON CONFLICT ("usuario_id", "chave") DO NOTHING`,
       [

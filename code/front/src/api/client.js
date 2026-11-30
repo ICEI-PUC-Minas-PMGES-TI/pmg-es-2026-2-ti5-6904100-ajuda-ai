@@ -144,8 +144,8 @@ async function request(path, { method = 'GET', body, token, aluno, anonimo = fal
     });
   } catch (causa) {
     const mensagem = causa?.name === 'AbortError'
-      ? 'O servidor demorou para responder. Verifique se o backend está em execução.'
-      : 'Não foi possível conectar ao servidor. Verifique se o backend está em execução.';
+      ? 'O Ajuda-aí demorou para responder. Tente novamente em instantes.'
+      : 'Não foi possível conectar ao Ajuda-aí. Verifique sua conexão com a internet e tente novamente.';
     const error = new Error(mensagem);
     error.status = 0;
     throw error;
@@ -209,6 +209,15 @@ function query(params) {
 }
 
 export const api = {
+  regrasXp() { return request('/coordenacao/regras-xp'); },
+  regraXp(id) { return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`); },
+  criarRegraXp(body) { return request('/coordenacao/regras-xp', { method: 'POST', body }); },
+  editarRegraXp(id, body) {
+    return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+  },
+  definirStatusRegraXp(id, ativo) {
+    return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { ativo } });
+  },
   feed(email, programa) { return request(`/publicacoes${programa ? `?programa=${encodeURIComponent(programa)}` : ''}`, { aluno: email }); },
   feedCiclos() { return request('/publicacoes/ciclos'); },
   permissoesFeed(email) { return request('/publicacoes/permissoes', { aluno: email }); },
@@ -481,8 +490,30 @@ export const api = {
     return requestMapa('/coordenacao/pucstops/orcamento');
   },
   /** Progresso do aluno logado: nível, XP acumulado, moedas e tetos (BL-50). */
-  progressoAluno() {
-    return request('/me/xp', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  progressoAluno(email) {
+    return request('/me/xp', { aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /**
+   * A animação do nível foi exibida: não volta a aparecer (só avança, nunca concede XP).
+   * `email` prende a chamada à conta que viu a animação: com outra conta logada
+   * a requisição é recusada (401) em vez de confirmar na sessão errada.
+   */
+  confirmarCelebracaoNivel(nivel, email) {
+    return request('/me/xp/celebracoes', { method: 'POST', body: { nivel }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Pede ao servidor a vez de exibir a animação (só um aparelho recebe `autorizado`). */
+  reivindicarCelebracaoNivel(nivel, dispositivo, email) {
+    return request('/me/xp/celebracoes/reivindicar', { method: 'POST', body: { nivel, dispositivo }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Painel de QA da gamificação: 200 só para contas autorizadas no servidor. */
+  qaGamificacaoAcesso() {
+    return request('/qa/gamificacao/acesso', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Perfil simulado de um nível (cálculo do servidor, nada é gravado). */
+  qaGamificacaoSimulacao(nivel, progresso) {
+    const consulta = new URLSearchParams({ nivel: String(nivel) });
+    if (progresso !== undefined) consulta.set('progresso', String(progresso));
+    return request(`/qa/gamificacao/simulacao?${consulta}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
   },
   /** Área do campus onde o servidor aceita PucStops (limite, bbox e centro). */
   campusPucStops() {
@@ -531,6 +562,44 @@ export const api = {
   /** Só rascunho; a API responde 409 para missão já publicada. */
   excluirMissao(id) {
     return request(`/coordenacao/missoes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /* ===== Conquistas (F32) ===== */
+  /** Coordenação: `estado` opcional (rascunho, publicada, arquivada). */
+  conquistasCoordenacao(estado) {
+    return request(`/coordenacao/conquistas${query({ estado })}`);
+  },
+  /** Condições suportadas: critério, rótulo, escopo e faixa da meta. */
+  criteriosConquista() {
+    return request('/coordenacao/conquistas/criterios');
+  },
+  criarConquista(dados) {
+    return request('/coordenacao/conquistas', { method: 'POST', body: dados });
+  },
+  /** `dados.atualizadoEm` é o que a tela mostrava (409 se outra pessoa editou). */
+  atualizarConquista(id, dados) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'PATCH', body: dados });
+  },
+  publicarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/publicar`, { method: 'POST' });
+  },
+  arquivarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/arquivar`, { method: 'POST' });
+  },
+  /** Só sem uso; com desbloqueios a API responde 409 `conquista-em-uso`. */
+  excluirConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /** Aluno: coleção (obtidas, disponíveis com progresso e as desbloqueadas agora). */
+  conquistasAluno(email = getAlunoSession()?.email) {
+    return request('/me/conquistas', { aluno: email || '__sem_sessao__' });
+  },
+  /**
+   * Confirma que o aviso "Nova!" destes desbloqueios ({ id, contexto }) foi
+   * exibido. `email`: a conta que carregou a coleção (obrigatório). Se a
+   * sessão ativa for de outra conta, o pedido é recusado antes de sair.
+   */
+  confirmarConquistasVistas(vistas, email) {
+    return request('/me/conquistas/vistas', { method: 'POST', body: { vistas }, aluno: email || '__sem_sessao__' });
   },
   /** `antes`: id da última notificação carregada, para buscar as mais antigas. */
   notificacoes(limite, antes) {

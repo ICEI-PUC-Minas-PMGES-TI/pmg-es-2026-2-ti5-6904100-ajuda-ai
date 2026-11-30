@@ -21,8 +21,16 @@ export const TIPOS_MOVIMENTACAO_XP = [
   'AJUSTE_ADMIN',
 ] as const;
 
-/** Tipos aceitos hoje pelo ledger (CHECK da migration 1794000000000). */
-export const TIPOS_MOVIMENTACAO = [...TIPOS_MOVIMENTACAO_XP, 'MISSAO'] as const;
+/**
+ * Tipos aceitos hoje pelo ledger (CHECK das migrations 1794000000000,
+ * 1794700000000 e 1796000000000). `CONQUISTA` entrou com
+ * 1796000000000-CriaConquistas (F32).
+ */
+export const TIPOS_MOVIMENTACAO = [
+  ...TIPOS_MOVIMENTACAO_XP,
+  'MISSAO',
+  'CONQUISTA',
+] as const;
 export type TipoMovimentacaoXp = (typeof TIPOS_MOVIMENTACAO)[number];
 
 /**
@@ -107,6 +115,7 @@ export interface NovaMovimentacaoXp {
   descricao: string;
   /** Mesma chave = mesmo evento: o UNIQUE do ledger impede crédito duplo. */
   chaveIdempotencia: string;
+  criadoEm?: Date;
 }
 
 export interface MovimentacaoRegistrada {
@@ -180,8 +189,8 @@ export async function registrarMovimentacao(
   if (saldo < 0) throw new SaldoInsuficienteError('Moedas insuficientes.');
   const [mov] = (await qr.query(
     `INSERT INTO ${g}."xp_movimentacoes" ` +
-      `("usuario_id", "quantidade", "xp_quantidade", "ciclo", "tipo", "referencia_tipo", "referencia_id", "descricao", "chave_idempotencia", "saldo_apos") ` +
-      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING "id", "criado_em"`,
+      `("usuario_id", "quantidade", "xp_quantidade", "ciclo", "tipo", "referencia_tipo", "referencia_id", "descricao", "chave_idempotencia", "saldo_apos", "criado_em") ` +
+      `VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, now())) RETURNING "id", "criado_em"`,
     [
       m.usuarioId,
       m.quantidade,
@@ -193,6 +202,7 @@ export async function registrarMovimentacao(
       m.descricao,
       m.chaveIdempotencia,
       saldo,
+      m.criadoEm ?? null,
     ],
   )) as Array<{ id: string; criado_em: Date }>;
   // O XP acumulado é mantido pelo gatilho `acumular_xp` (vale também para

@@ -29,6 +29,7 @@ describe('CoordenacaoService.revogarAprovacao', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     vi.spyOn(service, 'detalharCandidatura').mockResolvedValue({} as never);
 

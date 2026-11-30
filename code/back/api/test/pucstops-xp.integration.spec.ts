@@ -26,6 +26,7 @@ import {
   PucStopsController,
 } from '../src/gamificacao/pucstops/pucstops.controller.js';
 import { PucStopsService } from '../src/gamificacao/pucstops/pucstops.service.js';
+import { RegrasXpService } from '../src/gamificacao/regras-xp/regras-xp.service.js';
 import {
   NiveisController,
   XpController,
@@ -45,6 +46,9 @@ import {
   travarCarteira,
 } from '../src/gamificacao/gamificacao.js';
 import { PucStopsEXpGlobal1792279161187 } from '../src/migrations/1792279161187-PucStopsEXpGlobal.js';
+import { RegrasXp1796500000000 } from '../src/migrations/1796500000000-RegrasXp.js';
+import { RegrasXpPorPrograma1797000000000 } from '../src/migrations/1797000000000-RegrasXpPorPrograma.js';
+import { CombinacaoXpDaVisita1797500000000 } from '../src/migrations/1797500000000-CombinacaoXpDaVisita.js';
 
 const URL_TESTE = process.env.MAPA_TEST_DB_URL;
 const CICLO = ParticipacoesService.programaAtual();
@@ -56,6 +60,9 @@ const MIGRATIONS: Array<new () => MigrationInterface> = [
   CriaTabelasMapa1792263378657,
   PucStopsEXpGlobal1792279161187,
   GamificacaoNiveisMoedasCiclos1794000000000,
+  RegrasXp1796500000000,
+  RegrasXpPorPrograma1797000000000,
+  CombinacaoXpDaVisita1797500000000,
 ];
 const mapa = validarSnapshot(
   JSON.parse(
@@ -268,6 +275,7 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
       ],
       providers: [
         PucStopsService,
+        RegrasXpService,
         PucStopsAdminService,
         XpService,
         JwtAuthGuard,
@@ -281,7 +289,7 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }),
     );
-    await app.init();
+    await app.listen(0, '127.0.0.1');
     jwt = modulo.get(JwtService);
   });
 
@@ -903,6 +911,9 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
           ciclo: { ganho: total, limite: 1500 },
         },
         atualizadoEm: expect.any(String),
+        // Banco sem a migration CelebracoesNivel: a API segue funcionando,
+        // sem celebração (test/celebracoes.integration.spec.ts cobre o resto).
+        celebracao: null,
       });
 
       const pagina1 = await http()
@@ -1738,6 +1749,9 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
         ).rejects.toThrow(/sem versão ativa/);
         expect(await new PucStopsService(vazio).listar()).toEqual([]);
 
+        await vazio.undoLastMigration(); // Combinação de XP da visita
+        await vazio.undoLastMigration(); // Regras de XP por programa
+        await vazio.undoLastMigration(); // Regras de XP
         await vazio.undoLastMigration(); // BL-50
         await vazio.undoLastMigration(); // PucStops e XP
         const [{ n }] = await vazio.query(
@@ -1752,7 +1766,7 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
           await vazio.query(`SELECT to_regclass('mapa.versoes')::text AS t`),
         ).toEqual([{ t: 'mapa.versoes' }]);
         expect(await vazio.runMigrations({ transaction: 'all' })).toHaveLength(
-          2,
+          5,
         );
       } finally {
         await vazio.destroy();

@@ -7,6 +7,7 @@ import 'package:ajuda_ai/services/pucstops_api.dart';
 import 'package:ajuda_ai/sessao_usuario.dart';
 import 'package:ajuda_ai/tela_padrinho_definido.dart';
 import 'package:ajuda_ai/tela_perfil.dart';
+import 'package:ajuda_ai/tela_conquistas.dart';
 import 'package:ajuda_ai/tela_status_candidatura.dart';
 import 'package:ajuda_ai/widgets/app_bottom_navigation.dart';
 import 'package:ajuda_ai/widgets/navegacao_app.dart';
@@ -463,6 +464,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(StatusCandidaturaPage), findsOneWidget);
     expect(servidor.chamadas, contains('PATCH /me/notificacoes/c/lida'));
+  });
+
+  // O link é o que a API grava em `notificacaoConquista` (F32): `/conquistas`.
+  testWidgets('conquista desbloqueada abre a tela de conquistas', (
+    tester,
+  ) async {
+    final servidor = instalar([
+      item(
+        'q',
+        tipo: 'CONQUISTA_DESBLOQUEADA',
+        titulo: 'Conquista desbloqueada!',
+        link: '/conquistas',
+      ),
+    ]);
+    await abrirPainel(tester);
+    await tester.tap(find.byKey(const Key('notificacao-q')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TelaConquistas), findsOneWidget);
+    expect(servidor.chamadas, contains('PATCH /me/notificacoes/q/lida'));
   });
 
   for (final (situacao, tipo, titulo, cartao) in [

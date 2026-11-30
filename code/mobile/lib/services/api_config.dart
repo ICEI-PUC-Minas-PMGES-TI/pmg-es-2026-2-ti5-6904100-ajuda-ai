@@ -79,10 +79,11 @@ bool responseOk(int status) => status >= 200 && status < 300;
 
 /// Erro devolvido pela API (resposta HTTP fora de 2xx).
 class ApiException implements Exception {
-  const ApiException(this.mensagem, {this.statusCode});
+  const ApiException(this.mensagem, {this.statusCode, this.motivo});
 
   final String mensagem;
   final int? statusCode;
+  final String? motivo;
 
   @override
   String toString() => mensagem;
@@ -96,8 +97,8 @@ class ApiIndisponivelException implements Exception {
 
   @override
   String toString() =>
-      'Não foi possível conectar ao servidor.\n'
-      'Verifique se a API está rodando e tente novamente.';
+      'Não foi possível conectar ao Ajuda-aí.\n'
+      'Verifique sua conexão com a internet e tente novamente.';
 }
 
 /// Extrai a mensagem legível do corpo `{message, error, statusCode}`.
@@ -133,9 +134,19 @@ Future<http.Response> executarRequisicao(
     throw ApiIndisponivelException(e);
   }
   if (!responseOk(resposta.statusCode)) {
+    String? motivo;
+    try {
+      final corpo = jsonDecode(resposta.body);
+      if (corpo is Map && corpo['motivo'] is String) {
+        motivo = corpo['motivo'] as String;
+      }
+    } on FormatException {
+      motivo = null;
+    }
     throw ApiException(
       mensagemErroApi(resposta, erroPadrao),
       statusCode: resposta.statusCode,
+      motivo: motivo,
     );
   }
   return resposta;
