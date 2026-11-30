@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
@@ -12,7 +12,7 @@ import PerguntasAdicionais, {
 } from '../../components/PerguntasAdicionais';
 import Toggle from '../../components/Toggle';
 import { useToast } from '../../components/Toast';
-import { OPERADORES_CONDICAO, operadorPrecisaValor, rotuloCondicao } from '../../formularios/visibilidade';
+import { OPERADORES_CONDICAO, operadorPrecisaValor, perguntasVisiveis, rotuloCondicao } from '../../formularios/visibilidade';
 import './formularios.css';
 
 const ABAS = [
@@ -66,6 +66,15 @@ function paraEdicao(formulario) {
       alternativas: p.alternativas ? p.alternativas.map((a) => ({ ...a })) : [],
     })),
   };
+}
+
+/** A prévia fica vinculada ao conteúdo e ao ciclo visíveis ao abrir. */
+export function criarPreviaFormulario({ tipo, programa, formulario, rascunho, editavel, sujo }) {
+  return structuredClone({
+    tipo, programa, status: formulario.status, versao: formulario.versao,
+    publicado: rascunho.publicado, editavel, sujo,
+    perguntas: rascunho.perguntas,
+  });
 }
 
 function serializarCondicao(condicao) {
@@ -156,8 +165,9 @@ export default function FormulariosPage() {
   const [erro, setErro] = useState('');
   const [erroSalvar, setErroSalvar] = useState('');
   const [salvando, setSalvando] = useState(false);
-  const [previa, setPrevia] = useState(false);
-  const [respostasPrevia, setRespostasPrevia] = useState({});
+  const [previa, setPrevia] = useState(null);
+  const [contextoCarregado, setContextoCarregado] = useState('');
+  const requisicaoFormulario = useRef(0);
   const [descartar, setDescartar] = useState(null);
   const [resumo, setResumo] = useState([]);
   const [confirmarExclusao, setConfirmarExclusao] = useState(false);
@@ -195,6 +205,7 @@ export default function FormulariosPage() {
   }, [atualizarResumo]);
 
   const carregar = useCallback(async () => {
+    const requisicao = ++requisicaoFormulario.current;
     setCarregando(true);
     setErro('');
     setErroSalvar('');
@@ -202,7 +213,9 @@ export default function FormulariosPage() {
     setRascunho(null);
     try {
       const dados = await api.formularioCoordenacao(tipo, programaParam || undefined);
+      if (requisicao !== requisicaoFormulario.current) return;
       setFormulario(dados);
+      setContextoCarregado(chaveRascunho(tipo, programaParam));
       const chave = chaveRascunho(tipo, dados.programa || programaParam);
       const preservado = rascunhoFormularioCache.get(chave);
       if (preservado) {
@@ -212,14 +225,16 @@ export default function FormulariosPage() {
         setRascunho(paraEdicao(dados));
       }
     } catch (error) {
-      setErro(error.message || 'Não foi possível carregar o formulário.');
+      if (requisicao === requisicaoFormulario.current) setErro(error.message || 'Não foi possível carregar o formulário.');
     } finally {
-      setCarregando(false);
+      if (requisicao === requisicaoFormulario.current) setCarregando(false);
     }
   }, [tipo, programaParam]);
 
   useEffect(() => {
+    setPrevia(null);
     carregar();
+    return () => { requisicaoFormulario.current += 1; };
   }, [carregar]);
 
   const sujo = useMemo(() => formulario && rascunho && serializar(rascunho) !== serializar(paraEdicao(formulario)), [formulario, rascunho]);
@@ -227,6 +242,11 @@ export default function FormulariosPage() {
   const metaPrograma = programas.find((p) => p.codigo === programaAtual);
   // Sem meta ainda (lista carregando): não trava a UI. Com meta: só o vigente edita.
   const editavel = !metaPrograma || (Boolean(metaPrograma.vigente) && !metaPrograma.encerrado);
+
+  function abrirPrevia() {
+    if (carregando || !rascunho || contextoCarregado !== chaveRascunho(tipo, programaParam)) return;
+    setPrevia(criarPreviaFormulario({ tipo, programa: programaAtual, formulario, rascunho, editavel, sujo: Boolean(sujo) }));
+  }
 
   function trocar(chave, valor) {
     const aplicar = () => {
@@ -423,7 +443,7 @@ export default function FormulariosPage() {
         </div>
         {rascunho && <div className="studio-header-actions">
           <Link className="mini-btn" to={`/coordenacao/formularios/respostas?tipo=${tipo}&programa=${encodeURIComponent(programaAtual)}`}><Icon name="chart" size={16} /> Consultar respostas</Link>
-          <button type="button" className="mini-btn" onClick={() => { setRespostasPrevia({}); setPrevia(true); }}><Icon name="eye" size={16} /> Ver prévia</button>
+          <button type="button" className="mini-btn" disabled={carregando || contextoCarregado !== chaveRascunho(tipo, programaParam)} onClick={abrirPrevia}><Icon name="eye" size={16} /> Ver prévia</button>
         </div>}
       </header>
 
@@ -608,22 +628,7 @@ export default function FormulariosPage() {
         />
       )}
 
-      {previa && rascunho && (
-        <Modal titulo={`Prévia: cadastro de ${aba.rotulo.toLowerCase()}`} descricao="É assim que o aluno vê a seção de perguntas adicionais." onFechar={() => setPrevia(false)} tamanho="lg">
-          {rascunho.perguntas.length === 0 ? (
-            <p className="empty-copy">Sem perguntas adicionais — o aluno verá apenas os campos padrão do cadastro.</p>
-          ) : (
-            <div className="preview-form">
-              {!rascunho.publicado && <p className="detail-warn"><Icon name="alert" size={15} /> Rascunho: os alunos só verão estas perguntas depois de publicar e salvar.</p>}
-              <PerguntasAdicionais
-                perguntas={rascunho.perguntas.filter((p) => p.enunciado.trim())}
-                valores={respostasPrevia}
-                onChange={(id, valor) => setRespostasPrevia((atual) => ({ ...atual, [id]: valor }))}
-              />
-            </div>
-          )}
-        </Modal>
-      )}
+      {previa && <PreviaFormulario previa={previa} onFechar={() => setPrevia(null)} />}
 
       {confirmarEncerrar && (
         <Modal
@@ -677,6 +682,47 @@ export default function FormulariosPage() {
         />
       )}
     </section>
+  );
+}
+
+export function PreviaFormulario({ previa, onFechar }) {
+  const [respostas, setRespostas] = useState({});
+  const publico = ABAS.find((a) => a.tipo === previa.tipo)?.rotulo.toLowerCase();
+  const total = previa.perguntas.length;
+  const visiveis = perguntasVisiveis(previa.perguntas, respostas).length;
+  const temCondicoes = previa.perguntas.some((p) => p.visivelSe);
+  const problema = validarRascunho(previa.perguntas);
+
+  return (
+    <Modal
+      titulo={`Prévia: cadastro de ${publico}`}
+      descricao="Veja como este formulário ficará para o aluno após a publicação. As respostas aqui são apenas para teste."
+      onFechar={onFechar}
+      tamanho="lg"
+      className="studio-preview-modal"
+    >
+      <div className="studio-preview-context">
+        <span><Icon name="calendar" size={15} /> Programa {previa.programa}</span>
+        <span><Icon name="eye" size={15} /> Simulação de publicação</span>
+        <strong>{total} {total === 1 ? 'pergunta' : 'perguntas'}</strong>
+      </div>
+      <div className="preview-form">
+        {problema ? (
+          <p className="form-error" role="alert"><Icon name="alert" size={16} /> {problema} Corrija no editor para visualizar o formulário como publicado.</p>
+        ) : total === 0 ? (
+          <p className="empty-copy">Sem perguntas adicionais. O cadastro tem apenas os campos fixos do perfil.</p>
+        ) : (
+          <>
+            {temCondicoes && <p className="studio-preview-notice" role="status"><Icon name="info" size={16} /> {visiveis} de {total} perguntas visíveis. As perguntas condicionais aparecem conforme suas respostas, como no cadastro publicado.</p>}
+            <PerguntasAdicionais
+              perguntas={previa.perguntas}
+              valores={respostas}
+              onChange={(id, valor) => setRespostas((atual) => ({ ...atual, [id]: valor }))}
+            />
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

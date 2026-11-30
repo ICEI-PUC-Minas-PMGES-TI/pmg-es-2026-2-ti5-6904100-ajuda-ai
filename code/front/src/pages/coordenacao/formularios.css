@@ -134,6 +134,13 @@
 .studio-save-actions .primary-button .icon { margin: 0; }
 .studio-save-actions .primary-button:disabled { opacity: .45; cursor: not-allowed; }
 .studio-save-actions .link-btn { font-size: .71rem; color: #94829e; }
+.studio-preview-modal.modal-card { width: min(100%, 800px); }
+.studio-preview-context { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 18px; padding: 12px 14px; border: 1px solid #e6e0ee; border-radius: 9px; background: #faf7fd; color: #79658d; font-size: .73rem; }
+.studio-preview-context > span { display: inline-flex; align-items: center; gap: 7px; }
+.studio-preview-context > strong { margin-left: auto; color: #62457f; font-size: .72rem; font-weight: 600; }
+.studio-preview-modal .studio-preview-notice { display: flex; align-items: start; gap: 8px; margin: 0 0 12px; padding: 12px; border-radius: 8px; color: #79658d; background: #f5f0fa; font-size: .75rem; line-height: 1.6; }
+.studio-preview-notice > .icon { flex-shrink: 0; margin-top: 2px; }
+.studio-preview-modal .preview-form { min-width: 0; }
 @media (max-width: 1200px) {
   .forms-studio .dash-header { flex-wrap: wrap; }
   .studio-workspace { grid-template-columns: minmax(0, 1fr) 270px; gap: 18px; }
