@@ -180,7 +180,7 @@ export default function AlunoLayout() {
     ]},
     {secao: 'Campus e recompensas', itens: [
       {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
-      ...(resolucao.participante ? [{to: '/aluno/lojinha', label: 'Lojinha', icon: 'tag'}] : []),
+      {to: '/aluno/lojinha', label: 'Lojinha', icon: 'tag'},
     ]},
     {secao: 'Conta', itens: [
       {to: '/aluno/perfil', label: 'Meu perfil', icon: 'person'},

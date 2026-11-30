@@ -15,5 +15,8 @@
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.18.4",
     "vite": "^7.0.0"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
   }
 }

@@ -32,7 +32,7 @@ function situacaoResgate(valor) {
 
 function podeResgatar(item, saldo) {
   return (
-    Number(saldo) >= item.custoXp
+    saldo !== null && Number(saldo) >= item.custoXp
     && (item.estoque === null || item.estoque > 0)
     && (item.limitePorAluno == null || item.resgatesFeitos < item.limitePorAluno)
   );
@@ -49,6 +49,8 @@ export default function LojinhaPage() {
   const [ocupado, setOcupado] = useState(false);
   const [comprovante, setComprovante] = useState(null);
   const [erro, setErro] = useState('');
+  const [erroResgates, setErroResgates] = useState('');
+  const [semParticipacao, setSemParticipacao] = useState(false);
   const [erroModal, setErroModal] = useState('');
   const controleDetalhe = useRef(null);
   const operacaoResgate = useRef(null);
@@ -57,20 +59,28 @@ export default function LojinhaPage() {
   if (!operacaoResgate.current) operacaoResgate.current = criarOperacaoResgate();
 
   useEffect(() => () => {
-    controleDetalhe.current.invalidate();
+    controleDetalhe.current.invalidar();
   }, []);
 
   const carregar = useCallback(async () => {
     setErro('');
-    try {
-      const [lista, carteira] = await Promise.all([
-        api.lojinhaAluno(),
-        api.saldoLojinhaAluno(),
-      ]);
-      setItens(lista);
-      setSaldo(carteira.saldo ?? 0);
-    } catch (error) {
-      setErro(error.message || 'Não foi possível carregar a lojinha.');
+    const [lista, carteira] = await Promise.allSettled([
+      api.lojinhaAluno(),
+      api.saldoLojinhaAluno(),
+    ]);
+    setSaldo(carteira.status === 'fulfilled' ? carteira.value.saldo ?? 0 : null);
+    if (lista.status === 'fulfilled') {
+      setItens(lista.value);
+      setSemParticipacao(false);
+      if (carteira.status === 'rejected') {
+        setErro(carteira.reason.message || 'Não foi possível carregar seu saldo.');
+      }
+    } else if (lista.reason.status === 403 && lista.reason.motivo === 'sem-participacao') {
+      setItens([]);
+      setSemParticipacao(true);
+      setAba('resgates');
+    } else {
+      setErro(lista.reason.message || 'Não foi possível carregar a lojinha.');
     }
   }, []);
 
@@ -79,13 +89,17 @@ export default function LojinhaPage() {
   }, [carregar]);
 
   const carregarResgates = useCallback(async () => {
-    setErro('');
+    setErroResgates('');
     try {
       setResgates(await api.historicoLojinhaAluno());
     } catch (error) {
-      setErro(error.message || 'Não foi possível carregar seus resgates.');
+      setErroResgates(error.message || 'Não foi possível carregar seus resgates.');
     }
   }, []);
+
+  useEffect(() => {
+    if (aba === 'resgates') carregarResgates();
+  }, [aba, carregarResgates]);
 
   async function abrirDetalhe(item) {
     const consulta = controleDetalhe.current.iniciar();
@@ -193,9 +207,6 @@ export default function LojinhaPage() {
     }
   }
 
-  if (!itens && !erro) return <EstadoCarregando texto="Carregando a lojinha…" />;
-  if (erro && !itens) return <EstadoErro mensagem={erro} onTentar={carregar} />;
-
   return (
     <div className="aluno-page lojinha-page">
       <header className="status-intro lojinha-intro">
@@ -203,9 +214,9 @@ export default function LojinhaPage() {
           <h1>Lojinha</h1>
           <p>Troque suas moedas por recompensas disponíveis para sua participação.</p>
         </div>
-        <div className="lojinha-saldo" aria-label={`Saldo: ${moeda(saldo)} moedas`}>
+        <div className="lojinha-saldo" aria-label={saldo === null ? 'Saldo indisponível' : `Saldo: ${moeda(saldo)} moedas`}>
           <Icon name="tag" size={20} />
-          <span><strong>{moeda(saldo)}</strong> moedas</span>
+          <span><strong>{saldo === null ? '—' : moeda(saldo)}</strong> moedas</span>
         </div>
       </header>
 
@@ -214,7 +225,7 @@ export default function LojinhaPage() {
           type="button"
           className={aba === 'catalogo' ? 'ativo' : ''}
           aria-current={aba === 'catalogo' ? 'page' : undefined}
-          onClick={() => { setAba('catalogo'); setErro(''); }}
+          onClick={() => setAba('catalogo')}
         >
           Recompensas
         </button>
@@ -222,7 +233,7 @@ export default function LojinhaPage() {
           type="button"
           className={aba === 'resgates' ? 'ativo' : ''}
           aria-current={aba === 'resgates' ? 'page' : undefined}
-          onClick={() => { setAba('resgates'); carregarResgates(); }}
+          onClick={() => { if (aba === 'resgates') carregarResgates(); else setAba('resgates'); }}
         >
           Meus resgates
         </button>
@@ -231,10 +242,14 @@ export default function LojinhaPage() {
         </button>
       </nav>
 
-      {erro && <p className="lojinha-erro" role="alert">{erro}</p>}
+      {(aba === 'catalogo' ? erro : erroResgates) && <p className="lojinha-erro" role="alert">{aba === 'catalogo' ? erro : erroResgates}</p>}
 
       {aba === 'catalogo' ? (
-        itens.length ? (
+        itens === null ? (
+          erro ? <EstadoErro mensagem={erro} onTentar={carregar} /> : <EstadoCarregando texto="Carregando a lojinha…" />
+        ) : semParticipacao ? (
+          <EstadoVazio icon="history" titulo="Consulte seus resgates anteriores" texto="O catálogo está disponível apenas durante uma participação ativa. Seus códigos continuam disponíveis em Meus resgates." />
+        ) : itens.length ? (
           <div className="lojinha-grid">
             {itens.map((item) => {
               const disponivel = podeResgatar(item, saldo);
@@ -275,7 +290,7 @@ export default function LojinhaPage() {
           <EstadoVazio icon="tag" titulo="Nenhuma recompensa disponível" texto="Quando houver recompensas disponíveis para sua participação, elas aparecerão aqui." />
         )
       ) : resgates === null ? (
-        erro ? (
+        erroResgates ? (
           <button type="button" className="outline-button" onClick={carregarResgates}>
             Tentar carregar meus resgates novamente
           </button>
@@ -355,7 +370,7 @@ export default function LojinhaPage() {
             <strong className="lojinha-comprovante-codigo">{comprovante.codigo}</strong>
             <p>Saldo restante: {moeda(comprovante.saldoAtual)} moedas</p>
             <div className="lojinha-modal-acoes">
-              <button type="button" className="primary-button inline" onClick={() => { setComprovante(null); setAba('resgates'); carregarResgates(); }}>
+              <button type="button" className="primary-button inline" onClick={() => { setComprovante(null); setAba('resgates'); }}>
                 Ver meus resgates
               </button>
               <button type="button" className="outline-button" onClick={() => setComprovante(null)}>Fechar</button>
