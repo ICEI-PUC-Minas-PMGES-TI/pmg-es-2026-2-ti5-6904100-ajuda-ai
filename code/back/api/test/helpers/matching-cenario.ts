@@ -4,6 +4,7 @@ import {
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
   ChatImagemUploadEntity,
+  ChatEventOutboxEntity,
   MensagemChatEntity,
 } from '../../src/chat/entities/chat.entity.js';
 import { In, type DataSource, type Repository } from 'typeorm';
@@ -99,7 +100,8 @@ export function cenarioMatching(
     periodos: ChatPeriodoEntity[] = [],
     mensagens: MensagemChatEntity[] = [],
     recibos: ChatDestinatarioEntity[] = [],
-    uploadsChat: ChatImagemUploadEntity[] = [];
+    uploadsChat: ChatImagemUploadEntity[] = [],
+    outboxChat: ChatEventOutboxEntity[] = [];
   const locks: string[] = [];
   const tabelas = new Map<Function, any[]>([
     [ChatEntity, conversas],
@@ -108,6 +110,7 @@ export function cenarioMatching(
     [MensagemChatEntity, mensagens],
     [ChatDestinatarioEntity, recibos],
     [ChatImagemUploadEntity, uploadsChat],
+    [ChatEventOutboxEntity, outboxChat],
     [ProgramaEntity, programas],
     [ParticipacaoEntity, participantes],
     [MatchingConfiguracaoEntity, configs],
@@ -252,6 +255,7 @@ export function cenarioMatching(
     periodos,
     mensagens,
     recibos,
+    outboxChat,
     service: new MatchingService(dados, chat),
     operacoes: new VinculosService(
       dados,

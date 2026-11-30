@@ -8,6 +8,8 @@ import {
   mesclarMensagens,
   buscarPaginasChat,
   tituloConversa,
+  identidadeArquivoChat,
+  novoIdClienteChat,
 } from "../src/pages/aluno/chatDados.js";
 
 const server = await createServer({
@@ -49,6 +51,33 @@ test("lista distingue grupo, privado, não lidas e histórico", () => {
     assert.ok(html.includes(texto));
   assert.equal(tituloConversa(chats[1]), "Ana");
 });
+
+test("identidade da imagem usa nome, tamanho e data de modificação", () => {
+  const arquivo = { name: "foto.png", size: 128_000, lastModified: 123 };
+  assert.equal(identidadeArquivoChat(arquivo), identidadeArquivoChat(arquivo));
+  assert.notEqual(
+    identidadeArquivoChat(arquivo),
+    identidadeArquivoChat({ ...arquivo, lastModified: 124 }),
+  );
+});
+
+test("imagem removida mostra erro local sem ação para bloquear a conversa", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(MensagensChat, {
+      mensagens: [{ id: 8, temImagem: true, imagemUrl: null }],
+      meusIds: [],
+      imagensIndisponiveis: new Set([8]),
+    }),
+  );
+  assert.ok(html.includes("Esta imagem não está mais disponível."));
+  assert.ok(!html.includes("Tentar obter link da imagem"));
+});
+
+test("UUID de idempotência tem fallback quando randomUUID não está disponível", () => {
+  const uuid = novoIdClienteChat({});
+  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+});
+
 test("mensagens usam a identidade da participação e os recibos reais", () => {
   const html = renderToStaticMarkup(
     React.createElement(MensagensChat, {
@@ -70,8 +99,16 @@ test("mensagens usam a identidade da participação e os recibos reais", () => {
           id: 3,
           remetenteParticipacaoId: 1,
           remetenteNome: "Ana",
+          temImagem: true,
           imagemUrl: "https://storage.test/chat/image.png",
           texto: "Imagem",
+        },
+        {
+          id: 4,
+          remetenteParticipacaoId: 1,
+          texto: "Imagem",
+          temImagem: true,
+          imagemUrl: null,
         },
       ],
       meusIds: [100],
@@ -84,6 +121,7 @@ test("mensagens usam a identidade da participação e os recibos reais", () => {
   assert.doesNotMatch(html, /Lida por todos/);
   assert.match(html, /alt="Imagem enviada na conversa"/);
   assert.match(html, /https:\/\/storage\.test\/chat\/image\.png/);
+  assert.ok(html.includes("Tentar obter link da imagem"));
 });
 test("confirmação de leitura do grupo indica todos os destinatários", () => {
   const html = renderToStaticMarkup(
@@ -192,11 +230,14 @@ test("API usa JWT do aluno, cursor e UUID de envio sem publicar autoria fornecid
     const id = "63be4551-9576-48ef-9dd8-d0ede2e7ab8e";
     await cliente.api.enviarMensagemChat(7, "Olá", "bia@pucminas.edu.br", id);
     await cliente.api.enviarMensagemChat(7, "Olá", "bia@pucminas.edu.br", id);
+    const idImagem = "7e6bf627-54ca-487e-8f02-dbcfbdc79c17";
     await cliente.api.enviarImagemChat(
       7,
       new Blob(["imagem"], { type: "image/png" }),
       "bia@pucminas.edu.br",
+      idImagem,
     );
+    await cliente.api.renovarImagemChat(7, 1, "bia@pucminas.edu.br");
     assert.ok(pedidos[0].url.includes("programa=2026%2F2"));
     assert.ok(pedidos[1].url.includes("depoisDe=0"));
     assert.ok(
@@ -211,6 +252,8 @@ test("API usa JWT do aluno, cursor e UUID de envio sem publicar autoria fornecid
     assert.ok(pedidos[4].body instanceof FormData);
     assert.equal(pedidos[4].headers.Authorization, "Bearer jwt-aluno");
     assert.equal(pedidos[4].body.get("arquivo").type, "image/png");
+    assert.equal(pedidos[4].body.get("clientId"), idImagem);
+    assert.ok(pedidos[5].url.endsWith("/chats/7/mensagens/1/imagem"));
     await assert.rejects(cliente.api.chats("outra@pucminas.edu.br"), {
       status: 401,
     });

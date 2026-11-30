@@ -62,13 +62,51 @@ class StreamChat extends http.BaseClient {
   }
 }
 
+class CapturaUploadImagem extends http.BaseClient {
+  http.MultipartRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    this.request = request as http.MultipartRequest;
+    final body = utf8.encode(jsonEncode(mensagem(12, 'Imagem')));
+    return http.StreamedResponse(
+      Stream.value(body),
+      201,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+  }
+}
+
 void main() {
+  test('envia imagem multipart com JWT e UUID idempotente', () async {
+    final client = CapturaUploadImagem();
+    final api = ChatApi(token: () => 'jwt', baseUrl: '', client: client);
+    final id = novoIdMensagemChat();
+
+    await api.enviarImagem(7, [1, 2, 3], 'foto.png', id);
+
+    expect(client.request!.url.path, '/chats/7/imagens');
+    expect(client.request!.headers['authorization'], 'Bearer jwt');
+    expect(client.request!.fields, {'clientId': id});
+    expect(client.request!.files.single.field, 'arquivo');
+    expect(client.request!.files.single.filename, 'foto.png');
+    expect(await client.request!.files.single.finalize().toBytes(), [1, 2, 3]);
+    api.fechar();
+    client.close();
+  });
+
   testWidgets('exibe imagens recebidas nas conversas', (tester) async {
     final api = ChatApi(
       token: () => 'jwt',
       baseUrl: '',
       client: MockClient((request) async {
         expect(request.headers['authorization'], 'Bearer jwt');
+        if (request.url.path.endsWith('/mensagens/1/imagem')) {
+          return json({
+            'imagemUrl': 'https://storage.test/chat/image-renewed.png',
+            'expiraEm': '2026-11-24T12:15:00Z',
+          });
+        }
         return json({
           ...conversa(pode: false),
           'mensagens': [
@@ -276,6 +314,7 @@ void main() {
       final id = novoIdMensagemChat();
       await api.enviar(7, 'Olá', id);
       await api.enviar(7, 'Olá', id);
+      await api.renovarImagem(7, 1);
       expect(
         pedidos.every((p) => p.headers['authorization'] == 'Bearer jwt'),
         isTrue,
@@ -284,6 +323,7 @@ void main() {
       expect(pedidos[1].url.queryParameters['depoisDe'], '0');
       expect(pedidos[2].body, pedidos[3].body);
       expect(jsonDecode(pedidos[2].body), {'texto': 'Olá', 'clientId': id});
+      expect(pedidos[4].url.path, '/chats/7/mensagens/1/imagem');
       expect(
         RegExp(
           r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',

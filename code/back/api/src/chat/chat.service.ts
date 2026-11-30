@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
@@ -20,7 +21,7 @@ import {
   LessThanOrEqual,
 } from 'typeorm';
 import { Observable } from 'rxjs';
-import { detectarTipoCardapio } from '../campus/cardapios/cardapio-arquivo.js';
+import { detectarTipoImagem } from '../common/arquivo-imagem.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { parAtualValido } from '../participacoes/vinculos-atuais.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
@@ -28,6 +29,7 @@ import { matchingLiberado } from '../programas/etapas.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
 import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
 import { MatchingGrupoEntity } from '../matching/entities/grupo.entity.js';
+import { ChatEventsService } from './chat-events.service.js';
 import {
   ChatEntity,
   ChatPeriodoEntity,
@@ -46,10 +48,29 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
-type ChatImageStorage = Pick<
-  AzureBlobStorageService,
-  'enviar' | 'excluir' | 'sasLeitura'
->;
+type ChatImageStorage = Pick<AzureBlobStorageService, 'enviar' | 'sasLeitura'>;
+
+const UUID_CLIENTE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function chaveImagemChat(
+  chatId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${clientId}-${hash}.${extensao}`;
+}
+
+function chaveImagemChatLegada(
+  chatId: number,
+  participacaoId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${participacaoId}/${clientId}-${hash}.${extensao}`;
+}
 
 @Injectable()
 export class ChatService {
@@ -60,6 +81,9 @@ export class ChatService {
     @Optional()
     @Inject(AzureBlobStorageService)
     private readonly storage?: ChatImageStorage,
+    @Optional()
+    @Inject(ChatEventsService)
+    private readonly eventos?: ChatEventsService,
   ) {}
 
   private exigirStorage(): ChatImageStorage {
@@ -210,17 +234,28 @@ export class ChatService {
     );
     return mensagens.map((m) => {
       const recibos = estados.get(m.id)!;
-      const imagemUrl = m.imagemChave
-        ? this.exigirStorage()
-            .sasLeitura('chat', m.imagemChave.slice('chat/'.length))
-            .url
-        : null;
+      let imagemUrl: string | null = null;
+      if (m.imagemChave) {
+        try {
+          imagemUrl = this.exigirStorage().sasLeitura(
+            'chat',
+            m.imagemChave.slice('chat/'.length),
+          ).url;
+        } catch (erro) {
+          this.logger.warn(
+            `Não foi possível gerar link da imagem da mensagem ${m.id}: ${
+              erro instanceof Error ? erro.message : String(erro)
+            }`,
+          );
+        }
+      }
       return {
         id: m.id,
         chatId: m.chatId,
         remetenteParticipacaoId: m.remetenteParticipacaoId,
         texto: m.texto,
         imagemUrl,
+        temImagem: Boolean(m.imagemChave),
         remetenteNome: m.remetenteNome,
         clientId: m.clientId,
         criadaEm: m.criadaEm,
@@ -639,6 +674,25 @@ export class ChatService {
     });
   }
 
+  async renovarImagem(chatId: number, mensagemId: number, email: string) {
+    if (!Number.isSafeInteger(mensagemId) || mensagemId < 1)
+      throw new BadRequestException('Identificador de mensagem inválido.');
+    return this.comAcesso(chatId, email, false, async (manager, c) => {
+      const mensagem = await manager
+        .getRepository(MensagemChatEntity)
+        .findOne({ where: { id: mensagemId, chatId } });
+      if (!mensagem || !mensagemNoHistorico(mensagem.id, c.intervalos))
+        throw new GoneException('Esta imagem não está mais disponível.');
+      if (!mensagem.imagemChave)
+        throw new GoneException('Esta imagem não está mais disponível.');
+      const sas = this.exigirStorage().sasLeitura(
+        'chat',
+        mensagem.imagemChave.slice('chat/'.length),
+      );
+      return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
+    });
+  }
+
   async enviarMensagem(
     chatId: number,
     email: string,
@@ -653,12 +707,7 @@ export class ChatService {
       throw new BadRequestException(
         'Escreva uma mensagem de até 4000 caracteres.',
       );
-    if (
-      clientId !== undefined &&
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        clientId,
-      )
-    )
+    if (clientId !== undefined && !UUID_CLIENTE.test(clientId))
       throw new BadRequestException('Identificador de mensagem inválido.');
     return this.comAcesso(chatId, email, true, async (manager, c) => {
       const repo = manager.getRepository(MensagemChatEntity);
@@ -733,22 +782,71 @@ export class ChatService {
     chatId: number,
     email: string,
     arquivo: Buffer | undefined,
+    clientId?: string,
   ) {
     if (!arquivo?.length || arquivo.length > 5 * 1024 * 1024)
       throw new BadRequestException('Envie uma imagem de até 5 MB.');
-    const tipo = detectarTipoCardapio(arquivo);
-    if (tipo !== 'image/png' && tipo !== 'image/jpeg' && tipo !== 'image/webp')
+    const tipo = detectarTipoImagem(arquivo);
+    if (!tipo)
       throw new BadRequestException('Envie uma imagem PNG, JPEG ou WebP.');
     const extensao =
       tipo === 'image/png' ? 'png' : tipo === 'image/jpeg' ? 'jpg' : 'webp';
+    if (clientId !== undefined && !UUID_CLIENTE.test(clientId))
+      throw new BadRequestException('Identificador de mensagem inválido.');
+    const idempotencia = clientId ?? randomUUID();
+    const hash = createHash('sha256').update(arquivo).digest('hex');
     const storage = this.exigirStorage();
 
-    await this.comAcesso(chatId, email, true, async (_manager, contexto) => {
-      if (!contexto.podeEnviar)
-        throw new ConflictException(contexto.motivoBloqueio!);
-    });
+    const preparacao = await this.comAcesso(
+      chatId,
+      email,
+      true,
+      async (manager, contexto) => {
+        const repo = manager.getRepository(MensagemChatEntity);
+        const anterior = await repo.findOne({
+          where: {
+            chatId,
+            remetenteParticipacaoId: In(contexto.ids),
+            clientId: idempotencia,
+          },
+        });
+        if (anterior) {
+          const chaveEstavel = chaveImagemChat(
+            chatId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          const chaveAnterior = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== chaveEstavel &&
+            anterior.imagemChave !== chaveAnterior
+          )
+            throw new ConflictException(
+              'O identificador já foi usado para outra imagem.',
+            );
+          if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
+            throw new GoneException('Esta imagem não está mais disponível.');
+          return {
+            mensagem: (await this.serializar(manager, [anterior]))[0],
+          };
+        }
+        if (!contexto.podeEnviar)
+          throw new ConflictException(contexto.motivoBloqueio!);
+        return {
+          nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
+        };
+      },
+    );
+    if ('mensagem' in preparacao) return preparacao.mensagem;
 
-    const nome = `chats/${chatId}/${randomUUID()}.${extensao}`;
+    const nome = preparacao.nome;
     const chave = `chat/${nome}`;
     await this.dados.transaction(async (manager) => {
       const reservas = manager.getRepository(ChatImagemUploadEntity);
@@ -778,7 +876,7 @@ export class ChatService {
     }, 5 * 60 * 1000);
     renovarReserva.unref();
     try {
-      await storage.enviar('chat', nome, arquivo, tipo, {
+      const blob = await storage.enviar('chat', nome, arquivo, tipo, {
         cacheControl: 'private, no-store',
       });
       return await this.comAcesso(chatId, email, true, async (manager, c) => {
@@ -787,31 +885,56 @@ export class ChatService {
           where: { imagemChave: chave },
           lock: { mode: 'pessimistic_write' },
         });
+        const repoMensagens = manager.getRepository(MensagemChatEntity);
+        const anterior = await repoMensagens.findOne({
+          where: {
+            chatId,
+            remetenteParticipacaoId: In(c.ids),
+            clientId: idempotencia,
+          },
+        });
+        if (anterior) {
+          const chaveLegada = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== chave &&
+            anterior.imagemChave !== chaveLegada
+          )
+            throw new ConflictException(
+              'O identificador já foi usado para outra imagem.',
+            );
+          if (!mensagemNoHistorico(anterior.id, c.intervalos))
+            throw new GoneException('Esta imagem não está mais disponível.');
+          if (reserva) await reservas.delete({ imagemChave: chave });
+          return (await this.serializar(manager, [anterior]))[0];
+        }
         if (!reserva)
           throw new ConflictException(
             'A reserva da imagem expirou. Envie a imagem novamente.',
           );
-        if (!c.podeEnviar)
-          throw new ConflictException(c.motivoBloqueio!);
-        const mensagem = await manager
-          .getRepository(MensagemChatEntity)
-          .save(
-            manager.getRepository(MensagemChatEntity).create({
-              chatId,
-              remetenteParticipacaoId: c.minhaParticipacaoId,
-              texto: 'Imagem',
-              imagemChave: chave,
-              remetenteNome: (
-                c.atuais.find((p) => p.id === c.minhaParticipacaoId)?.respostas
-                  ?.nome || email
-              ).slice(0, 160),
-              clientId: randomUUID(),
-              criadaEm: new Date(),
-              estado: 'enviada',
-              entregueEm: null,
-              lidaEm: null,
-            }),
-          );
+        if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
+        const mensagem = await repoMensagens.save(
+          repoMensagens.create({
+            chatId,
+            remetenteParticipacaoId: c.minhaParticipacaoId,
+            texto: 'Imagem',
+            imagemChave: blob.chave,
+            remetenteNome: (
+              c.atuais.find((p) => p.id === c.minhaParticipacaoId)?.respostas
+                ?.nome || email
+            ).slice(0, 160),
+            clientId: idempotencia,
+            criadaEm: new Date(),
+            estado: 'enviada',
+            entregueEm: null,
+            lidaEm: null,
+          }),
+        );
         const destinatarios = c.atuais.filter(
           (p) => p.id !== c.minhaParticipacaoId,
         );
@@ -842,61 +965,119 @@ export class ChatService {
         return serializada;
       });
     } catch (erro) {
-      let blobRemovido = false;
-      try {
-        await storage.excluir('chat', nome);
-        blobRemovido = true;
-      } catch (falhaRemocao) {
-        if (falhaRemocao instanceof NotFoundException) blobRemovido = true;
-        else
-          this.logger.warn(
-            `Não foi possível remover imediatamente a imagem do chat ${chatId}; a limpeza posterior tentará removê-la: ${
-              falhaRemocao instanceof Error
-                ? falhaRemocao.message
-                : String(falhaRemocao)
-            }`,
-          );
-      }
-      if (blobRemovido) {
+      let erroFinal = erro;
+      if (this.ehDuplicidadeClientId(erro)) {
         try {
-          await this.dados.transaction(async (manager) => {
-            await manager
-              .getRepository(ChatImagemUploadEntity)
-              .delete({ imagemChave: chave });
-          });
-        } catch (falhaReserva) {
-          this.logger.warn(
-            `Não foi possível remover a reserva concluída de uma imagem do chat: ${
-              falhaReserva instanceof Error
-                ? falhaReserva.message
-                : String(falhaReserva)
-            }`,
+          const existente = await this.comAcesso(
+            chatId,
+            email,
+            false,
+            async (manager, contexto) => {
+              const anterior = await manager
+                .getRepository(MensagemChatEntity)
+                .findOne({
+                  where: {
+                    chatId,
+                    remetenteParticipacaoId: In(contexto.ids),
+                    clientId: idempotencia,
+                  },
+                });
+              if (!anterior) return null;
+              const chaveLegada = chaveImagemChatLegada(
+                chatId,
+                anterior.remetenteParticipacaoId,
+                idempotencia,
+                hash,
+                extensao,
+              );
+              if (
+                anterior.imagemChave !== chave &&
+                anterior.imagemChave !== chaveLegada
+              )
+                throw new ConflictException(
+                  'O identificador já foi usado para outra imagem.',
+                );
+              if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
+                throw new GoneException('Esta imagem não está mais disponível.');
+              await manager
+                .getRepository(ChatImagemUploadEntity)
+                .delete({ imagemChave: chave });
+              return (await this.serializar(manager, [anterior]))[0];
+            },
           );
+          if (existente) return existente;
+        } catch (falhaRecuperacao) {
+          erroFinal = falhaRecuperacao;
         }
       }
-      throw erro;
+      this.logger.warn(
+        `Imagem do chat ${chatId} preservada após falha para evitar remover um upload concorrente.`,
+      );
+      throw erroFinal;
     } finally {
       clearInterval(renovarReserva);
     }
   }
 
+  private ehDuplicidadeClientId(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const causa = erro as {
+      code?: unknown;
+      constraint?: unknown;
+      driverError?: { code?: unknown; constraint?: unknown };
+    };
+    const codigo = causa.driverError?.code ?? causa.code;
+    const constraint = causa.driverError?.constraint ?? causa.constraint;
+    return codigo === '23505' && constraint === 'uq_chat_mensagem_cliente';
+  }
+
+  private ehViolacaoUnica(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const causa = erro as {
+      code?: unknown;
+      driverError?: { code?: unknown };
+    };
+    return (causa.driverError?.code ?? causa.code) === '23505';
+  }
+
   async observarMensagens(chatId: number, email: string, expiraEm: number) {
-    const autorizacaoInicial = await this.comAcesso(
-      chatId,
-      email,
-      false,
-      async (_manager, contexto) => ({
-        ids: contexto.ids,
-        acesso: this.acesso(contexto),
+    let limite: ReturnType<typeof setTimeout> | undefined;
+    const autorizacaoInicial = await Promise.race([
+      this.comAcesso(
+        chatId,
+        email,
+        false,
+        async (_manager, contexto) => ({
+          ids: contexto.ids,
+          acesso: this.acesso(contexto),
+        }),
+      ),
+      new Promise<never>((_, rejeitar) => {
+        limite = setTimeout(
+          () =>
+            rejeitar(
+              new ServiceUnavailableException(
+                'A abertura da atualização do chat excedeu o tempo limite.',
+              ),
+            ),
+          10_000,
+        );
       }),
-    );
+    ]).finally(() => {
+      if (limite) clearTimeout(limite);
+    });
     return new Observable<MessageEvent>((assinante) => {
       let ocupado = false,
         terminado = false,
+        repetir = false,
         revisao: number | undefined;
       let ultimoHeartbeat = Date.now();
       const consultar = async () => {
-        if (ocupado || terminado) return;
+        if (terminado) return;
+        if (ocupado) {
+          repetir = true;
+          return;
+        }
         if (Date.now() >= expiraEm) {
           terminado = true;
           assinante.complete();
@@ -937,12 +1118,25 @@ export class ChatService {
           }
         } finally {
           ocupado = false;
+          if (repetir && !terminado) {
+            repetir = false;
+            void consultar();
+          }
         }
       };
+      const assinatura = this.eventos
+        ?.observar(chatId)
+        .subscribe(() => void consultar());
       void consultar();
-      const timer = setInterval(() => {
-        void consultar();
-      }, 2000);
+      let timer: ReturnType<typeof setTimeout>;
+      const agendarConsulta = () => {
+        const intervalo = this.eventos?.conectado() ? 15000 : 2000;
+        timer = setTimeout(() => {
+          void consultar();
+          agendarConsulta();
+        }, intervalo);
+      };
+      agendarConsulta();
       const expirar = setTimeout(
         () => {
           terminado = true;
@@ -952,8 +1146,9 @@ export class ChatService {
       );
       return () => {
         terminado = true;
-        clearInterval(timer);
+        clearTimeout(timer);
         clearTimeout(expirar);
+        assinatura?.unsubscribe();
       };
     });
   }

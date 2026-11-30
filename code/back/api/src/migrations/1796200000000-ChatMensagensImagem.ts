@@ -6,8 +6,8 @@ function schemaDe(queryRunner: QueryRunner): string {
   return `"${schema.replaceAll('"', '""')}"`;
 }
 
-export class ChatMensagensImagem1795500000000 implements MigrationInterface {
-  name = 'ChatMensagensImagem1795500000000';
+export class ChatMensagensImagem1796200000000 implements MigrationInterface {
+  name = 'ChatMensagensImagem1796200000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     const schema = schemaDe(queryRunner);

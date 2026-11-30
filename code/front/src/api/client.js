@@ -193,9 +193,17 @@ function query(params) {
 export async function streamChatMessages(chatId, email, onEvent, signal, onStatus = () => {}) {
   const token = getAlunoToken(email);
   if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
+  const abertura = new AbortController();
+  const abortarAbertura = () => abertura.abort();
+  if (signal?.aborted) abertura.abort();
+  else signal?.addEventListener('abort', abortarAbertura, { once: true });
+  const limite = globalThis.setTimeout(abortarAbertura, 12_000);
   const response = await fetch(`${API_BASE}/chats/${chatId}/events`, {
     headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
-    signal,
+    signal: abertura.signal,
+  }).finally(() => {
+    clearTimeout(limite);
+    signal?.removeEventListener('abort', abortarAbertura);
   });
   if (!response.ok) {
     let message = `Erro ${response.status}`;
@@ -406,10 +414,14 @@ export const api = {
   enviarMensagemChat(id, texto, email, clientId) {
     return request(`/chats/${id}/mensagens`, { method: 'POST', body: { texto, clientId }, aluno: exigirEmailChat(email) });
   },
-  enviarImagemChat(id, arquivo, email) {
+  enviarImagemChat(id, arquivo, email, clientId = crypto.randomUUID()) {
     const body = new FormData();
     body.append('arquivo', arquivo);
+    body.append('clientId', clientId);
     return requestMapa(`/chats/${id}/imagens`, { method: 'POST', body, aluno: exigirEmailChat(email) });
+  },
+  renovarImagemChat(id, mensagemId, email) {
+    return request(`/chats/${id}/mensagens/${mensagemId}/imagem`, { aluno: exigirEmailChat(email) });
   },
   gruposMatching(programa) {
     return request(`/coordenacao/matching/grupos${query({ programa })}`);

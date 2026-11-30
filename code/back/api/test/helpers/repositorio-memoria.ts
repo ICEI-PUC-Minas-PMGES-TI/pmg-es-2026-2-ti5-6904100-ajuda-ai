@@ -5,9 +5,14 @@ import type { Repository } from 'typeorm';
  * e `In(...)`, gera ids e datas de criação/atualização.
  */
 export function repositorioEmMemoria<
-  T extends { id: number; criadoEm?: Date; atualizadoEm?: Date },
+  T extends { id: number | string; criadoEm?: Date; atualizadoEm?: Date },
 >(registros: T[] = []): Repository<T> {
-  let proximoId = registros.reduce((maior, r) => Math.max(maior, r.id), 0) + 1;
+  let proximoId =
+    registros.reduce(
+      (maior, r) =>
+        typeof r.id === 'number' ? Math.max(maior, r.id) : maior,
+      0,
+    ) + 1;
 
   const corresponde = (registro: T, where: Record<string, unknown> = {}) =>
     Object.entries(where).every(([chave, valor]) => {
@@ -37,12 +42,13 @@ export function repositorioEmMemoria<
       : corresponde(registro, where);
 
   const salvar = async (entidade: T) => {
-    if (!entidade.id) {
-      entidade.id = proximoId++;
-      entidade.criadoEm = new Date(Date.now() + entidade.id);
+    let anterior = registros.find((r) => r.id === entidade.id);
+    if (!anterior) {
+      if (!entidade.id) entidade.id = proximoId++;
+      entidade.criadoEm ??= new Date(Date.now() + proximoId);
       registros.push(entidade);
+      anterior = entidade;
     }
-    const anterior = registros.find((r) => r.id === entidade.id);
     if (anterior && anterior !== entidade) Object.assign(anterior, entidade);
     entidade.atualizadoEm = new Date();
     return entidade;

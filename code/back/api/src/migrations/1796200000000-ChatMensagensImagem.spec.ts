@@ -1,5 +1,5 @@
 import type { QueryRunner } from 'typeorm';
-import { ChatMensagensImagem1795500000000 } from './1795500000000-ChatMensagensImagem.js';
+import { ChatMensagensImagem1796200000000 } from './1796200000000-ChatMensagensImagem.js';
 
 function runner(
   imagens = 0,
@@ -20,7 +20,7 @@ function runner(
 }
 
 describe('ChatMensagensImagem', () => {
-  const migration = new ChatMensagensImagem1795500000000();
+  const migration = new ChatMensagensImagem1796200000000();
 
   it('adiciona a chave privada da imagem às mensagens', async () => {
     const { qr, executado } = runner();
