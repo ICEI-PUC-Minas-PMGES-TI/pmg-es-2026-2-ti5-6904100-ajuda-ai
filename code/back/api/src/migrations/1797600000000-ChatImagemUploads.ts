@@ -1,7 +1,7 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class ChatImagemUploads1795600000000 implements MigrationInterface {
-  name = 'ChatImagemUploads1795600000000';
+export class ChatImagemUploads1797600000000 implements MigrationInterface {
+  name = 'ChatImagemUploads1797600000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     const schema =

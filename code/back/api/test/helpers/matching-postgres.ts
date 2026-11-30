@@ -1,6 +1,6 @@
 import { OperacaoExecucaoMatching1795300000000 } from '../../src/migrations/1795300000000-OperacaoExecucaoMatching.js';
 import { RevisaoRecibosChat1795400000000 } from '../../src/migrations/1795400000000-RevisaoRecibosChat.js';
-import { ChatImagemUploads1795600000000 } from '../../src/migrations/1795600000000-ChatImagemUploads.js';
+import { ChatImagemUploads1797600000000 } from '../../src/migrations/1797600000000-ChatImagemUploads.js';
 import { ChatMensagensImagem1796200000000 } from '../../src/migrations/1796200000000-ChatMensagensImagem.js';
 import { ChatEventosOutbox1796300000000 } from '../../src/migrations/1796300000000-ChatEventosOutbox.js';
 import { ChatEventosOutboxRetencao1796400000000 } from '../../src/migrations/1796400000000-ChatEventosOutboxRetencao.js';
@@ -122,10 +122,10 @@ export const MIGRACOES_MATCHING_NOVO = [
   ChatGruposAcesso1794500000000,
   OperacaoExecucaoMatching1795300000000,
   RevisaoRecibosChat1795400000000,
-  ChatImagemUploads1795600000000,
   ChatMensagensImagem1796200000000,
   ChatEventosOutbox1796300000000,
   ChatEventosOutboxRetencao1796400000000,
+  ChatImagemUploads1797600000000,
 ];
 export const ENTIDADES_TESTE_MATCHING = [
   ...new Set([
