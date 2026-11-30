@@ -94,6 +94,7 @@ function banco({
           custoXp: 30,
           condicoesRetirada: 'Secretaria',
           criadoEm: new Date(),
+          saldoApos: 70,
         };
         return [resgateSalvo];
       }
