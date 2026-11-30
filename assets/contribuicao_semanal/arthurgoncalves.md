@@ -68,5 +68,16 @@
 - Revisão das migrations da gamificação: adoção de schema legado só com estrutura idêntica e registro do programa da troca nos resgates;
 - Correção do build da API e da execução das migrations;
 - Tela web: fila de resgates filtrada no servidor e aviso do ajuste de XP já registrado pelo extrato;
-- Testes da fila de resgates e do ajuste de XP no front-end;
-- PR #70 (Arthur_gv → Sprint-6) mesclado na Sprint-6 (24/11).
+- Testes da fila de resgates e do ajuste de XP no front-end.
+
+### Semana 12 (24/11 - 01/12)
+
+- Implementação da consulta de participantes e do painel da coordenação (F10 – #32), com seis indicadores calculados a partir do banco: candidaturas em análise, padrinhos aprovados, apadrinhados aprovados, candidatos não aprovados, participantes sem vínculo e grupos confirmados;
+- Cada card do painel leva à lista com a mesma contagem, já com a aba e o filtro corretos em Candidaturas;
+- Etapa atual do programa no cabeçalho do painel e estado vazio para programa sem participantes, em vez de cards zerados;
+- Pontos de atenção completos, sem o corte em 4, com dois itens novos: padrinhos aprovados sem apadrinhado e resgates aguardando entrega (integração com a lojinha – F29);
+- Filtro "Sem vínculo" na aba Padrinhos das Candidaturas (front-end e API), com a mesma regra da contagem do painel;
+- Filtro mantido ao trocar entre Padrinhos e Apadrinhados em Candidaturas (Aguardando decisão ↔ Aguardando aprovação, Aprovadas ↔ Aprovados, Rejeitadas ↔ Rejeitados, Sem vínculo ↔ Sem vínculo);
+- Botão "Ver perfil" na tela Usuários para qualquer participante, inclusive apadrinhados (papel, respostas, situação e grupo);
+- Fila de resgates aberta já filtrada pelo programa quando acessada pelo atalho do painel;
+- App mobile: aviso de que a entrega de resgates é feita na versão web da coordenação.
