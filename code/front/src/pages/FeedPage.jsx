@@ -9,6 +9,7 @@ import {
 import { abrirFeedStream } from "../api/feed-stream";
 import { consultarFeedAutorizado } from "../api/feed-access";
 import Icon from "../components/Icon";
+import MenuSelect from "../components/MenuSelect";
 import Modal from "../components/Modal";
 import "../feed.css";
 
@@ -23,6 +24,13 @@ export function filtrarPublicacoes(itens, categoria) {
   return categoria
     ? itens.filter((post) => post.categoria === categoria)
     : itens;
+}
+
+/** Opções do filtro: categorias padrão + as que já existem nos posts. */
+export function categoriasDoFeed(itens) {
+  return [
+    ...new Set([...categoriasFeed, ...itens.map((post) => post.categoria)]),
+  ];
 }
 
 /** Aluno que não participa do ciclo não abre o feed, nem por URL direta. */
@@ -341,9 +349,7 @@ export function FeedView({
   // Semestre anterior: só consulta (e remoção), sem publicar nem editar.
   const consultandoAntigo = Boolean(semestre) && semestre !== ciclos?.atual;
   const visiveis = filtrarPublicacoes(itens, categoria);
-  const categorias = [
-    ...new Set([...categoriasFeed, ...itens.map((post) => post.categoria)]),
-  ];
+  const categorias = categoriasDoFeed(itens);
   return (
     <section className="feed-page">
       <header className="dash-header">
@@ -370,23 +376,17 @@ export function FeedView({
         )}
       </header>
       {ciclos && ciclos.semestres.length > 1 && (
-        <label className="feed-filter">
-          Semestre
-          <select
-            value={semestre || ciclos.atual}
-            onChange={(event) =>
-              setSemestre(
-                event.target.value === ciclos.atual ? "" : event.target.value,
-              )
-            }
-          >
-            {ciclos.semestres.map((valor) => (
-              <option key={valor} value={valor}>
-                {valor === ciclos.atual ? `${valor} (atual)` : valor}
-              </option>
-            ))}
-          </select>
-        </label>
+        <MenuSelect
+          className="feed-filter"
+          label="Semestre"
+          icon="calendar"
+          value={semestre || ciclos.atual}
+          onChange={(valor) => setSemestre(valor === ciclos.atual ? "" : valor)}
+          options={ciclos.semestres.map((valor) => ({
+            value: valor,
+            label: valor === ciclos.atual ? `${valor} (atual)` : valor,
+          }))}
+        />
       )}
       {consultandoAntigo && (
         <p className="empty-copy" role="status">
@@ -394,20 +394,17 @@ export function FeedView({
           leitura, e só é possível removê-las.
         </p>
       )}
-      <label className="feed-filter">
-        Filtrar por categoria
-        <select
-          value={categoria}
-          onChange={(event) => setCategoria(event.target.value)}
-        >
-          <option value="">Todas as categorias</option>
-          {categorias.map((valor) => (
-            <option key={valor} value={valor}>
-              {valor}
-            </option>
-          ))}
-        </select>
-      </label>
+      <MenuSelect
+        className="feed-filter"
+        label="Filtrar por categoria"
+        icon="tag"
+        value={categoria}
+        onChange={setCategoria}
+        options={[
+          { value: "", label: "Todas as categorias" },
+          ...categorias.map((valor) => ({ value: valor, label: valor })),
+        ]}
+      />
       {erro && (
         <p className="dash-inline-error" role="alert">
           {erro}

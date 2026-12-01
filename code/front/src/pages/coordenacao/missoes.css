@@ -1,6 +1,6 @@
 /* Tela de missões da coordenação (MissoesPage.jsx). Só classes `missoes-*`. */
 
-.missoes-page { display: grid; gap: 16px; }
+.missoes-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 /* Resumo do ciclo: mesmo roxo do botão "Nova missão" (.primary-button), números separados por divisórias. */
 .missoes-resumo { display: inline-flex; flex-wrap: wrap; align-items: center; margin: 12px 0 0; padding: 8px 6px; list-style: none; border-radius: 12px; background: linear-gradient(100deg, #5140ca, #4934c9); color: rgba(255, 255, 255, .8); font-size: .86rem; font-weight: 500; }
@@ -80,6 +80,11 @@
 .missoes-check:checked::after { content: ''; width: 10px; height: 6px; margin-top: -2px; border: solid #fff; border-width: 0 0 2px 2px; transform: rotate(-45deg); }
 .missoes-check:indeterminate::after { content: ''; width: 10px; height: 2px; border-radius: 1px; background: #fff; }
 
+/* "Versões · vN": link discreto abaixo do título, não um botão nativo. */
+.missoes-versoes { display: inline-block; margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--purple); font: inherit; font-size: .74rem; font-weight: 600; line-height: 1.3; cursor: pointer; }
+.missoes-versoes:hover { text-decoration: underline; }
+.missoes-versoes:focus-visible { outline: 2px solid #a598f4; outline-offset: 2px; border-radius: 4px; }
+
 /* Selos de status: caixa alta, bolinha colorida. */
 .missoes-selo { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px 0 9px; border-radius: 999px; font-size: .68rem; font-weight: 700; line-height: 1; letter-spacing: .5px; text-transform: uppercase; }
 .missoes-selo::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -114,8 +119,9 @@
 @media (max-width: 900px) {
   .missoes-resumo { display: flex; }
   .missoes-resumo li { padding: 4px 12px; }
-  .missoes-abas { flex: 1 1 100%; }
-  .missoes-abas .forms-tab { flex: 1; padding: 0 10px; }
+  .missoes-page .missoes-abas { flex: 1 1 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .missoes-abas .forms-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 0 8px; white-space: nowrap; }
+  .missoes-resumo li.missoes-resumo-ciclo { margin-left: 6px; }
   .missoes-filtros { flex: 1 1 100%; }
   .missoes-filtro { flex: 1; justify-content: space-between; }
   .missoes-lista { min-width: 0; table-layout: auto; }
@@ -136,7 +142,12 @@
   .missoes-lista .col-titulo { grid-row: 1; grid-column: 2; min-width: 0; }
   .missoes-lista .col-menu { grid-row: 1; grid-column: 3; }
   .missoes-lista td[data-label]:not(.col-titulo) { grid-column: 2 / 4; text-align: left; font-size: .82rem; }
+  .missoes-lista .col-titulo small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .missoes-lista td[data-label]:not(.col-titulo)::before { content: attr(data-label) ': '; color: var(--muted); font-size: .76rem; font-weight: 600; }
+}
+
+@media (max-width: 560px) {
+  .missoes-page .missoes-abas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Roteiro de PucStops da missão de exploração. */

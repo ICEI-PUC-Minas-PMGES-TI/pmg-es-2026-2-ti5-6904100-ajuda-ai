@@ -743,7 +743,7 @@
     justify-content: space-between;
     gap: 10px;
     padding: 10px 16px;
-    background: rgba(255, 255, 255, 0.96);
+    background: #fff;
     border-bottom: 1px solid var(--border);
     position: sticky;
     top: 0;
@@ -757,7 +757,10 @@
     background: rgba(23, 18, 94, 0.28);
     z-index: 35;
   }
-  .coord-drawer .coord-nav { overflow: visible; }
+  /* Na gaveta quem rola é ela: a lista volta à altura do conteúdo. Sem isso o
+     min-height: 0 do desktop encolhe a lista e o "Sair" cai por cima dela. */
+  .coord-drawer .coord-nav { flex: none; min-height: auto; overflow: visible; }
+  .coord-drawer .coord-logout { flex: none; align-self: flex-start; }
   .coord-drawer {
     width: min(86vw, 300px);
     height: 100%;
@@ -765,9 +768,9 @@
     overscroll-behavior: contain;
     background: #fff;
     padding: 18px 14px;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 12px;
-    align-content: start;
     box-shadow: 8px 0 24px rgba(23, 18, 94, 0.12);
   }
   .dash-mid { grid-template-columns: 1fr; }

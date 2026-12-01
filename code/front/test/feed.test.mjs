@@ -211,7 +211,7 @@ const server = await createServer({
 });
 after(() => server.close());
 const client = await server.ssrLoadModule("/src/api/client.js");
-const { FeedView, filtrarPublicacoes } = await server.ssrLoadModule(
+const { FeedView, filtrarPublicacoes, categoriasDoFeed } = await server.ssrLoadModule(
   "/src/pages/FeedPage.jsx",
 );
 const { default: ConfiguracoesPage } = await server.ssrLoadModule(
@@ -311,7 +311,9 @@ test("React filtra comunicados, dicas e categorias já existentes sem misturar p
     createElement(FeedView, { itens, categoria: "Comunicados" }),
   );
   assert.ok(html.includes("Aviso oficial"));
-  assert.ok(html.includes("Categoria antiga"));
+  // O filtro é um MenuSelect: as opções só entram no DOM quando a lista abre.
+  assert.ok(categoriasDoFeed(itens).includes("Categoria antiga"));
+  assert.ok(html.includes("Filtrar por categoria"));
   assert.ok(!html.includes("Dica para visitar a biblioteca"));
   assert.ok(!html.includes("Conteúdo legado"));
 });
