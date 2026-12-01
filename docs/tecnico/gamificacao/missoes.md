@@ -25,6 +25,7 @@ Migrations:
   para o evento. Missão desativada que já tinha conclusões ganha
   `publicada_em` (é arquivada, não rascunho). O rollback se recusa a rodar se
   alguma missão perderia público, instruções ou pontos.
+- `1796700000000-MissaoDeEncontro` inclui `ENCONTRO` entre os requisitos aceitos.
 
 ## Economia
 
@@ -64,6 +65,8 @@ Exigem JWT e participação no ciclo (`podeColetarTotens`; sem participação, 4
   `requisito-pendente`, `codigo-fechado`, `codigo-incorreto`,
   `codigo-repetido` ou uma recusa do check-in; 400 `codigo-obrigatorio` ou `localizacao-obrigatoria`; 429
   `muitas-tentativas`.
+  Para `ENCONTRO`, a conclusão passa pelo fluxo de confirmação de presença.
+  O envio direto a `/:id/concluir` recebe 422 `presenca-necessaria`.
 
 ## Requisitos
 
@@ -74,6 +77,7 @@ transação (`requisitos.ts`). O `pronta` da listagem é só informativo.
 |---|---|
 | `PUCSTOPS` | N totens quaisquer coletados no semestre, ou todos os pontos do roteiro (`pucstops`; a meta é o número de pontos). Ponto desativado que o aluno não coletou sai da meta. Sempre `UNICA` |
 | `EVENTO` | Check-in a até 60 m do local do evento, de 30 min antes até o fim, com precisão de até 100 m, mais o código mostrado no evento, enquanto a coordenação deixa liberado. A coordenada não é gravada |
+| `ENCONTRO` | Conta encontros realizados com presença confirmada. O fluxo de presença do encontro verifica a meta e registra a conclusão quando atingida. |
 | `FEED_COMENTARIOS` | Comentários com 10+ caracteres em N posts diferentes de colegas: vários no mesmo post contam um (o próprio post não conta) |
 | `FEED_CURTIDAS` | N posts de colegas curtidos (o próprio post não conta). Na semanal, só posts publicados na semana |
 | `FEED_PUBLICACOES` | N publicações (só aparece para padrinho com dupla) |
@@ -188,26 +192,34 @@ publica no feed.
 Exigem JWT de usuário cadastrado (não exigem participação: o ex-participante
 também recebe aviso de resgate).
 
-- `GET /?limite=1..50` (padrão 20): `{ naoLidas, itens }`, mais recentes
-  primeiro. Para quem participa do ciclo, antes de listar, cria num único
-  `INSERT` o aviso das missões que ele já pode ver e ainda não recebeu. Só
+- `GET /?limite=1..50` (padrão 20), com cursor `antes` opcional, devolve
+  `{ naoLidas, itens, temMais }`, com os mais recentes primeiro. Na primeira
+  página, a API sincroniza os avisos de missões e vínculos dos participantes
+  elegíveis antes de listar. Na sincronização de missões, só
   entram missões que ficaram disponíveis depois que o aluno entrou no ciclo
   (criação da participação): quem chega no meio do semestre vê as missões
   antigas na aba Missões, sem uma enxurrada de avisos no sino.
 - `PATCH /:id/lida`: idempotente, mantém o `lidaEm` original. Notificação de
   outro usuário responde 404.
-- `PATCH /lidas`: marca todas.
+- `PATCH /lidas` marca os avisos do usuário como lidos. Com `ateId`, o
+  comando preserva os avisos mais recentes do que o item indicado.
 
-Geração (`NotificacoesService.criar` e `sincronizarMissoes`), sempre depois
-do commit da operação principal. Uma falha ao notificar só gera log.
+A API gera avisos derivados de missões e vínculos na consulta do sino. Outros
+avisos são gravados durante a operação que os gera, conforme o fluxo. Por
+exemplo, conquistas e encontros gravam seus avisos na mesma transação, e o
+aviso de candidatura é gravado após a decisão.
 
 | Evento | Tipo | Chave |
 |---|---|---|
 | Missão visível para o aluno (publicada, no período, do público dele, aluno participante do ciclo) e aberta depois que ele entrou no ciclo; gerada quando ele consulta o sino | `MISSAO_NOVA` | `missao-nova:<id>` |
-| Subida de nível (missão ou totem) | `NIVEL_SUBIU` | `nivel:<numero>` |
+| Subida de nível após crédito de XP por missão, totem, encontro ou conquista | `NIVEL_SUBIU` | `nivel:<numero>` |
+| Conquista desbloqueada | `CONQUISTA_DESBLOQUEADA` | `conquista:<id>:<contexto>` |
 | Resgate entregue / cancelado | `RESGATE_ENTREGUE` / `RESGATE_CANCELADO` | `resgate-entregue:<id>` / `resgate-cancelado:<id>` |
 | Coordenação aprova, recusa ou revoga a aprovação da candidatura (a revogação chega como "Aprovação revogada"); gerada depois do commit da decisão | `CANDIDATURA_APROVADA` / `CANDIDATURA_NAO_APROVADA` | `candidatura:<ciclo>:<data da decisão>` |
 | Novo par no ciclo (padrinho ganhou apadrinhado, apadrinhado ganhou ou trocou de padrinho); gerada quando ele consulta o sino | `VINCULO_CONFIRMADO` | `vinculo:<ciclo>:<participação do par>` |
+| Convite para encontro | `CONVITE_ENCONTRO` | `encontro-convite:<id>` |
+| Alteração de data, local ou descrição de encontro | `ENCONTRO_ALTERADO` | `encontro-alterado:<id>:<operação>` ou `encontro-editado:<id>:<operação>` |
+| Cancelamento de encontro | `ENCONTRO_CANCELADO` | `encontro-cancelado:<id>` |
 
 Os textos ficam em `src/notificacoes/notificacoes.ts`. O aviso de resgate
 depende da entrega e do cancelamento da lojinha (F29). O de candidatura sai
@@ -220,15 +232,12 @@ no mesmo ciclo gera um novo aviso ("Você tem um novo padrinho!", "Você tem um
 novo apadrinhado!"). Os pares vêm dos vínculos ativos do matching, com o
 grupo antigo como reserva.
 
-Links: `/missoes`, `/perfil`, `/lojinha/resgates/<id>`, `/candidatura` e
-`/dupla`. Na web, `/candidatura` abre `/aluno/candidatura` e `/dupla` abre
+Links: `/missoes`, `/perfil`, `/conquistas`, `/lojinha/resgates/<id>`,
+`/candidatura`, `/dupla` e `/encontros/<id>`. Na web, `/candidatura` abre
+`/aluno/candidatura` e `/dupla` abre
 `/aluno/padrinho`; no app, `/candidatura` abre o acompanhamento da candidatura
 e `/dupla` abre a tela do padrinho (apadrinhado) ou o Início, onde o padrinho
 vê os apadrinhados.
-
-Encontros e convites ainda não geram aviso: dependem da agenda de encontros
-(F30, #49) e da confirmação de presença (F31, #50). Quando esses eventos
-existirem, entram como novos tipos com chave por encontro, sem migration.
 
 Não há push nem websocket: web e app consultam ao abrir, ao focar a tela e ao
 abrir o painel do sino. A preferência de alertas fica no cliente
