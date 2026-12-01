@@ -227,6 +227,11 @@ Future<void> mostrarPersonalizacaoChat(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    // Rola quando a tela é baixa ou a fonte do sistema é grande.
+    isScrollControlled: true,
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+    ),
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -234,7 +239,7 @@ Future<void> mostrarPersonalizacaoChat(BuildContext context) {
     builder: (context) => ValueListenableBuilder<AparenciaChat>(
       valueListenable: PreferenciasChat.aparencia,
       builder: (context, atual, _) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -322,12 +327,13 @@ Future<void> mostrarPersonalizacaoChat(BuildContext context) {
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
                 child: SizedBox(
-                  height: 120,
+                  width: double.infinity,
                   child: FundoConversa(
                     fundo: atual.fundo,
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Align(
                             alignment: Alignment.centerLeft,
