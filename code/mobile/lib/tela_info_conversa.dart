@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'services/chat_api.dart';
 import 'widgets/avatar_usuario.dart';
 import 'widgets/chat_visual.dart';
+import 'widgets/visualizador_imagens_chat.dart';
 
 /// Informações da conversa: quem participa e as fotos já enviadas.
 class TelaInfoConversa extends StatefulWidget {
@@ -255,11 +256,7 @@ class _TelaInfoConversaState extends State<TelaInfoConversa> {
       });
 
   void _abrirVisualizador(List<Map<String, dynamic>> midias, int inicial) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _VisualizadorMidias(midias: midias, inicial: inicial),
-      ),
-    );
+    abrirImagensChat(context, imagens: midias, inicial: inicial);
   }
 }
 
@@ -440,73 +437,6 @@ class _MiniaturaState extends State<_Miniatura> {
                     return vazio;
                   },
                 ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Fotos em tela cheia, com zoom e deslize entre elas.
-class _VisualizadorMidias extends StatefulWidget {
-  const _VisualizadorMidias({required this.midias, required this.inicial});
-
-  final List<Map<String, dynamic>> midias;
-  final int inicial;
-
-  @override
-  State<_VisualizadorMidias> createState() => _VisualizadorMidiasState();
-}
-
-class _VisualizadorMidiasState extends State<_VisualizadorMidias> {
-  late final _controle = PageController(initialPage: widget.inicial);
-  late int _atual = widget.inicial;
-
-  @override
-  void dispose() {
-    _controle.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = widget.midias[_atual];
-    final data = dataMensagemChat(m['criadaEm']);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              nomeExibicaoChat('${m['remetenteNome'] ?? 'Participante'}'),
-              style: const TextStyle(fontSize: 16),
-            ),
-            if (data != null)
-              Text(
-                '${diaChat(data)} · ${horaChat(m['criadaEm'])}',
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
-              ),
-          ],
-        ),
-      ),
-      body: PageView.builder(
-        controller: _controle,
-        itemCount: widget.midias.length,
-        onPageChanged: (i) => setState(() => _atual = i),
-        itemBuilder: (context, i) => InteractiveViewer(
-          maxScale: 4,
-          child: Center(
-            child: Image.network(
-              '${widget.midias[i]['imagemUrl'] ?? ''}',
-              fit: BoxFit.contain,
-              errorBuilder: (context, erro, pilha) => const Text(
-                'Esta imagem não está mais disponível.',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ),
-          ),
         ),
       ),
     );

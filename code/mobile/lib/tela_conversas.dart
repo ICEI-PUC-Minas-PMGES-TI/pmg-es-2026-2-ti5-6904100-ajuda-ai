@@ -10,6 +10,7 @@ import 'tela_info_conversa.dart';
 import 'theme/colors.dart';
 import 'widgets/avatar_usuario.dart';
 import 'widgets/chat_visual.dart';
+import 'widgets/visualizador_imagens_chat.dart';
 
 class TelaConversas extends StatefulWidget {
   const TelaConversas({
@@ -1341,6 +1342,16 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     );
   }
 
+  /// Abre as fotos carregadas da conversa em tela cheia, a partir de [id].
+  void _ampliarImagem(int id) {
+    final imagens = _mensagens
+        .where((m) => '${m['imagemUrl'] ?? ''}'.isNotEmpty)
+        .toList();
+    final inicial = imagens.indexWhere((m) => (m['id'] as num).toInt() == id);
+    if (inicial < 0) return;
+    abrirImagensChat(context, imagens: imagens, inicial: inicial);
+  }
+
   /// A mensagem i começa um dia diferente da anterior.
   bool _novoDia(int i) {
     final data = dataMensagemChat(_mensagens[i]['criadaEm']);
@@ -1378,30 +1389,34 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       );
     } else if (m['imagemUrl'] case final String imagemUrl
         when imagemUrl.isNotEmpty) {
-      conteudo = ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 240, maxHeight: 260),
-          child: Image.network(
-            key: ValueKey('${m['id']}:$imagemUrl'),
-            imagemUrl,
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) {
-              if (_imagensRenovadas.add(id)) {
-                scheduleMicrotask(() => _renovarImagem(m));
-                return Text(
-                  'Atualizando link da imagem...',
-                  style: TextStyle(color: corTexto),
+      conteudo = GestureDetector(
+        // Toque amplia; na tela cheia dá para dar zoom e baixar.
+        onTap: () => _ampliarImagem(id),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240, maxHeight: 260),
+            child: Image.network(
+              key: ValueKey('${m['id']}:$imagemUrl'),
+              imagemUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                if (_imagensRenovadas.add(id)) {
+                  scheduleMicrotask(() => _renovarImagem(m));
+                  return Text(
+                    'Atualizando link da imagem...',
+                    style: TextStyle(color: corTexto),
+                  );
+                }
+                return TextButton(
+                  onPressed: () => _tentarRenovarImagem(m),
+                  child: Text(
+                    'Tentar abrir imagem',
+                    style: TextStyle(color: corTexto),
+                  ),
                 );
-              }
-              return TextButton(
-                onPressed: () => _tentarRenovarImagem(m),
-                child: Text(
-                  'Tentar abrir imagem',
-                  style: TextStyle(color: corTexto),
-                ),
-              );
-            },
+              },
+            ),
           ),
         ),
       );
