@@ -127,6 +127,7 @@ export default function PerfilEditarPage() {
           setUrl(f.url);
           atualizarFoto(f.url);
           setFoto(null);
+          if (previewLocal) URL.revokeObjectURL(previewLocal);
           setPreviewLocal(null);
           setErroFoto('');
         } catch (err) {

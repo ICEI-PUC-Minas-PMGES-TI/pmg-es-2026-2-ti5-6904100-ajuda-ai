@@ -136,18 +136,25 @@ export default function AlunoLayout() {
       document.removeEventListener('visibilitychange', atualizar);
     };
   }, [recarregar, location.pathname]);
+  // Renovar o token não troca de conta: a foto só é limpa quando o e-mail muda,
+  // e não é consultada de novo a cada renovação da sessão.
+  const temToken = Boolean(token);
+  const fotoDaConta = useRef('');
   useEffect(() => {
     let ativo = true;
     const consulta = controleFoto.iniciarConsulta();
-    setFotoUrl(null);
+    if (fotoDaConta.current !== email) {
+      fotoDaConta.current = email;
+      setFotoUrl(null);
+    }
     const sessaoAtual = getAlunoSession();
-    if (!email || !token || sessao?.onboardingToken || sessaoAtual?.email !== email || sessaoAtual?.accessToken !== token) {
+    if (!email || !temToken || sessao?.onboardingToken || sessaoAtual?.email !== email) {
       setFotoUrl(null);
       return () => { ativo = false; };
     }
     api.fotoAluno()
       .then((foto) => {
-        if (ativo && getAlunoSession()?.email === email && getAlunoSession()?.accessToken === token) {
+        if (ativo && getAlunoSession()?.email === email) {
           controleFoto.atualizarSeAtual(consulta, foto?.url);
         }
       })
@@ -155,7 +162,7 @@ export default function AlunoLayout() {
         if (ativo) controleFoto.atualizarSeAtual(consulta, null);
       });
     return () => { ativo = false; };
-  }, [email, token, sessao?.onboardingToken]);
+  }, [email, temToken, sessao?.onboardingToken, controleFoto]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
   const resolucao = resolverAluno(perfil, situacao, programas.find(p => p.codigo === codigo));
   if (!sessao) return <Navigate to="/login" replace />;

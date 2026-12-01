@@ -38,6 +38,15 @@ describe('fotoPerfilOpcional', () => {
     ).resolves.toBeNull();
   });
 
+  it('não usa o fallback quando o storage confirma que não há foto', async () => {
+    const storage = {
+      urlFotoPerfil: vi.fn().mockResolvedValue(null),
+    } as unknown as AzureBlobStorageService;
+    await expect(
+      fotoPerfilOpcional(storage, 42, 'foto-demo'),
+    ).resolves.toBeNull();
+  });
+
   it('rejeita identificador inválido antes de consultar o storage', async () => {
     const storage = storageQueFalha(new Error('não deve consultar'));
     await expect(fotoPerfilOpcional(storage, 0)).rejects.toBeInstanceOf(

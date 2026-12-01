@@ -6,6 +6,7 @@ import {
   criarControleDetalhe,
   criarOperacaoResgate,
   erroRejeicaoDefinitiva,
+  resgateRecuperado,
 } from './lojinhaFlow';
 import './lojinha.css';
 
@@ -151,6 +152,7 @@ export default function LojinhaPage() {
       }
 
       requisicaoEnviada = true;
+      const enviadoEm = Date.now();
       const resultado = await api.resgatarLojinhaAluno(selecionada.id, {
         chaveIdempotencia: chave,
         versao: selecionada.versao,
@@ -162,7 +164,7 @@ export default function LojinhaPage() {
       } catch (erroLimpeza) {
         avisoPersistencia = `Resgate confirmado, mas não foi possível limpar o registro local: ${erroLimpeza.message}`;
       }
-      setComprovante(resultado);
+      setComprovante({ ...resultado, recuperado: resgateRecuperado(resultado, enviadoEm) });
       setSelecionada(null);
       setConfirmando(false);
       await carregar();
@@ -365,8 +367,15 @@ export default function LojinhaPage() {
       {comprovante && (
         <div className="lojinha-modal-fundo" role="presentation">
           <section className="lojinha-modal" role="dialog" aria-modal="true" aria-labelledby="lojinha-comprovante-titulo">
-            <h2 id="lojinha-comprovante-titulo">Resgate confirmado</h2>
-            <p>Apresente este código ao retirar sua recompensa.</p>
+            <h2 id="lojinha-comprovante-titulo">{comprovante.recuperado ? 'Resgate anterior recuperado' : 'Resgate confirmado'}</h2>
+            {comprovante.recuperado ? (
+              <p>
+                Este resgate já tinha sido confirmado em {dataHora(comprovante.criadoEm)}, numa tentativa cuja resposta não chegou.
+                Nenhuma moeda foi debitada agora. Para outra unidade, resgate novamente.
+              </p>
+            ) : (
+              <p>Apresente este código ao retirar sua recompensa.</p>
+            )}
             <strong className="lojinha-comprovante-codigo">{comprovante.codigo}</strong>
             <p>Saldo restante: {moeda(comprovante.saldoAtual)} moedas</p>
             <div className="lojinha-modal-acoes">

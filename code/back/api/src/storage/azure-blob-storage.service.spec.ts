@@ -277,7 +277,7 @@ describe('operações no container', () => {
       await expect(service.urlFotoPerfil(42)).resolves.toBe(primeira);
       expect(exists).toHaveBeenCalledTimes(1);
 
-      vi.advanceTimersByTime(6_000);
+      vi.advanceTimersByTime(61_000);
       await service.urlFotoPerfil(42);
       expect(exists).toHaveBeenCalledTimes(2);
     } finally {
@@ -291,9 +291,9 @@ describe('operações no container', () => {
     vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
     try {
       await service.urlFotoPerfil(42);
-      vi.advanceTimersByTime(3_000);
+      vi.advanceTimersByTime(30_000);
       await service.urlFotoPerfil(43);
-      vi.advanceTimersByTime(3_000);
+      vi.advanceTimersByTime(30_000);
       await service.urlFotoPerfil(44);
 
       const cache = Reflect.get(service, 'cacheFotosPerfil') as Map<

@@ -295,6 +295,17 @@ class _ProfilePageState extends State<ProfilePage> {
           limparSobre: _sobreController.text.trim().isEmpty,
         ),
       );
+    } catch (erro) {
+      // Falha nos dados do perfil: o erro é do formulário, não da foto.
+      if (mounted) {
+        setState(() {
+          _erro = '$erro';
+          _salvando = false;
+        });
+      }
+      return;
+    }
+    try {
       if (_removerFotoPendente) {
         await _sessao.participacoesApi.removerFoto();
         _sessao.fotoUrl = null;
@@ -315,7 +326,12 @@ class _ProfilePageState extends State<ProfilePage> {
       }
     } catch (erro) {
       if (mounted) {
-        setState(() => _erroFoto = 'Não foi possível salvar a foto: $erro');
+        setState(() {
+          // Os dados já foram salvos; só a foto ficou pendente.
+          _dados = _dadosDaSessao();
+          _erro = null;
+          _erroFoto = 'Dados salvos. Não foi possível salvar a foto: $erro';
+        });
       }
     } finally {
       if (mounted) setState(() => _salvando = false);

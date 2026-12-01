@@ -4,6 +4,7 @@ import {
   criarControleDetalhe,
   criarOperacaoResgate,
   erroRejeicaoDefinitiva,
+  resgateRecuperado,
 } from '../src/pages/aluno/lojinhaFlow.js';
 
 class ArmazenamentoMemoria {
@@ -167,4 +168,12 @@ test('resposta tardia de A não substitui B após fechar e reabrir detalhes', as
   await pendenteA;
 
   assert.deepEqual(exibida, { id: 'b', nome: 'Recompensa B' });
+});
+
+test('resgate devolvido pela chave antiga é identificado como recuperado', () => {
+  const agora = Date.parse('2026-12-01T12:00:00Z');
+  assert.equal(resgateRecuperado({ criadoEm: '2026-11-24T09:00:00Z' }, agora), true);
+  assert.equal(resgateRecuperado({ criadoEm: '2026-12-01T11:59:30Z' }, agora), false);
+  assert.equal(resgateRecuperado({ criadoEm: '2026-12-01T12:02:00Z' }, agora), false);
+  assert.equal(resgateRecuperado({}, agora), false);
 });

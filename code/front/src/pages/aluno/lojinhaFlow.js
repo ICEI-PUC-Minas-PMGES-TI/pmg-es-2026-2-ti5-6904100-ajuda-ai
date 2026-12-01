@@ -121,6 +121,19 @@ export function criarOperacaoResgate({
   };
 }
 
+/** Folga para diferença de relógio entre o navegador e a API. */
+const FOLGA_RESGATE_RECUPERADO_MS = 5 * 60 * 1000;
+
+/**
+ * A chave pendente sobrevive a uma resposta perdida. Se ela for reaproveitada
+ * depois, a API devolve o resgate antigo sem novo débito: o comprovante deve
+ * dizer isso, em vez de anunciar um resgate novo.
+ */
+export function resgateRecuperado(resultado, enviadoEm, folgaMs = FOLGA_RESGATE_RECUPERADO_MS) {
+  const criado = new Date(resultado?.criadoEm ?? NaN).getTime();
+  return Number.isFinite(criado) && criado < enviadoEm - folgaMs;
+}
+
 export function erroRejeicaoDefinitiva(erro) {
   return ERROS_DEFINITIVOS.has(Number(erro?.status));
 }

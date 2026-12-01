@@ -27,7 +27,9 @@ import {
 
 const MIME = /^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/;
 const FOLGA_RELOGIO_MS = 5 * 60 * 1000;
-const FOTO_CACHE_POSITIVO_MS = 5_000;
+// A URL SAS só muda quando o cache expira: listas e avatares reaproveitam a
+// imagem já baixada. Upload e remoção invalidam a entrada na hora.
+const FOTO_CACHE_POSITIVO_MS = 60_000;
 const FOTO_CACHE_NEGATIVO_MS = 2_000;
 const FOTO_SAS_FOLGA_MS = 5_000;
 const MAX_CONSULTAS_FOTO = 8;
