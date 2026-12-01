@@ -34,6 +34,10 @@ const FOTO_CACHE_NEGATIVO_MS = 2_000;
 const FOTO_SAS_FOLGA_MS = 5_000;
 const MAX_CONSULTAS_FOTO = 8;
 const MAX_CACHE_FOTOS_PERFIL = 500;
+/** Foto é opcional: uma consulta lenta ao Azure não pode segurar a resposta. */
+const FOTO_CONSULTA_TIMEOUT_MS = 3_000;
+/** Acima disso a foto é omitida em vez de enfileirada (cada usuário ocupa uma vaga). */
+const MAX_FILA_FOTOS = 200;
 
 export interface BlobGravado {
   container: ContainerArmazenamento;
@@ -225,7 +229,7 @@ export class AzureBlobStorageService {
   ): Promise<string | null> {
     return this.comLimiteFotosPerfil(async () => {
       const blobName = `usuarios/${usuarioId}/avatar.img`;
-      if (!(await this.existe('profiles', blobName))) {
+      if (!(await this.existeFotoComPrazo(blobName))) {
         if (this.fotosPerfilPendentes.get(usuarioId)?.token === token)
           this.guardarCacheFotoPerfil(usuarioId, {
             url: null,
@@ -269,8 +273,32 @@ export class AzureBlobStorageService {
     }
   }
 
+  /** Mesmo que existe(), mas abortado após FOTO_CONSULTA_TIMEOUT_MS. */
+  private async existeFotoComPrazo(blobName: string): Promise<boolean> {
+    const cliente = await this.garantirContainer('profiles');
+    const controle = new AbortController();
+    const prazo = setTimeout(() => controle.abort(), FOTO_CONSULTA_TIMEOUT_MS);
+    try {
+      return await cliente
+        .getBlockBlobClient(validarNomeBlob(blobName))
+        .exists({ abortSignal: controle.signal });
+    } catch (erro) {
+      if (controle.signal.aborted)
+        throw new ServiceUnavailableException(
+          'A consulta da foto de perfil excedeu o tempo limite.',
+        );
+      this.propagar(erro, 'consultar a foto de perfil');
+    } finally {
+      clearTimeout(prazo);
+    }
+  }
+
   private async comLimiteFotosPerfil<T>(acao: () => Promise<T>): Promise<T> {
     if (this.consultasFotoAtivas >= MAX_CONSULTAS_FOTO) {
+      if (this.filaFotosPerfil.length >= MAX_FILA_FOTOS)
+        throw new ServiceUnavailableException(
+          'Muitas consultas de foto de perfil em andamento.',
+        );
       await new Promise<void>((resolver) =>
         this.filaFotosPerfil.push(resolver),
       );

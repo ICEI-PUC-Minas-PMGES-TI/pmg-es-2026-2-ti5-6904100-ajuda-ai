@@ -271,6 +271,56 @@ describe('operações no container', () => {
     await expect(service.urlFotoPerfil(0)).rejects.toThrow(/Identificador/);
   });
 
+  function existsQueSoTerminaAoAbortar(
+    exists: ReturnType<typeof vi.fn>,
+  ): void {
+    exists.mockImplementation(
+      ({ abortSignal }: { abortSignal: AbortSignal }) =>
+        new Promise((_, rejeitar) =>
+          abortSignal.addEventListener('abort', () =>
+            rejeitar(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+          ),
+        ),
+    );
+  }
+
+  it('abandona a consulta da foto que passa do prazo e libera a vaga', async () => {
+    const { service, exists } = servicoMockado();
+    existsQueSoTerminaAoAbortar(exists);
+    vi.useFakeTimers();
+    try {
+      const consulta = service.urlFotoPerfil(42);
+      const verificacao = expect(consulta).rejects.toThrow(/tempo limite/);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await verificacao;
+      expect(exists).toHaveBeenCalledWith(
+        expect.objectContaining({ abortSignal: expect.anything() }),
+      );
+      expect(Reflect.get(service, 'consultasFotoAtivas')).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recusa novas consultas de foto quando a fila está cheia', async () => {
+    const { service, exists } = servicoMockado();
+    existsQueSoTerminaAoAbortar(exists);
+    vi.useFakeTimers();
+    try {
+      const consultas = Array.from({ length: 8 + 200 }, (_, i) =>
+        service.urlFotoPerfil(i + 1).catch(() => null),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(service.urlFotoPerfil(9_999)).rejects.toThrow(
+        /Muitas consultas/,
+      );
+      await vi.advanceTimersByTimeAsync(3_000 * 30);
+      await Promise.all(consultas);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reutiliza URLs por pouco tempo e renova após a expiração do cache', async () => {
     const { service, exists } = servicoMockado();
     vi.useFakeTimers();
