@@ -6,6 +6,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
 import { buscarCoordenadorPorEmail } from '../dados/dados.js';
@@ -32,6 +33,8 @@ import {
   serializarUsuario,
   UsuariosService,
 } from '../usuarios/usuarios.service.js';
+import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 
 export interface DadosCadastro {
   email: string;
@@ -68,6 +71,7 @@ export class CadastroService {
     private readonly participacoesService: ParticipacoesService,
     private readonly authService: AuthService,
     private readonly programasService: ProgramasService,
+    @Optional() private readonly storage?: AzureBlobStorageService,
   ) {}
 
   /**
@@ -384,12 +388,23 @@ export class CadastroService {
     if (registro) {
       const canonicos =
         await this.participacoesService.listarVinculados(registro);
-      if (canonicos.length)
-        return canonicos.map(({ participacao, vinculoId }) => ({
-          ...perfilDoRegistro(participacao),
-          grupo: null,
-          vinculoId,
-        }));
+      if (canonicos.length) {
+        const idsUsuarios = await this.mapaIdsUsuarios(
+          canonicos.map(({ participacao }) => participacao.usuarioId),
+        );
+        return Promise.all(
+          canonicos.map(async ({ participacao, vinculoId }) => ({
+            ...(await this.perfilComFoto(
+              perfilDoRegistro(participacao),
+              idsUsuarios.get(
+                UsuariosService.normalizarEmail(participacao.usuarioId),
+              ) ?? null,
+            )),
+            grupo: null,
+            vinculoId,
+          })),
+        );
+      }
     }
     const grupo = registro?.grupo?.trim();
     if (
@@ -403,16 +418,61 @@ export class CadastroService {
         programa,
         grupo,
       );
-      return padrinho ? [{ ...perfilDoRegistro(padrinho), grupo }] : [];
+      return padrinho
+        ? [{ ...(await this.perfilComFoto(perfilDoRegistro(padrinho))), grupo }]
+        : [];
     }
     if (registro.papel === 'padrinho') {
       const lista = await this.participacoesService.listarApadrinhadosDoGrupo(
         programa,
         grupo,
       );
-      return lista.map((item) => ({ ...perfilDoRegistro(item), grupo }));
+      const idsUsuarios = await this.mapaIdsUsuarios(
+        lista.map((item) => item.usuarioId),
+      );
+      return Promise.all(
+        lista.map(async (item) => {
+          const id = idsUsuarios.get(
+            UsuariosService.normalizarEmail(item.usuarioId),
+          );
+          return {
+            ...(await this.perfilComFoto(perfilDoRegistro(item), id ?? null)),
+            grupo,
+          };
+        }),
+      );
     }
     return [];
+  }
+
+  private async mapaIdsUsuarios(
+    emails: string[],
+  ): Promise<Map<string, number>> {
+    if (!this.storage || !emails.length) return new Map();
+    const usuarios = await this.usuariosService.buscarAutoresPorEmails([
+      ...new Set(emails.map(UsuariosService.normalizarEmail)),
+    ]);
+    return new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario.id,
+      ]),
+    );
+  }
+
+  private async perfilComFoto<
+    T extends { email: string; fotoUrl?: string | null },
+  >(perfil: T, usuarioId?: number | null): Promise<T> {
+    if (!this.storage) return perfil;
+    const id =
+      usuarioId === undefined
+        ? (await this.usuariosService.buscarPorEmail(perfil.email))?.id
+        : usuarioId;
+    if (!id) return perfil;
+    return {
+      ...perfil,
+      fotoUrl: await fotoPerfilOpcional(this.storage, id, perfil.fotoUrl),
+    };
   }
 
   /* ===================== Coordenação ===================== */

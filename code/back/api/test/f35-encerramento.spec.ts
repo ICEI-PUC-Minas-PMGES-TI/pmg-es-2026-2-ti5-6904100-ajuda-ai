@@ -35,7 +35,7 @@ describe('F35: encerramento e trajetória', () => {
     await c.programas.atualizar('2026/2', { etapaAtual: 'encerramento' });
     c.ciclos.push({ id: 2, codigo: '2027/1', etapaAtual: 'inscricoes' } as ProgramaEntity);
     const nova = await c.participacoes.registrarCandidaturaPadrinho({ usuarioId: 'aluno@teste', programa: '2027/1', respostas: { nome: 'Nova candidatura' } });
-    const controller = new ParticipacoesController(c.participacoes, c.programas, {} as any);
+    const controller = new ParticipacoesController(c.participacoes, c.programas, {} as any, {} as any);
     const historico = await controller.listar({ user: { email: 'aluno@teste' } } as any);
     expect(historico).toHaveLength(2);
     expect(historico.find((p) => p.programa === '2026/2')).toMatchObject({ papel: 'padrinho', status: 'concluido', programaEncerrado: true, grupo: 'Grupo A' });

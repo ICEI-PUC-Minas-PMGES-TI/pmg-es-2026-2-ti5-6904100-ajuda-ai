@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
 import { dataCurta } from './comum';
@@ -34,15 +34,40 @@ function dataHora(iso) {
   return `${dataCurta(iso)} às ${hora}`;
 }
 
-function textoParaConsulta(dados) {
-  return [
-    `Nome: ${dados.nome}`,
-    `E-mail institucional: ${dados.email}`,
-    `Curso: ${dados.curso}`,
-    `Período: ${dados.periodo ? `${dados.periodo}º` : 'não informado'}`,
-    dados.turno ? `Turno: ${dados.turno}` : null,
-    `Papel: ${dados.papel} · Programa ${dados.programa}`,
-  ].filter(Boolean).join('\n');
+function DadoParaConsulta({ rotulo, valor, onErro }) {
+  const [copiado, setCopiado] = useState(false);
+  const temporizador = useRef(null);
+  const texto = valor == null ? '' : String(valor).trim();
+
+  useEffect(() => {
+    setCopiado(false);
+    return () => window.clearTimeout(temporizador.current);
+  }, [texto]);
+
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(texto);
+      window.clearTimeout(temporizador.current);
+      setCopiado(true);
+      temporizador.current = window.setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      onErro(`Não foi possível copiar ${rotulo.toLowerCase()}. Selecione o valor manualmente.`);
+    }
+  }
+
+  return (
+    <div className="conference-fact">
+      <dt>{rotulo}</dt>
+      <dd><span>{texto || 'Não informado'}</span><button type="button"
+        className={`conference-copy${copiado ? ' copied' : ''}`}
+        disabled={!texto} onClick={copiar}
+        aria-label={`Copiar ${rotulo.toLowerCase()}`}
+        title={copiado ? 'Copiado!' : `Copiar ${rotulo.toLowerCase()}`}>
+        <Icon name={copiado ? 'check' : 'copy'} size={15} />
+      </button></dd>
+      <span className="sr-only" role="status">{copiado ? `${rotulo}: copiado para a área de transferência.` : ''}</span>
+    </div>
+  );
 }
 
 /** Parte da última conferência; item novo começa sem marcação. */
@@ -62,7 +87,6 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
   const [observacoes, setObservacoes] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const [copiado, setCopiado] = useState(false);
   const [verHistorico, setVerHistorico] = useState(false);
   const tituloId = useId();
   const obsId = useId();
@@ -75,16 +99,7 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
   if (!conferencia) return null;
   const { itens = [], verificacao, anteriores = [], podeRegistrar, dadosParaConsulta: dados } = conferencia;
   const completo = itens.length > 0 && itens.every((i) => typeof marcacoes[i.id] === 'boolean');
-
-  async function copiar() {
-    try {
-      await navigator.clipboard.writeText(textoParaConsulta(dados));
-      setCopiado(true);
-      window.setTimeout(() => setCopiado(false), 2000);
-    } catch {
-      setErro('Não foi possível copiar. Selecione os dados manualmente.');
-    }
-  }
+  const conferidos = itens.filter((i) => typeof marcacoes[i.id] === 'boolean').length;
 
   async function registrar() {
     setSalvando(true);
@@ -112,28 +127,32 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
           {verificacao ? ROTULO_CONFERENCIA[verificacao.resultado] : 'Não conferida'}
         </span>
       </h3>
+      <p className="conference-intro">Consulte os dados acadêmicos e registre o resultado de cada requisito.</p>
 
       {dados && (
-        <div className="conferencia-dados">
-          <p className="detail-sub">Dados para consultar no sistema da faculdade</p>
+        <div className="conference-query">
+          <details className="conferencia-dados">
+          <summary><Icon name="clipboard" size={17} /><span>Dados para consulta<small>Nome, contato e dados acadêmicos</small></span><Icon name="chevronDown" size={15} /></summary>
           <dl className="detail-facts">
-            <div><dt>Nome</dt><dd>{dados.nome}</dd></div>
-            <div><dt>E-mail institucional</dt><dd>{dados.email}</dd></div>
-            <div><dt>Curso / período</dt><dd>{dados.curso}{dados.periodo ? ` · ${dados.periodo}º período` : ''}{dados.turno ? ` · ${dados.turno}` : ''}</dd></div>
-            <div><dt>Papel</dt><dd>{dados.papel} · {dados.programa}</dd></div>
+            <DadoParaConsulta rotulo="Nome" valor={dados.nome} onErro={setErro} />
+            <DadoParaConsulta rotulo="E-mail institucional" valor={dados.email} onErro={setErro} />
+            <DadoParaConsulta rotulo="Curso" valor={dados.curso} onErro={setErro} />
+            <DadoParaConsulta rotulo="Período" valor={dados.periodo ? `${dados.periodo}º período` : ''} onErro={setErro} />
+            {dados.turno && <DadoParaConsulta rotulo="Turno" valor={dados.turno} onErro={setErro} />}
+            <DadoParaConsulta rotulo="Papel" valor={dados.papel} onErro={setErro} />
+            <DadoParaConsulta rotulo="Programa" valor={dados.programa} onErro={setErro} />
           </dl>
-          <button type="button" className="mini-btn" onClick={copiar}>
-            <Icon name={copiado ? 'check' : 'clipboard'} size={14} /> {copiado ? 'Dados copiados' : 'Copiar dados'}
-          </button>
+          </details>
         </div>
       )}
 
       {podeRegistrar && (
         <div className="conferencia-form">
-          <p className="detail-sub">Requisitos conferidos</p>
+          <div className="conference-progress"><div><strong>Verificação dos requisitos</strong><span>{conferidos} de {itens.length} conferidos</span></div><progress max={itens.length || 1} value={conferidos} aria-label="Requisitos conferidos" /></div>
           <ul className="conferencia-itens">
-            {itens.map((item) => (
-              <li key={item.id} className={marcacoes[item.id] === false && item.obrigatorio ? 'nao-atende' : undefined}>
+            {itens.map((item, index) => (
+              <li key={item.id} className={marcacoes[item.id] === false && item.obrigatorio ? 'nao-atende' : marcacoes[item.id] === true ? 'atende' : undefined}>
+                <span className="conference-item-number" aria-hidden="true">{index + 1}</span>
                 <span className="conferencia-desc">
                   {item.descricao}
                   <small>{item.origem === 'programa' ? 'Critério do programa' : 'Requisito do papel'}{item.obrigatorio ? '' : ' · opcional'}</small>
@@ -151,11 +170,11 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
               </li>
             ))}
           </ul>
-          <label htmlFor={obsId} className="detail-sub">Observações da conferência</label>
+          <label htmlFor={obsId} className="detail-sub">Observações da conferência <span className="conference-optional">(opcional)</span></label>
           <textarea
             id={obsId}
             className="detail-textarea"
-            rows={3}
+            rows={2}
             maxLength={1000}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}

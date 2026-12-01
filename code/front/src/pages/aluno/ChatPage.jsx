@@ -7,7 +7,7 @@ import {
   alvoConversa,
   mesclarMensagens,
   buscarPaginasChat,
-  identidadeArquivoChat,
+  mesmosBytesImagemChat,
   novoIdClienteChat,
   tituloConversa,
   horarioMensagem,
@@ -16,6 +16,15 @@ import "./chat.css";
 
 const TAMANHO_MAXIMO_IMAGEM = 5 * 1024 * 1024;
 const TIPOS_IMAGEM = ["image/png", "image/jpeg", "image/webp"];
+
+/**
+ * Imagens cujo envio não foi confirmado, por conta e conversa. Fica fora do
+ * componente para sobreviver à troca de conversa (a Thread é remontada).
+ */
+const imagensPendentes = new Map();
+export function chavePendenciasImagem(email, chatId) {
+  return `${String(email || "").trim().toLowerCase()}|${chatId}`;
+}
 
 export function EstadoMensagem({ estado, recibos }) {
   const descricao =
@@ -45,11 +54,7 @@ export function ListaConversas({ conversas, selecionada, onSelecionar }) {
           className={`chat-list-item${String(chat.id) === selecionada ? " active" : ""}`}
           onClick={() => onSelecionar(chat.id)}
         >
-          <span className="chat-avatar" aria-hidden="true">
-            {chat.tipo === "coletivo"
-              ? "GR"
-              : tituloConversa(chat).slice(0, 2).toUpperCase()}
-          </span>
+          <AvatarConversa chat={chat} />
           <span className="chat-list-copy">
             <span className="chat-list-title">
               <strong>{tituloConversa(chat)}</strong>
@@ -156,6 +161,40 @@ export function MensagensChat({
   });
 }
 
+function AvatarConversa({ chat, pequeno = false }) {
+  const participante =
+    chat.tipo === "coletivo"
+      ? null
+      : chat.participantes?.find(
+          (p) => p.participacaoId !== chat.minhaParticipacaoId,
+        );
+  const nome = participante?.nome || tituloConversa(chat);
+  const iniciais =
+    chat.tipo === "coletivo"
+      ? "GR"
+      : nome
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((parte) => parte[0] || "")
+          .join("")
+          .toUpperCase();
+  return (
+    <span className={`chat-avatar${pequeno ? " small" : ""}`} aria-hidden="true">
+      {participante?.fotoUrl && (
+        <img
+          src={participante.fotoUrl}
+          alt=""
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      )}
+      {iniciais}
+    </span>
+  );
+}
+
 function Thread({ chat, email, onVoltar, onAtualizarLista }) {
   const [mensagens, setMensagens] = useState([]),
     [texto, setTexto] = useState(""),
@@ -171,6 +210,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     [incerta, setIncerta] = useState(false),
     [conectado, setConectado] = useState(false);
   const vivo = useRef(true),
+    versaoAcesso = useRef(0),
     carregandoRef = useRef(false),
     repetir = useRef(false),
     mensagensRef = useRef([]),
@@ -180,21 +220,49 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     envioRef = useRef(false),
     listaRef = useRef(null),
     arquivoRef = useRef(null),
-    idempotenciaImagem = useRef(null),
     tentativasReconexao = useRef(0),
     imagensTentadas = useRef(new Set());
+  const chaveImagens = chavePendenciasImagem(email, chat.id);
+  const [pendentesImagem, setPendentesImagem] = useState(
+    () => imagensPendentes.get(chaveImagens) ?? [],
+  );
+  const gravarPendentesImagem = useCallback(
+    (lista) => {
+      if (lista.length) imagensPendentes.set(chaveImagens, lista);
+      else imagensPendentes.delete(chaveImagens);
+      setPendentesImagem(lista);
+    },
+    [chaveImagens],
+  );
   const atualizarMensagens = useCallback((novas) => {
     mensagensRef.current = mesclarMensagens(mensagensRef.current, novas);
     setMensagens(mensagensRef.current);
   }, []);
-  const bloquear = useCallback((error) => {
-    if ([401, 403, 404].includes(error.status)) {
-      mensagensRef.current = [];
-      setMensagens([]);
-      setAcesso((a) => ({ ...a, podeEnviar: false }));
-    }
-    setErro(error.message || "Não foi possível atualizar a conversa.");
+  const acessoVigente = useCallback(
+    (versao) => vivo.current && versao === versaoAcesso.current,
+    [],
+  );
+  const limparHistorico = useCallback(() => {
+    versaoAcesso.current++;
+    mensagensRef.current = [];
+    cursorMensagens.current = undefined;
+    recibosRevisao.current = 0;
+    imagensTentadas.current.clear();
+    setMensagens([]);
+    setTemMais(false);
+    setImagensIndisponiveis(new Set());
+    setErrosRenovacaoImagem({});
   }, []);
+  const bloquear = useCallback(
+    (error) => {
+      if ([401, 403, 404].includes(error.status)) {
+        limparHistorico();
+        setAcesso((a) => ({ ...a, podeEnviar: false }));
+      }
+      setErro(error.message || "Não foi possível atualizar a conversa.");
+    },
+    [limparHistorico],
+  );
   const carregar = useCallback(
     async (anteriores = false) => {
       if (!vivo.current) return;
@@ -202,26 +270,27 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         repetir.current = true;
         return;
       }
+      const versao = versaoAcesso.current;
       carregandoRef.current = true;
       setCarregando(true);
       try {
         const resultado = await buscarPaginasChat({
           mensagens: mensagensRef.current, cursor: cursorMensagens.current, anteriores,
           buscar: cursores => api.mensagensChat(chat.id, email, cursores),
-          ativo: () => vivo.current,
+          ativo: () => acessoVigente(versao),
           avancarCursor: cursor => { cursorMensagens.current = cursor; },
           aplicar: pagina => {
             setAcesso(a => ({ ...a, ...pagina }));
             atualizarMensagens(pagina.mensagens);
           },
         });
-        if (!resultado || !vivo.current) return;
+        if (!resultado || !acessoVigente(versao)) return;
         if (resultado.inicial || anteriores) setTemMais(resultado.temMais);
         const ultimaId = mensagensRef.current.at(-1)?.id;
         if (!anteriores && ultimaId != null) {
           // A revisão das páginas não confirma recibos das mensagens já em memória.
           const estados = await api.recibosChat(chat.id, email, recibosRevisao.current, ultimaId);
-          if (!vivo.current) return;
+          if (!acessoVigente(versao)) return;
           const conhecidas = new Set(mensagensRef.current.map(m => m.id));
           atualizarMensagens((estados.recibos || []).filter(r => conhecidas.has(r.id)));
           recibosRevisao.current = Math.max(
@@ -232,7 +301,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         }
         setErro("");
       } catch (error) {
-        if (vivo.current) bloquear(error);
+        if (acessoVigente(versao)) bloquear(error);
       } finally {
         carregandoRef.current = false;
         if (vivo.current) {
@@ -244,7 +313,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         }
       }
     },
-    [chat.id, email, atualizarMensagens, bloquear],
+    [chat.id, email, atualizarMensagens, bloquear, acessoVigente],
   );
   useEffect(() => {
     vivo.current = true;
@@ -283,10 +352,8 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
               }));
               intencao.current = null;
               setIncerta(false);
-              if (event.dados.revogado) {
-                mensagensRef.current = [];
-                setMensagens([]);
-              } else carregar();
+              limparHistorico();
+              if (!event.dados.revogado) carregar();
               onAtualizarLista();
             } else if (
               ["chat.ready", "chat.changed"].includes(event.tipo)
@@ -331,12 +398,21 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [chat.id, email, acesso.podeEnviar, carregar, bloquear, onAtualizarLista]);
+  }, [
+    chat.id,
+    email,
+    acesso.podeEnviar,
+    carregar,
+    bloquear,
+    limparHistorico,
+    onAtualizarLista,
+  ]);
   useEffect(() => {
     listaRef.current?.scrollTo({ top: listaRef.current.scrollHeight });
   }, [mensagens.at(-1)?.id]);
   async function transmitir(intencaoEnvio) {
     if (envioRef.current || !acesso.podeEnviar) return;
+    const versao = versaoAcesso.current;
     envioRef.current = true;
     setEnviando(true);
     setErro("");
@@ -347,9 +423,9 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         email,
         intencaoEnvio.clientId,
       );
-      if (!vivo.current) return;
+      if (!acessoVigente(versao)) return;
       atualizarMensagens([m]);
-      if (texto === intencaoEnvio.texto) setTexto("");
+      setTexto((atual) => (atual === intencaoEnvio.rascunho ? "" : atual));
       if (intencao.current === intencaoEnvio) {
         intencao.current = null;
         setIncerta(false);
@@ -357,7 +433,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       await carregar();
       onAtualizarLista();
     } catch (error) {
-      if (vivo.current) {
+      if (acessoVigente(versao)) {
         if (intencao.current !== intencaoEnvio) {
           setIncerta(false);
           bloquear(error);
@@ -389,6 +465,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     if (incerta || envioRef.current || !acesso.podeEnviar || !texto.trim())
       return;
     const novaIntencao = {
+      rascunho: texto,
       texto: texto.trim(),
       clientId: novoIdClienteChat(),
     };
@@ -417,31 +494,66 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       setErro("A imagem deve ter até 5 MB.");
       return;
     }
+    const versao = versaoAcesso.current;
+    let bytes;
+    try {
+      bytes = new Uint8Array(await arquivo.arrayBuffer());
+    } catch (error) {
+      if (acessoVigente(versao))
+        setErro(error.message || "Não foi possível ler a imagem.");
+      return;
+    }
+    if (!acessoVigente(versao)) return;
+    // Cada arquivo pendente mantém o próprio clientId, mesmo após trocar de
+    // conversa ou tentar outro arquivo: repetir o mesmo arquivo nunca duplica.
+    const pendentes = imagensPendentes.get(chaveImagens) ?? [];
+    const existente = pendentes.find((p) =>
+      mesmosBytesImagemChat(p.bytes, bytes),
+    );
+    const pendente = existente ?? {
+      arquivo,
+      bytes,
+      clientId: novoIdClienteChat(),
+    };
+    if (!existente) gravarPendentesImagem([...pendentes, pendente]);
+    await transmitirImagem(pendente);
+  }
+  function removerPendenteImagem(pendente) {
+    gravarPendentesImagem(
+      (imagensPendentes.get(chaveImagens) ?? []).filter(
+        (p) => p.clientId !== pendente.clientId,
+      ),
+    );
+  }
+  async function transmitirImagem(pendente) {
+    if (!acesso.podeEnviar || envioRef.current) return;
+    const versao = versaoAcesso.current;
     envioRef.current = true;
     setEnviando(true);
     setErro("");
     try {
-      const identidade = identidadeArquivoChat(arquivo);
-      const tentativa = idempotenciaImagem.current;
-      const clientId =
-        tentativa?.identidade === identidade
-          ? tentativa.clientId
-          : novoIdClienteChat();
-      idempotenciaImagem.current = { identidade, clientId };
       const mensagem = await api.enviarImagemChat(
         chat.id,
-        arquivo,
+        pendente.arquivo,
         email,
-        clientId,
+        pendente.clientId,
       );
-      if (!vivo.current) return;
+      removerPendenteImagem(pendente);
+      if (!acessoVigente(versao)) return;
       atualizarMensagens([mensagem]);
-      idempotenciaImagem.current = null;
       imagensTentadas.current.delete(mensagem.id);
       await carregar();
       onAtualizarLista();
     } catch (error) {
-      if (vivo.current) bloquear(error);
+      // Rejeição definitiva libera a pendência; falha incerta a mantém para
+      // um reenvio explícito com o mesmo clientId.
+      if ([400, 409, 410].includes(error.status))
+        removerPendenteImagem(pendente);
+      if (acessoVigente(versao)) {
+        if (error.motivo === "chat-access-blocked")
+          setAcesso((a) => ({ ...a, podeEnviar: false }));
+        bloquear(error);
+      }
     } finally {
       envioRef.current = false;
       if (vivo.current) setEnviando(false);
@@ -449,6 +561,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
   }
   async function renovarImagem(mensagemId, forcar = false) {
     if (imagensTentadas.current.has(mensagemId) && !forcar) return;
+    const versao = versaoAcesso.current;
     imagensTentadas.current.add(mensagemId);
     setErrosRenovacaoImagem((atuais) => {
       const proximos = { ...atuais };
@@ -461,7 +574,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         mensagemId,
         email,
       );
-      if (!vivo.current) return;
+      if (!acessoVigente(versao)) return;
       setImagensIndisponiveis((atuais) => {
         const proximas = new Set(atuais);
         proximas.delete(mensagemId);
@@ -470,7 +583,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       const mensagem = mensagensRef.current.find((m) => m.id === mensagemId);
       if (mensagem) atualizarMensagens([{ ...mensagem, ...imagem }]);
     } catch (error) {
-      if (vivo.current) {
+      if (acessoVigente(versao)) {
         if ([404, 410].includes(error.status)) {
           setImagensIndisponiveis((atuais) => new Set(atuais).add(mensagemId));
         } else {
@@ -498,6 +611,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         >
           <Icon name="arrowLeft" size={20} />
         </button>
+        <AvatarConversa chat={chat} pequeno />
         <div className="chat-thread-person">
           <strong>{tituloConversa(chat)}</strong>
           <span>
@@ -555,6 +669,30 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
             {erro}
           </p>
         )}
+        {pendentesImagem.map((pendente) => (
+          <div className="chat-pending-actions" key={pendente.clientId}>
+            <p>
+              O envio da imagem “{pendente.arquivo.name}” não foi confirmado.
+              Reenviar usa o mesmo identificador e não duplica a mensagem.
+            </p>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando || !acesso.podeEnviar}
+              onClick={() => transmitirImagem(pendente)}
+            >
+              Reenviar imagem
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando}
+              onClick={() => removerPendenteImagem(pendente)}
+            >
+              Descartar imagem
+            </button>
+          </div>
+        ))}
         {incerta && (
           <div className="chat-pending-actions">
             <p>

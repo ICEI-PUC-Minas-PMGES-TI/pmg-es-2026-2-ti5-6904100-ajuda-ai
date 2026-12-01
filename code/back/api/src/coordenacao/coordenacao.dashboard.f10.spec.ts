@@ -7,6 +7,8 @@ import type {
 import type { ParticipacoesService } from '../participacoes/participacoes.service.js';
 import type { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import type { ProgramasService } from '../programas/programas.service.js';
+import type { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import type { UsuariosService } from '../usuarios/usuarios.service.js';
 import { CadastroService } from '../cadastro/cadastro.service.js';
 import { CoordenacaoService } from './coordenacao.service.js';
 
@@ -64,6 +66,8 @@ function montar(
     etapa?: string;
     comVinculo?: ParticipacaoEntity[];
     resgates?: ResgatesAdminService;
+    usuarios?: UsuariosService;
+    storage?: AzureBlobStorageService;
   } = {},
 ) {
   const ciclo = programa(opcoes.etapa ?? 'formacao');
@@ -88,11 +92,12 @@ function montar(
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
+    opcoes.usuarios ?? ({} as never),
     {} as never,
     {} as never,
     {} as never,
     opcoes.resgates ?? resgatesCom(0),
+    opcoes.storage,
   );
 }
 
@@ -160,6 +165,34 @@ describe('CoordenacaoService.obterDashboard (F10)', () => {
     expect(
       dados.etapas.filter((e: { estado: string }) => e.estado === 'atual'),
     ).toHaveLength(1);
+  });
+
+  it('resolve fotos recentes em lote e retorna os perfis já enriquecidos', async () => {
+    const buscarAutoresPorEmails = vi.fn(async (emails: string[]) =>
+      emails.map((email, indice) => ({
+        id: indice + 1,
+        email,
+        nome: email,
+      })),
+    );
+    const urlFotoPerfil = vi.fn(async (id: number) => `foto-${id}`);
+    const service = montar(todos, {
+      comVinculo,
+      usuarios: { buscarAutoresPorEmails } as unknown as UsuariosService,
+      storage: { urlFotoPerfil } as unknown as AzureBlobStorageService,
+    });
+
+    const dados = (await service.obterDashboard('2026/2')) as any;
+
+    expect(buscarAutoresPorEmails).toHaveBeenCalledTimes(1);
+    expect(urlFotoPerfil).toHaveBeenCalledTimes(
+      dados.candidaturasRecentes.length,
+    );
+    expect(
+      dados.candidaturasRecentes.every((c: { fotoUrl: string }) =>
+        c.fotoUrl.startsWith('foto-'),
+      ),
+    ).toBe(true);
   });
 
   it('inclui resgates aguardando entrega e padrinhos sem vínculo nos pontos de atenção', async () => {

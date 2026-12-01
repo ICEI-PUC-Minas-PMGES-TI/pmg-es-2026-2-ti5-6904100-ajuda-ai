@@ -20,6 +20,8 @@ import {
   ROTULOS_STATUS_PROGRAMA,
 } from '../programas/etapas.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
+import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 import { ParticipacoesService } from './participacoes.service.js';
 import { perfilDoRegistro, serializarParticipacao } from './perfil.js';
 
@@ -31,7 +33,35 @@ export class ParticipacoesController {
     private readonly participacoesService: ParticipacoesService,
     private readonly programasService: ProgramasService,
     private readonly usuariosService: UsuariosService,
+    private readonly storage: AzureBlobStorageService,
   ) {}
+
+  private async mapaIdsFotos(emails: string[]): Promise<Map<string, number>> {
+    if (!emails.length) return new Map();
+    const usuarios = await this.usuariosService.buscarAutoresPorEmails([
+      ...new Set(emails.map(UsuariosService.normalizarEmail)),
+    ]);
+    return new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario.id,
+      ]),
+    );
+  }
+
+  private async incluirFoto<
+    T extends { email?: string; fotoUrl?: string | null },
+  >(pessoa: T, usuarioId: number | null): Promise<T> {
+    if (!pessoa.email || !usuarioId) return pessoa;
+    return {
+      ...pessoa,
+      fotoUrl: await fotoPerfilOpcional(
+        this.storage,
+        usuarioId,
+        pessoa.fotoUrl,
+      ),
+    };
+  }
 
   @Get()
   async listar(
@@ -121,26 +151,46 @@ export class ParticipacoesController {
       registro && programa.etapaAtual !== 'encerramento'
         ? await this.participacoesService.listarVinculados(registro)
         : [];
+    const idsFotos = await this.mapaIdsFotos(
+      relacionados.map(({ participacao }) => participacao.usuarioId),
+    );
     const aprovado = relacionados.length > 0;
-    const padrinhos =
+    const padrinhos = await Promise.all(
       registro?.papel === 'apadrinhado'
-        ? relacionados.map(({ participacao, vinculoId, grupoId, grupo }) => ({
-            ...perfilDoRegistro(participacao),
-            vinculoId,
-            grupoId,
-            grupo,
-          }))
-        : [];
+        ? relacionados.map(
+            async ({ participacao, vinculoId, grupoId, grupo }) =>
+              this.incluirFoto(
+                {
+                  ...perfilDoRegistro(participacao),
+                  vinculoId,
+                  grupoId,
+                  grupo,
+                },
+                idsFotos.get(
+                  UsuariosService.normalizarEmail(participacao.usuarioId),
+                ) ?? null,
+              ),
+          )
+        : [],
+    );
     if (padrinhos.length) padrinho = padrinhos[0];
-    if (registro?.papel === 'padrinho')
-      apadrinhados = relacionados.map(
-        ({ participacao, vinculoId, grupoId, grupo }) => ({
-          ...perfilDoRegistro(participacao),
-          vinculoId,
-          grupoId,
-          grupo,
-        }),
+    if (registro?.papel === 'padrinho') {
+      apadrinhados = await Promise.all(
+        relacionados.map(async ({ participacao, vinculoId, grupoId, grupo }) =>
+          this.incluirFoto(
+            {
+              ...perfilDoRegistro(participacao),
+              vinculoId,
+              grupoId,
+              grupo,
+            },
+            idsFotos.get(
+              UsuariosService.normalizarEmail(participacao.usuarioId),
+            ) ?? null,
+          ),
+        ),
       );
+    }
 
     return {
       usuarioId,

@@ -270,6 +270,7 @@ export const api = {
   },
   fotoAluno() { return request('/me/foto', {aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
   salvarFoto(file) { const body = new FormData(); body.append('foto', file); return request('/me/foto', {method: 'PUT', body, aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
+  removerFoto() { return request('/me/foto', {method: 'DELETE', aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
   programasAluno() { return request('/participacoes/programas', {aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
 
   /* ===== Autenticação (coordenação) ===== */
@@ -652,6 +653,30 @@ export const api = {
   /** `ateId`: notificação mais recente que a tela mostrava (as criadas depois continuam não lidas). */
   marcarNotificacoesLidas(ateId) {
     return request('/me/notificacoes/lidas', { method: 'PATCH', body: ateId ? { ateId } : {}, aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+
+  /* ===== Lojinha do aluno (F28) ===== */
+  lojinhaAluno() {
+    return request('/me/lojinha', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  saldoLojinhaAluno() {
+    return request('/me/xp', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  detalheLojinhaAluno(id) {
+    return request(`/me/lojinha/${encodeURIComponent(id)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  historicoLojinhaAluno() {
+    return request('/me/lojinha/resgates', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  comprovanteLojinhaAluno(id) {
+    return request(`/me/lojinha/resgates/${encodeURIComponent(id)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  resgatarLojinhaAluno(id, dados) {
+    return request(`/me/lojinha/${encodeURIComponent(id)}/resgatar`, {
+      method: 'POST',
+      body: dados,
+      aluno: getAlunoSession()?.email || '__sem_sessao__',
+    });
   },
 
   /* ===== Lojinha: recompensas (coordenação; F27) ===== */

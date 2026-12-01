@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/coordenacao_api.dart';
 import '../services/api_config.dart';
 import '../theme/colors.dart';
+import 'componentes_coord.dart';
 
 class TelaDashboardCoord extends StatefulWidget {
   const TelaDashboardCoord({
@@ -514,10 +515,8 @@ class _TelaDashboardCoordState extends State<TelaDashboardCoord> {
                 _AcaoRapida(
                   label: 'Formulários',
                   icon: Icons.dynamic_form_outlined,
-                  onTap: () => widget.onAbrirDestino?.call(
-                    'formularios',
-                    const {},
-                  ),
+                  onTap: () =>
+                      widget.onAbrirDestino?.call('formularios', const {}),
                 ),
                 if (resumo['encerrado'] == true) ...[
                   const SizedBox(height: 8),
@@ -794,15 +793,7 @@ class _LinhaCandidaturaRecente extends StatelessWidget {
     final curso =
         '${item['curso'] ?? ''}'
         '${item['periodo'] != null ? ' · ${item['periodo']}º período' : ''}';
-    final avatar = CircleAvatar(
-      radius: 18,
-      backgroundColor: const Color(0xFFEBE4FF),
-      foregroundColor: AppColors.primary,
-      child: Text(
-        '${item['iniciais'] ?? '?'}',
-        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11),
-      ),
-    );
+    final avatar = AvatarCoord(item: item, raio: 18);
     final textos = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -855,11 +846,7 @@ class _LinhaCandidaturaRecente extends StatelessWidget {
                       )
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          textos,
-                          const SizedBox(height: 6),
-                          selo,
-                        ],
+                        children: [textos, const SizedBox(height: 6), selo],
                       ),
               ),
             ],

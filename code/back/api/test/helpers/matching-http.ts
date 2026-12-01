@@ -34,6 +34,7 @@ import { FeedStreamService } from '../../src/publicacoes/feed-stream.service.js'
 import { UsuariosService } from '../../src/usuarios/usuarios.service.js';
 import { ParticipacoesController } from '../../src/participacoes/participacoes.controller.js';
 import { JwtAuthGuard } from '../../src/auth/jwt-auth.guard.js';
+import { AzureBlobStorageService } from '../../src/storage/azure-blob-storage.service.js';
 import type { AuthenticatedRequest } from '../../src/auth/authenticated-request.js';
 import { servicosMatching } from './matching-postgres.js';
 
@@ -121,6 +122,13 @@ export async function apiMatchingIsolada(
       { provide: ParticipacoesService, useValue: participacoes },
       { provide: ProgramasService, useValue: programas },
       { provide: UsuariosService, useValue: usuarios },
+      {
+        provide: AzureBlobStorageService,
+        useValue: new AzureBlobStorageService(null, null, {
+          leituraMinutos: 15,
+          uploadMinutos: 15,
+        }),
+      },
       { provide: FeedPolicy, useValue: policy },
       { provide: PublicacoesService, useValue: publicacoes },
       { provide: FeedMidiasService, useValue: midias },

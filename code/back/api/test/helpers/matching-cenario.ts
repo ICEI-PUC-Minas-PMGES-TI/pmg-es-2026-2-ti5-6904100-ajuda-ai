@@ -154,6 +154,17 @@ export function cenarioMatching(
           d.decididaEm ??= new Date();
       return salvar(dados);
     }) as typeof repo.save;
+    if (entidade === ChatImagemUploadEntity) {
+      repo.upsert = (async ({
+        imagemChave,
+        atualizadoEm,
+      }: Pick<ChatImagemUploadEntity, 'imagemChave' | 'atualizadoEm'>) => {
+        const existente = uploadsChat.find((r) => r.imagemChave === imagemChave);
+        if (existente) existente.atualizadoEm = atualizadoEm;
+        else uploadsChat.push({ imagemChave, atualizadoEm, criadoEm: new Date() });
+        return { identifiers: [{ imagemChave }], generatedMaps: [], raw: [] };
+      }) as typeof repo.upsert;
+    }
     repo.createQueryBuilder = (() => {
       let parametros: Record<string, any> = {};
       let ordem: Record<string, string> | undefined;

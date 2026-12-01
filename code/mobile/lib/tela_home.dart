@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +15,7 @@ import 'widgets/app_bottom_navigation.dart';
 import 'widgets/navegacao_app.dart';
 import 'widgets/painel_notificacoes.dart';
 import 'widgets/progresso_gamificacao.dart';
+import 'widgets/avatar_usuario.dart';
 import 'widgets/abrir_conversas.dart';
 
 const double _gutter = 20;
@@ -374,11 +377,57 @@ class _BotaoResgatar extends StatelessWidget {
   }
 }
 
-class _AvatarPerfil extends StatelessWidget {
+class _AvatarPerfil extends StatefulWidget {
   const _AvatarPerfil({required this.iniciais, required this.papel});
 
   final String iniciais;
   final String papel;
+
+  @override
+  State<_AvatarPerfil> createState() => _AvatarPerfilState();
+}
+
+class _AvatarPerfilState extends State<_AvatarPerfil> {
+  SessaoUsuario get _sessao => SessaoUsuario.atual;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessao.mudancas.addListener(_fotoMudou);
+    // Sem conta autenticada não há foto para buscar (e a requisição ficaria
+    // pendente à toa). Mesma regra da tela de perfil.
+    if (_sessao.fotoUrl == null && _sessao.identidade != null) {
+      unawaited(_carregarFoto());
+    }
+  }
+
+  @override
+  void dispose() {
+    _sessao.mudancas.removeListener(_fotoMudou);
+    super.dispose();
+  }
+
+  void _fotoMudou() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _carregarFoto() async {
+    final sessao = _sessao;
+    final email = sessao.identidade?.email;
+    final versaoFoto = sessao.versaoFoto;
+    try {
+      final url = await sessao.participacoesApi.foto();
+      // Descarta a resposta se a tela fechou ou a conta mudou no meio.
+      if (!mounted ||
+          email != sessao.identidade?.email ||
+          versaoFoto != sessao.versaoFoto) {
+        return;
+      }
+      sessao.fotoUrl = url;
+    } catch (erro) {
+      debugPrint('Não foi possível carregar o avatar: $erro');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -388,23 +437,11 @@ class _AvatarPerfil extends StatelessWidget {
       child: Stack(
         alignment: Alignment.topCenter,
         children: [
-          Container(
-            width: 84,
-            height: 84,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.lavender,
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFF9B5DE5), width: 3),
-            ),
-            child: Text(
-              iniciais,
-              style: const TextStyle(
-                color: AppColors.primary,
-                fontSize: 34,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
+          AvatarUsuario(
+            iniciais: widget.iniciais,
+            fotoUrl: SessaoUsuario.atual.fotoUrl,
+            tamanho: 84,
+            cor: const Color(0xFF9B5DE5),
           ),
           Positioned(
             bottom: 0,
@@ -431,7 +468,7 @@ class _AvatarPerfil extends StatelessWidget {
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    papel,
+                    widget.papel,
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       color: AppColors.ink,
@@ -677,23 +714,10 @@ class _LinhaPessoa extends StatelessWidget {
         ],
       ),
     );
-    final avatar = Container(
-      width: 60,
-      height: 60,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: AppColors.lavender,
-        shape: BoxShape.circle,
-        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
-      ),
-      child: Text(
-        _iniciais,
-        style: const TextStyle(
-          color: AppColors.primary,
-          fontSize: 20,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
+    final avatar = AvatarUsuario(
+      iniciais: _iniciais,
+      fotoUrl: pessoa.fotoUrl,
+      tamanho: 60,
     );
 
     return LayoutBuilder(

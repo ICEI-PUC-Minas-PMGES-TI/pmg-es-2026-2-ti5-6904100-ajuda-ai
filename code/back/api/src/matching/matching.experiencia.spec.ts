@@ -3,6 +3,7 @@ import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
 import { ParticipacoesController } from '../participacoes/participacoes.controller.js';
 import { ParticipacoesService } from '../participacoes/participacoes.service.js';
 import { ProgramasService } from '../programas/programas.service.js';
+import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
 import type { UsuariosService } from '../usuarios/usuarios.service.js';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.js';
 
@@ -112,12 +113,18 @@ describe('Experiência de matching e vínculos', () => {
       new ProgramasService(c.repos.ProgramaEntity),
       {
         buscarPorEmail: async () => ({
+          id: 1,
           nome: 'Aluno',
           curso: 'Software',
           periodo: 1,
           interesses: [],
         }),
+        buscarAutoresPorEmails: async () => [],
       } as unknown as UsuariosService,
+      new AzureBlobStorageService(null, null, {
+        leituraMinutos: 15,
+        uploadMinutos: 15,
+      }),
     );
     const req = {
       user: { email: c.participantes.find((p) => p.id === 100)!.usuarioId },

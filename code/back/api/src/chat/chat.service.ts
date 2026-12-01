@@ -25,6 +25,9 @@ import { detectarTipoImagem } from '../common/arquivo-imagem.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { parAtualValido } from '../participacoes/vinculos-atuais.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
+import { UsuarioEntity } from '../usuarios/entities/usuario.entity.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
+import { UsuariosService } from '../usuarios/usuarios.service.js';
 import { matchingLiberado } from '../programas/etapas.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
 import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
@@ -48,10 +51,26 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
+type PerfilChat = {
+  participacaoId: number;
+  id: number;
+  nome: string;
+  email: string;
+  papel: string;
+  fotoUrl?: string | null;
+};
+type PerfilChatPendenteFoto = {
+  perfil: PerfilChat;
+  usuarioId: number | null;
+};
+
+// urlFotoPerfil é opcional: dublês de teste do envio de imagens não a têm, e
+// sem ela os participantes saem sem foto.
 type ChatImageStorage = Pick<
   AzureBlobStorageService,
   'enviar' | 'existe' | 'sasLeitura'
->;
+> &
+  Partial<Pick<AzureBlobStorageService, 'urlFotoPerfil'>>;
 type MensagemChatSerializada = {
   id: number;
   chatId: number;
@@ -100,6 +119,7 @@ export class ChatService {
     @Optional()
     @Inject(ChatEventsService)
     private readonly eventos?: ChatEventsService,
+    @Optional() private readonly usuarios?: UsuariosService,
   ) {}
 
   private exigirStorage(): ChatImageStorage {
@@ -471,7 +491,11 @@ export class ChatService {
       });
       if (!periodos.length)
         throw new NotFoundException('Conversa não encontrada.');
-      return { revisao: chat.revisao ?? 0 };
+      return {
+        revisao: chat.revisao ?? 0,
+        podeEnviar: true,
+        motivoBloqueio: null,
+      };
     });
   }
 
@@ -554,8 +578,8 @@ export class ChatService {
     );
   }
 
-  private resumo(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (manager, c) => {
+  private async resumo(chatId: number, email: string) {
+    const resumo = await this.comAcesso(chatId, email, false, async (manager, c) => {
       const where = this.filtros(c);
       const ultima = where.length
         ? await manager
@@ -583,7 +607,7 @@ export class ChatService {
         matchingVinculoId: c.chat.matchingVinculoId,
         titulo: c.chat.titulo,
         atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
-        participantes: this.perfis(c),
+        participantes: await this.perfis(c, manager),
         ultimaMensagem: ultima
           ? await this.serializarUma(manager, ultima)
           : null,
@@ -595,16 +619,74 @@ export class ChatService {
         ...this.acesso(c),
       };
     });
+    return {
+      ...resumo,
+      participantes: await this.fotosDosPerfis(resumo.participantes),
+    };
   }
 
-  private perfis(c: Contexto) {
-    return c.participantes.map((p) => ({
-      participacaoId: p.id,
-      id: p.id,
-      nome: p.respostas?.nome?.trim() || p.usuarioId,
-      email: p.usuarioId,
-      papel: p.papel,
-    }));
+  private async perfis(
+    c: Contexto,
+    manager: EntityManager,
+  ): Promise<PerfilChatPendenteFoto[]> {
+    const usuarios =
+      this.usuarios && this.storage?.urlFotoPerfil && c.participantes.length
+        ? await manager.getRepository(UsuarioEntity).find({
+            where: {
+              email: In([
+                ...new Set(
+                  c.participantes.map((p) =>
+                    UsuariosService.normalizarEmail(p.usuarioId),
+                  ),
+                ),
+              ]),
+            },
+            select: { id: true, email: true },
+          })
+        : [];
+    const porEmail = new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario,
+      ]),
+    );
+    return Promise.all(
+      c.participantes.map(async (p) => {
+        return {
+          perfil: {
+            participacaoId: p.id,
+            id: p.id,
+            nome: p.respostas?.nome?.trim() || p.usuarioId,
+            email: p.usuarioId,
+            papel: p.papel,
+          },
+          usuarioId:
+            this.usuarios && this.storage?.urlFotoPerfil
+              ? (porEmail.get(
+                  UsuariosService.normalizarEmail(p.usuarioId),
+                )?.id ?? null)
+              : null,
+        };
+      }),
+    );
+  }
+
+  private async fotosDosPerfis(
+    perfis: PerfilChatPendenteFoto[],
+  ): Promise<PerfilChat[]> {
+    return Promise.all(
+      perfis.map(async ({ perfil, usuarioId }) => {
+        const storage = this.storage;
+        if (!storage?.urlFotoPerfil || usuarioId === null) return perfil;
+        return {
+          ...perfil,
+          fotoUrl: await fotoPerfilOpcional(
+            { urlFotoPerfil: (id) => storage.urlFotoPerfil!(id) },
+            usuarioId,
+          ),
+        };
+      }),
+    );
   }
 
   async listarMensagens(
@@ -703,20 +785,30 @@ export class ChatService {
   async renovarImagem(chatId: number, mensagemId: number, email: string) {
     if (!Number.isSafeInteger(mensagemId) || mensagemId < 1)
       throw new BadRequestException('Identificador de mensagem inválido.');
-    return this.comAcesso(chatId, email, false, async (manager, c) => {
-      const mensagem = await manager
-        .getRepository(MensagemChatEntity)
-        .findOne({ where: { id: mensagemId, chatId } });
-      if (!mensagem || !mensagemNoHistorico(mensagem.id, c.intervalos))
-        throw new GoneException('Esta imagem não está mais disponível.');
-      if (!mensagem.imagemChave)
-        throw new GoneException('Esta imagem não está mais disponível.');
-      const sas = this.exigirStorage().sasLeitura(
-        'chat',
-        mensagem.imagemChave.slice('chat/'.length),
-      );
-      return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
+    const { nome, storage, sas } = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => {
+        const mensagem = await manager
+          .getRepository(MensagemChatEntity)
+          .findOne({ where: { id: mensagemId, chatId } });
+        if (
+          !mensagem?.imagemChave ||
+          !mensagemNoHistorico(mensagem.id, c.intervalos)
+        )
+          throw new GoneException('Esta imagem não está mais disponível.');
+        const nome = mensagem.imagemChave.slice('chat/'.length);
+        const storage = this.exigirStorage();
+        return { nome, storage, sas: storage.sasLeitura('chat', nome) };
+      },
+    );
+    const existe = await storage.existe('chat', nome).catch((erro: unknown) => {
+      if (erro instanceof NotFoundException) return false;
+      throw erro;
     });
+    if (!existe) throw new GoneException('Esta imagem não está mais disponível.');
+    return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
   }
 
   async enviarMensagem(
@@ -854,9 +946,10 @@ export class ChatService {
             anterior.imagemChave !== chaveEstavel &&
             anterior.imagemChave !== chaveAnterior
           )
-            throw new ConflictException(
-              'O identificador já foi usado para outra imagem.',
-            );
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
           if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           return {
@@ -865,7 +958,10 @@ export class ChatService {
           };
         }
         if (!contexto.podeEnviar)
-          throw new ConflictException(contexto.motivoBloqueio!);
+          throw new ConflictException({
+            message: contexto.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
         return {
           tipo: 'novo' as const,
           nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
@@ -876,10 +972,9 @@ export class ChatService {
 
     const nome = preparacao.nome;
     const chave = `chat/${nome}`;
-    await this.dados.transaction(async (manager) => {
-      const reservas = manager.getRepository(ChatImagemUploadEntity);
-      await reservas.save(reservas.create({ imagemChave: chave }));
-    });
+    await this.dados
+      .getRepository(ChatImagemUploadEntity)
+      .upsert({ imagemChave: chave, atualizadoEm: new Date() }, ['imagemChave']);
     let renovando = false;
     const renovarReserva = setInterval(() => {
       if (renovando) return;
@@ -943,9 +1038,10 @@ export class ChatService {
             anterior.imagemChave !== chave &&
             anterior.imagemChave !== chaveLegada
           )
-            throw new ConflictException(
-              'O identificador já foi usado para outra imagem.',
-            );
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           if (reserva) await reservas.delete({ imagemChave: chave });
@@ -955,7 +1051,11 @@ export class ChatService {
           throw new ConflictException(
             'A reserva da imagem expirou. Envie a imagem novamente.',
           );
-        if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
+        if (!c.podeEnviar)
+          throw new ConflictException({
+            message: c.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
         const mensagem = await repoMensagens.save(
           repoMensagens.create({
             chatId,
@@ -1032,9 +1132,10 @@ export class ChatService {
                 anterior.imagemChave !== chave &&
                 anterior.imagemChave !== chaveLegada
               )
-                throw new ConflictException(
-                  'O identificador já foi usado para outra imagem.',
-                );
+                throw new ConflictException({
+                  message: 'O identificador já foi usado para outra imagem.',
+                  motivo: 'chat-idempotency-conflict',
+                });
               if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
                 throw new GoneException('Esta imagem não está mais disponível.');
               await manager
@@ -1080,15 +1181,12 @@ export class ChatService {
 
   async observarMensagens(chatId: number, email: string, expiraEm: number) {
     let limite: ReturnType<typeof setTimeout> | undefined;
-    const autorizacaoInicial = await Promise.race([
+    const idsAutorizados = await Promise.race([
       this.comAcesso(
         chatId,
         email,
         false,
-        async (_manager, contexto) => ({
-          ids: contexto.ids,
-          acesso: this.acesso(contexto),
-        }),
+        async (_manager, contexto) => contexto.ids,
       ),
       new Promise<never>((_, rejeitar) => {
         limite = setTimeout(
@@ -1126,10 +1224,27 @@ export class ChatService {
           const acesso = await this.verificarAcessoEventos(
             chatId,
             email,
-            autorizacaoInicial.ids,
-          );
+            idsAutorizados,
+          ).catch((erro: unknown) => {
+            if (!(erro instanceof NotFoundException)) throw erro;
+            // A perda do vínculo ativo ainda pode permitir consultar o histórico.
+            return this.comAcesso(chatId, email, false, async (_manager, c) =>
+              this.acesso(c),
+            );
+          });
           if (terminado || Date.now() >= expiraEm) return;
-          if (revisao !== acesso.revisao) {
+          if (!acesso.podeEnviar) {
+            assinante.next({
+              type: 'chat.access',
+              data: {
+                chatId,
+                podeEnviar: false,
+                motivoBloqueio: acesso.motivoBloqueio,
+              },
+            });
+            terminado = true;
+            assinante.complete();
+          } else if (revisao !== acesso.revisao) {
             assinante.next({
               id: String(acesso.revisao),
               type: revisao === undefined ? 'chat.ready' : 'chat.changed',
@@ -1192,9 +1307,13 @@ export class ChatService {
   }
 
   async buscarParticipantes(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (_m, c) =>
-      this.perfis(c),
+    const perfis = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => this.perfis(c, manager),
     );
+    return this.fotosDosPerfis(perfis);
   }
 
   async criarParaVinculo(

@@ -101,11 +101,7 @@ export default function PerfilAlunoPage() {
         <ul className="quick-links">
           {acessos.map((item) => (
             <li key={item.label}>
-              {item.to ? (
-                <Link to={item.to}><Icon name={item.icon} size={19} /><span>{item.label}</span><Icon name="chevron" size={16} /></Link>
-              ) : (
-                <button type="button" onClick={item.acao}><Icon name={item.icon} size={19} /><span>{item.label}</span><Icon name="chevron" size={16} /></button>
-              )}
+              <Link to={item.to}><Icon name={item.icon} size={19} /><span>{item.label}</span><Icon name="chevron" size={16} /></Link>
             </li>
           ))}
         </ul>
@@ -141,7 +137,8 @@ function Meta({ icon, titulo, sub }) {
   );
 }
 
-function SituacaoCard({ dados, perfil, resolucao }) {
+/** Cartão da situação no ciclo; também usado na tela de Início. */
+export function SituacaoCard({ dados, perfil, resolucao }) {
   const navigate = useNavigate();
   if (!dados) return null;
   const { situacao, programa, padrinho, apadrinhados, grupo } = dados;
@@ -220,7 +217,7 @@ function SituacaoCard({ dados, perfil, resolucao }) {
         {apadrinhados.length > 0 && (
           <ul className="status-people" aria-label="Seus apadrinhados">
             {apadrinhados.map((p) => (
-              <li key={p.email}><span className="mini-avatar" aria-hidden="true">{p.iniciais}</span><span><strong>{p.nome}</strong><small>{p.curso}{p.periodo ? ` · ${p.periodo}º período` : ''}</small></span></li>
+              <li key={p.email}><span className="mini-avatar" aria-hidden="true">{p.fotoUrl && <img src={p.fotoUrl} alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />}{p.iniciais}</span><span><strong>{p.nome}</strong><small>{p.curso}{p.periodo ? ` · ${p.periodo}º período` : ''}</small></span></li>
             ))}
           </ul>
         )}

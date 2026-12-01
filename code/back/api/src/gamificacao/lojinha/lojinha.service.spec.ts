@@ -27,6 +27,19 @@ function banco({
   ativo = true,
 }: Cenario) {
   const comandos: string[] = [];
+  let resgateSalvo = anterior
+    ? {
+        id: 'anterior',
+        recompensaId: 'item',
+        versao: 1,
+        nome: 'Caneca',
+        descricao: 'Azul',
+        custoXp: 30,
+        condicoesRetirada: 'Secretaria',
+        criadoEm: new Date(),
+        saldoApos: 70,
+      }
+    : null;
   const qr = {
     isTransactionActive: true,
     connect: async () => {},
@@ -44,21 +57,7 @@ function banco({
         return ativo ? [{}] : [];
       if (sql.includes('SELECT "saldo" FROM')) return [{ saldo }];
       if (sql.includes('FROM "gamificacao"."resgates" r JOIN'))
-        return anterior
-          ? [
-              {
-                id: 'anterior',
-                recompensaId: 'item',
-                versao: 1,
-                nome: 'Caneca',
-                descricao: 'Azul',
-                custoXp: 30,
-                condicoesRetirada: 'Secretaria',
-                criadoEm: new Date(),
-                saldoApos: 70,
-              },
-            ]
-          : [];
+        return resgateSalvo ? [resgateSalvo] : [];
       if (sql.includes('FROM "gamificacao"."recompensas" r WHERE r."id"')) {
         return visivel
           ? [
@@ -86,18 +85,18 @@ function banco({
         return [{ xp_acumulado: 120 }];
       }
       if (sql.includes('INSERT INTO "gamificacao"."resgates"')) {
-        return [
-          {
-            id: 'resgate',
-            recompensaId: 'item',
-            versao: 2,
-            nome: 'Caneca',
-            descricao: 'Azul',
-            custoXp: 30,
-            condicoesRetirada: 'Secretaria',
-            criadoEm: new Date(),
-          },
-        ];
+        resgateSalvo = {
+          id: 'resgate',
+          recompensaId: 'item',
+          versao: 2,
+          nome: 'Caneca',
+          descricao: 'Azul',
+          custoXp: 30,
+          condicoesRetirada: 'Secretaria',
+          criadoEm: new Date(),
+          saldoApos: 70,
+        };
+        return [resgateSalvo];
       }
       return [];
     },
@@ -213,6 +212,23 @@ describe('LojinhaService.resgatar', () => {
     expect(resgate.saldoAtual).toBe(150);
     expect(comandos.at(-1)).toBe('COMMIT');
     expect(debitou(comandos)).toBe(false);
+  });
+
+  it('repetir após o primeiro commit devolve o mesmo resgate sem novo débito', async () => {
+    const { service, comandos } = banco({ estoque: 1, saldo: 100 });
+    await service.resgatar(aluno, 'item', chave, vista);
+    const repetido = await service.resgatar(aluno, 'item', chave, vista);
+
+    expect(repetido.id).toBe('resgate');
+    expect(
+      comandos.filter((sql) =>
+        sql.includes('INSERT INTO "gamificacao"."xp_movimentacoes"'),
+      ),
+    ).toHaveLength(1);
+    expect(
+      comandos.filter((sql) => comprometeu([sql])),
+    ).toHaveLength(1);
+    expect(comandos.filter((sql) => sql === 'COMMIT')).toHaveLength(2);
   });
 
   it('sem participação ativa: 403 e nada é debitado', async () => {
