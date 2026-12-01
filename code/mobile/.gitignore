@@ -5,3 +5,6 @@ coverage/
 .idea/
 *.iml
 *.log
+
+# Saída dos testes de golden quando falham (gerada localmente).
+test/failures/
