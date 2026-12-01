@@ -54,11 +54,7 @@ export function ListaConversas({ conversas, selecionada, onSelecionar }) {
           className={`chat-list-item${String(chat.id) === selecionada ? " active" : ""}`}
           onClick={() => onSelecionar(chat.id)}
         >
-          <span className="chat-avatar" aria-hidden="true">
-            {chat.tipo === "coletivo"
-              ? "GR"
-              : tituloConversa(chat).slice(0, 2).toUpperCase()}
-          </span>
+          <AvatarConversa chat={chat} />
           <span className="chat-list-copy">
             <span className="chat-list-title">
               <strong>{tituloConversa(chat)}</strong>
@@ -163,6 +159,40 @@ export function MensagensChat({
       </article>
     );
   });
+}
+
+function AvatarConversa({ chat, pequeno = false }) {
+  const participante =
+    chat.tipo === "coletivo"
+      ? null
+      : chat.participantes?.find(
+          (p) => p.participacaoId !== chat.minhaParticipacaoId,
+        );
+  const nome = participante?.nome || tituloConversa(chat);
+  const iniciais =
+    chat.tipo === "coletivo"
+      ? "GR"
+      : nome
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((parte) => parte[0] || "")
+          .join("")
+          .toUpperCase();
+  return (
+    <span className={`chat-avatar${pequeno ? " small" : ""}`} aria-hidden="true">
+      {participante?.fotoUrl && (
+        <img
+          src={participante.fotoUrl}
+          alt=""
+          onError={(event) => {
+            event.currentTarget.style.display = "none";
+          }}
+        />
+      )}
+      {iniciais}
+    </span>
+  );
 }
 
 function Thread({ chat, email, onVoltar, onAtualizarLista }) {
@@ -581,6 +611,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         >
           <Icon name="arrowLeft" size={20} />
         </button>
+        <AvatarConversa chat={chat} pequeno />
         <div className="chat-thread-person">
           <strong>{tituloConversa(chat)}</strong>
           <span>

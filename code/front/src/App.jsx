@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './auth/AuthContext';
 import { ToastProvider } from './components/Toast';
+import RolarAoTopo from './components/RolarAoTopo';
 import LoginPage from './pages/LoginPage';
 import FeedPage from './pages/FeedPage';
 import AlunoLayout from './pages/aluno/AlunoLayout';
@@ -8,6 +9,8 @@ import ConfiguracoesAlunoPage from './pages/aluno/ConfiguracoesAlunoPage';
 import EditarCandidaturaPage from './pages/aluno/EditarCandidaturaPage';
 import ConquistasAlunoPage from './pages/aluno/ConquistasAlunoPage';
 import HistoricoPage from './pages/aluno/HistoricoPage';
+import InicioAlunoPage from './pages/aluno/InicioAlunoPage';
+import LojinhaPage from './pages/aluno/LojinhaPage';
 import PadrinhoPage from './pages/aluno/PadrinhoPage';
 import PerfilEditarPage from './pages/aluno/PerfilEditarPage';
 import PerfilAlunoPage from './pages/aluno/PerfilAlunoPage';
@@ -43,12 +46,14 @@ export default function App() {
     <AuthProvider>
       <ToastProvider>
         <BrowserRouter>
+          <RolarAoTopo />
           <Routes>
             <Route path="/" element={<CadastroPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/auth/callback" element={<LoginPage />} />
             <Route path="/aluno" element={<AlunoLayout />}>
-              <Route index element={<Navigate to="perfil" replace />} />
+              <Route index element={<Navigate to="inicio" replace />} />
+              <Route path="inicio" element={<InicioAlunoPage />} />
               <Route path="perfil" element={<PerfilAlunoPage />} />
               <Route path="feed" element={<FeedPage />} />
               <Route path="perfil/editar" element={<PerfilEditarPage />} />
@@ -57,6 +62,7 @@ export default function App() {
               <Route path="padrinho" element={<PadrinhoPage />} />
               <Route path="chat" element={<ChatPage />} />
               <Route path="historico" element={<HistoricoPage />} />
+              <Route path="lojinha" element={<LojinhaPage />} />
               <Route path="conquistas" element={<ConquistasAlunoPage />} />
               <Route path="configuracoes" element={<ConfiguracoesAlunoPage />} />
               <Route path="mapa" element={<CampusMapPage />} />
@@ -71,7 +77,6 @@ export default function App() {
               <Route path="usuarios" element={<UsuariosPage />} />
               <Route path="regras-xp" element={<RegrasXpPage />} />
               <Route path="programas" element={<ProgramasPage />} />
-              <Route path="matching" element={<MatchingPage />} />
               <Route path="matching/manual" element={<MatchingManualPage />} />
               <Route path="formularios" element={<FormulariosPage />} />
               <Route path="formularios/respostas" element={<FormularioRespostasPage />} />

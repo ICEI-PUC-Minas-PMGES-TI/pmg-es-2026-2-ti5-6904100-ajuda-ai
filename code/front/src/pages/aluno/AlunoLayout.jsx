@@ -8,6 +8,7 @@ import {
   iniciaisDe,
   lerPreferencias,
 } from '../../auth/sessaoAluno';
+import { criarControleFotoPerfil } from '../../auth/avatarFoto';
 import Icon from '../../components/Icon';
 import CelebracaoAutomatica from '../../components/levelup/CelebracaoAutomatica';
 import { formatarData } from './util';
@@ -47,6 +48,7 @@ export default function AlunoLayout() {
   const location = useLocation();
   const [sessao, setSessao] = useState(() => getAlunoSession());
   const [perfil, setPerfil] = useState({nome: '', interesses: []});
+  const [fotoUrl, setFotoUrl] = useState(null);
   const [situacao, setSituacao] = useState(null);
   const [programas, setProgramas] = useState([]);
   const [codigo, setCodigo] = useState(programaAluno);
@@ -60,6 +62,10 @@ export default function AlunoLayout() {
   const consultaAtual = useRef(0);
   const confirmada = useRef(false);
   const emVoo = useRef(null);
+  const [controleFoto] = useState(() => criarControleFotoPerfil(setFotoUrl));
+  const atualizarFoto = useCallback((foto) => {
+    controleFoto.atualizar(foto);
+  }, [controleFoto]);
   const email = sessao?.email || '';
   useEffect(() => {
     if (!email || sessao?.onboardingToken) return undefined;
@@ -103,7 +109,12 @@ export default function AlunoLayout() {
       if (!vigente()) return;
       if (silencioso && confirmada.current) setErroAtualizacao(e.message);
       else setErro(e.message);
-      if ([401,403].includes(e.status)) {clearAlunoSession(); setSessao(null); setSituacao(null); setPodeLerFeed(false);}
+      if ([401, 403].includes(e.status)) {
+        clearAlunoSession();
+        setSessao(null);
+        setSituacao(null);
+        setPodeLerFeed(false);
+      }
     } finally {
       if (emVoo.current === escopo) emVoo.current = null;
       if (consulta === consultaAtual.current) setCarregando(false);
@@ -112,31 +123,78 @@ export default function AlunoLayout() {
   useEffect(() => {
     aplicarAparencia();
     void recarregar({silencioso: confirmada.current});
-    const atualizar = () => { if (document.visibilityState !== 'hidden') void recarregar({silencioso: true}); };
+    const atualizar = () => {
+      if (document.visibilityState !== 'hidden') void recarregar({silencioso: true});
+    };
     const timer = setInterval(atualizar, 10000);
     window.addEventListener('focus', atualizar);
     document.addEventListener('visibilitychange', atualizar);
-    return () => {consultaAtual.current++; clearInterval(timer); window.removeEventListener('focus', atualizar); document.removeEventListener('visibilitychange', atualizar);};
+    return () => {
+      consultaAtual.current++;
+      clearInterval(timer);
+      window.removeEventListener('focus', atualizar);
+      document.removeEventListener('visibilitychange', atualizar);
+    };
   }, [recarregar, location.pathname]);
+  // Renovar o token não troca de conta: a foto só é limpa quando o e-mail muda,
+  // e não é consultada de novo a cada renovação da sessão.
+  const temToken = Boolean(token);
+  const fotoDaConta = useRef('');
+  useEffect(() => {
+    let ativo = true;
+    const consulta = controleFoto.iniciarConsulta();
+    if (fotoDaConta.current !== email) {
+      fotoDaConta.current = email;
+      setFotoUrl(null);
+    }
+    const sessaoAtual = getAlunoSession();
+    if (!email || !temToken || sessao?.onboardingToken || sessaoAtual?.email !== email) {
+      setFotoUrl(null);
+      return () => { ativo = false; };
+    }
+    api.fotoAluno()
+      .then((foto) => {
+        if (ativo && getAlunoSession()?.email === email) {
+          controleFoto.atualizarSeAtual(consulta, foto?.url);
+        }
+      })
+      .catch(() => {
+        if (ativo) controleFoto.atualizarSeAtual(consulta, null);
+      });
+    return () => { ativo = false; };
+  }, [email, temToken, sessao?.onboardingToken, controleFoto]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
   const resolucao = resolverAluno(perfil, situacao, programas.find(p => p.codigo === codigo));
   if (!sessao) return <Navigate to="/login" replace />;
   if (sessao.onboardingToken) return <Navigate to="/" replace />;
   if (!carregando && !erro && !resolucao.completo) return <Navigate to="/" replace />;
   const papel = resolucao.candidatura || resolucao.estado === 'padrinho_ativo' ? 'padrinho' : resolucao.estado?.startsWith('apadrinhado') ? 'apadrinhado' : null;
+  // Agrupado como o menu da coordenação; grupos sem itens não aparecem.
   const nav = [
-    ...(podeLerFeed ? [{to: '/aluno/feed', label: 'Feed', icon: 'megaphone'}] : []),
-    {to: '/aluno/perfil', label: 'Meu perfil', icon: 'home'},
-    {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
-    ...(resolucao.candidatura ? [{to: '/aluno/candidatura', label: 'Status da candidatura', icon: 'clipboard'}] : []),
-    ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : situacao?.padrinhos?.length > 1 ? 'Meus padrinhos' : 'Meu padrinho', icon: 'users'}] : []),
-    {to: '/aluno/chat', label: 'Conversas', icon: 'chat'},
-    {to: '/aluno/conquistas', label: 'Conquistas', icon: 'trophy'},
-    {to: '/aluno/historico', label: 'Histórico', icon: 'history'},
-    {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
-    ...(qaLiberado ? [{to: '/aluno/testes-gamificacao', label: 'Testes de gamificação', icon: 'trophy'}] : []),
-  ];
-  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, qaLiberado, qaConferido,
+    {secao: 'Início', itens: [
+      {to: '/aluno/inicio', label: 'Início', icon: 'home'},
+      ...(podeLerFeed ? [{to: '/aluno/feed', label: 'Feed', icon: 'megaphone'}] : []),
+    ]},
+    {secao: 'Programa', itens: [
+      ...(resolucao.candidatura ? [{to: '/aluno/candidatura', label: 'Status da candidatura', icon: 'clipboard'}] : []),
+      ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : situacao?.padrinhos?.length > 1 ? 'Meus padrinhos' : 'Meu padrinho', icon: 'users'}] : []),
+      {to: '/aluno/chat', label: 'Conversas', icon: 'chat'},
+      {to: '/aluno/historico', label: 'Histórico', icon: 'history'},
+    ]},
+    {secao: 'Gamificação', itens: [
+      {to: '/aluno/conquistas', label: 'Conquistas', icon: 'trophy'},
+      ...(qaLiberado ? [{to: '/aluno/testes-gamificacao', label: 'Testes de gamificação', icon: 'trophy'}] : []),
+    ]},
+    {secao: 'Campus e recompensas', itens: [
+      {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
+      {to: '/aluno/lojinha', label: 'Lojinha', icon: 'tag'},
+    ]},
+    {secao: 'Conta', itens: [
+      {to: '/aluno/perfil', label: 'Meu perfil', icon: 'person'},
+      {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
+    ]},
+  ].filter((grupo) => grupo.itens.length > 0);
+  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, podeLerFeed, qaLiberado, qaConferido, atualizarFoto,
     atualizarSessao: parcial => setSessao(atual => ({...atual, ...parcial}))};
   function trocarCiclo(novo) {
     if (novo === codigo) return;
@@ -150,6 +208,7 @@ export default function AlunoLayout() {
   return <div className="aluno-shell">
     <AlunoTopbar
       nome={perfil.nome}
+      fotoUrl={fotoUrl}
       email={email}
       pronto={!carregando}
       publico={resolucao.ativo ? `${papel}s` : undefined}
@@ -201,11 +260,16 @@ function AvisoCadastro({ cadastro }) {
 function AlunoNav({ itens, onNavegar }) {
   return (
     <nav className="aluno-nav" aria-label="Navegação do aluno">
-      {itens.map((item) => (
-        <NavLink key={item.to} to={item.to} className={({ isActive }) => `aluno-nav-link${isActive ? ' active' : ''}`} onClick={onNavegar}>
-          <Icon name={item.icon} size={19} />
-          <span>{item.label}</span>
-        </NavLink>
+      {itens.map((grupo) => (
+        <div key={grupo.secao} className="nav-group" role="group" aria-label={grupo.secao}>
+          <span className="nav-group-title" aria-hidden="true">{grupo.secao}</span>
+          {grupo.itens.map((item) => (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => `aluno-nav-link${isActive ? ' active' : ''}`} onClick={onNavegar}>
+              <Icon name={item.icon} size={19} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </div>
       ))}
     </nav>
   );
@@ -240,7 +304,7 @@ function AlunoDrawer({ itens, onFechar }) {
   );
 }
 
-function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, programas = [], onCiclo, cicloDesabilitado }) {
+function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu, ciclo, programas = [], onCiclo, cicloDesabilitado }) {
   const [avisos, setAvisos] = useState([]);
   const [erroAvisos, setErroAvisos] = useState(false);
   const [aberto, setAberto] = useState(false);
@@ -396,7 +460,7 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
         >
           <Icon name={menuAberto ? 'close' : 'menu'} size={21} />
         </button>
-        <Link to="/aluno/perfil" className="brand-lockup" aria-label="Ajuda-aí — início">
+        <Link to="/aluno/inicio" className="brand-lockup" aria-label="Ajuda-aí — início">
           <img src="/images/logo.png" alt="Ajuda-aí" className="brand-logo" />
           <span className="brand-divider" />
           <img src="/images/puclogo.png" alt="PUC Minas" className="puc-logo" />
@@ -529,7 +593,10 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
         </div>
         <div className="account-menu" ref={contaRef}>
           <button type="button" className="account-trigger" aria-haspopup="true" aria-expanded={contaAberta} aria-controls={contaId} onClick={() => { setContaAberta((v) => !v); setCicloAberto(false); setAberto(false); }}>
-            <span className="account-avatar" aria-hidden="true">{iniciaisDe(nome)}</span>
+            <span className="account-avatar" aria-hidden="true">
+              {fotoUrl && <img src={fotoUrl} alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />}
+              {iniciaisDe(nome)}
+            </span>
             <span className="account-name">{nome}</span>
             <Icon name="chevronDown" size={16} />
           </button>

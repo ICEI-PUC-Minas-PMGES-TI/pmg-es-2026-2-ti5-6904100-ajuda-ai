@@ -7,6 +7,7 @@ import { MatchingGrupoEntity } from '../matching/entities/grupo.entity.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import { StorageModule } from '../storage/storage.module.js';
+import { UsuariosModule } from '../usuarios/usuarios.module.js';
 import {
   ChatEntity,
   ChatParticipanteEntity,
@@ -36,6 +37,7 @@ export const ENTIDADES_CHAT = [
     AuthModule,
     ConfigModule,
     StorageModule,
+    UsuariosModule,
     TypeOrmModule.forFeature([
       ...ENTIDADES_CHAT,
       MatchingVinculoEntity,

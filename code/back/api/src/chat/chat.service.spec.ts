@@ -6,6 +6,9 @@ import {
 import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
 import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
+import { repositorioEmMemoria } from '../../test/helpers/repositorio-memoria.js';
+import { UsuarioEntity } from '../usuarios/entities/usuario.entity.js';
+import { ChatService } from './chat.service.js';
 
 const autor = 'coord@pucminas.edu.br';
 const cenario = (alunos = 3) =>
@@ -34,6 +37,67 @@ const enviar = (
 afterEach(() => vi.useRealTimers());
 
 describe('Chat integrado ao domínio de vínculos', () => {
+  it('busca os perfis pelo manager transacional e consulta o Azure após liberar a transação', async () => {
+    const c = cenario(1);
+    await c.operacoes.vincular(100, 1, autor);
+
+    const registrosUsuarios = c.participantes.map((participante, indice) => ({
+      id: indice + 1,
+      email: participante.usuarioId,
+      nome: participante.respostas?.nome ?? participante.usuarioId,
+    })) as UsuarioEntity[];
+    const repositorioUsuarios = repositorioEmMemoria(registrosUsuarios);
+    c.repos.UsuarioEntity = repositorioUsuarios;
+
+    let transacaoAberta = false;
+    const transacoes = c.dados.transaction.bind(c.dados);
+    vi.spyOn(c.dados, 'transaction').mockImplementation(
+      (async (executar: (manager: any) => Promise<unknown>) => {
+        transacaoAberta = true;
+        try {
+          return await transacoes(executar as never);
+        } finally {
+          transacaoAberta = false;
+        }
+      }) as never,
+    );
+    const consultasDeUsuario: boolean[] = [];
+    const encontrarUsuarios = repositorioUsuarios.find.bind(
+      repositorioUsuarios,
+    );
+    vi.spyOn(repositorioUsuarios, 'find').mockImplementation(
+      (async (opcoes: any) => {
+        consultasDeUsuario.push(transacaoAberta);
+        return encontrarUsuarios(opcoes);
+      }) as never,
+    );
+    const consultasAzure: boolean[] = [];
+    const storage = {
+      urlFotoPerfil: vi.fn(async (id: number) => {
+        consultasAzure.push(transacaoAberta);
+        return `foto-${id}`;
+      }),
+    };
+    const buscarAutoresPorEmails = vi.fn();
+    const service = new ChatService(
+      c.dados,
+      storage as never,
+      undefined,
+      { buscarAutoresPorEmails } as never,
+    );
+
+    const conversas = await service.listar(email(c, 100));
+    const participantes = conversas[0].participantes;
+
+    expect(participantes).toHaveLength(2);
+    expect(participantes.every((p) => p.fotoUrl?.startsWith('foto-'))).toBe(
+      true,
+    );
+    expect(consultasDeUsuario).toEqual([true, true]);
+    expect(consultasAzure).toEqual([false, false, false, false]);
+    expect(buscarAutoresPorEmails).not.toHaveBeenCalled();
+  });
+
   it('recibos de mensagens antigas avançam por revisão, sem repetir o histórico', async () => {
     const c = cenario();
     await c.operacoes.vincular(100, 1, autor);

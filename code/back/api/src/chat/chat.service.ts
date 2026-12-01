@@ -25,6 +25,9 @@ import { detectarTipoImagem } from '../common/arquivo-imagem.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
 import { parAtualValido } from '../participacoes/vinculos-atuais.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
+import { UsuarioEntity } from '../usuarios/entities/usuario.entity.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
+import { UsuariosService } from '../usuarios/usuarios.service.js';
 import { matchingLiberado } from '../programas/etapas.js';
 import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
 import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
@@ -48,10 +51,26 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
+type PerfilChat = {
+  participacaoId: number;
+  id: number;
+  nome: string;
+  email: string;
+  papel: string;
+  fotoUrl?: string | null;
+};
+type PerfilChatPendenteFoto = {
+  perfil: PerfilChat;
+  usuarioId: number | null;
+};
+
+// urlFotoPerfil é opcional: dublês de teste do envio de imagens não a têm, e
+// sem ela os participantes saem sem foto.
 type ChatImageStorage = Pick<
   AzureBlobStorageService,
   'enviar' | 'existe' | 'sasLeitura'
->;
+> &
+  Partial<Pick<AzureBlobStorageService, 'urlFotoPerfil'>>;
 type MensagemChatSerializada = {
   id: number;
   chatId: number;
@@ -100,6 +119,7 @@ export class ChatService {
     @Optional()
     @Inject(ChatEventsService)
     private readonly eventos?: ChatEventsService,
+    @Optional() private readonly usuarios?: UsuariosService,
   ) {}
 
   private exigirStorage(): ChatImageStorage {
@@ -558,8 +578,8 @@ export class ChatService {
     );
   }
 
-  private resumo(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (manager, c) => {
+  private async resumo(chatId: number, email: string) {
+    const resumo = await this.comAcesso(chatId, email, false, async (manager, c) => {
       const where = this.filtros(c);
       const ultima = where.length
         ? await manager
@@ -587,7 +607,7 @@ export class ChatService {
         matchingVinculoId: c.chat.matchingVinculoId,
         titulo: c.chat.titulo,
         atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
-        participantes: this.perfis(c),
+        participantes: await this.perfis(c, manager),
         ultimaMensagem: ultima
           ? await this.serializarUma(manager, ultima)
           : null,
@@ -599,16 +619,74 @@ export class ChatService {
         ...this.acesso(c),
       };
     });
+    return {
+      ...resumo,
+      participantes: await this.fotosDosPerfis(resumo.participantes),
+    };
   }
 
-  private perfis(c: Contexto) {
-    return c.participantes.map((p) => ({
-      participacaoId: p.id,
-      id: p.id,
-      nome: p.respostas?.nome?.trim() || p.usuarioId,
-      email: p.usuarioId,
-      papel: p.papel,
-    }));
+  private async perfis(
+    c: Contexto,
+    manager: EntityManager,
+  ): Promise<PerfilChatPendenteFoto[]> {
+    const usuarios =
+      this.usuarios && this.storage?.urlFotoPerfil && c.participantes.length
+        ? await manager.getRepository(UsuarioEntity).find({
+            where: {
+              email: In([
+                ...new Set(
+                  c.participantes.map((p) =>
+                    UsuariosService.normalizarEmail(p.usuarioId),
+                  ),
+                ),
+              ]),
+            },
+            select: { id: true, email: true },
+          })
+        : [];
+    const porEmail = new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario,
+      ]),
+    );
+    return Promise.all(
+      c.participantes.map(async (p) => {
+        return {
+          perfil: {
+            participacaoId: p.id,
+            id: p.id,
+            nome: p.respostas?.nome?.trim() || p.usuarioId,
+            email: p.usuarioId,
+            papel: p.papel,
+          },
+          usuarioId:
+            this.usuarios && this.storage?.urlFotoPerfil
+              ? (porEmail.get(
+                  UsuariosService.normalizarEmail(p.usuarioId),
+                )?.id ?? null)
+              : null,
+        };
+      }),
+    );
+  }
+
+  private async fotosDosPerfis(
+    perfis: PerfilChatPendenteFoto[],
+  ): Promise<PerfilChat[]> {
+    return Promise.all(
+      perfis.map(async ({ perfil, usuarioId }) => {
+        const storage = this.storage;
+        if (!storage?.urlFotoPerfil || usuarioId === null) return perfil;
+        return {
+          ...perfil,
+          fotoUrl: await fotoPerfilOpcional(
+            { urlFotoPerfil: (id) => storage.urlFotoPerfil!(id) },
+            usuarioId,
+          ),
+        };
+      }),
+    );
   }
 
   async listarMensagens(
@@ -1229,9 +1307,13 @@ export class ChatService {
   }
 
   async buscarParticipantes(chatId: number, email: string) {
-    return this.comAcesso(chatId, email, false, async (_m, c) =>
-      this.perfis(c),
+    const perfis = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => this.perfis(c, manager),
     );
+    return this.fotosDosPerfis(perfis);
   }
 
   async criarParaVinculo(
