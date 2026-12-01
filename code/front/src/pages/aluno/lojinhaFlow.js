@@ -65,16 +65,25 @@ function normalizarUsuario(usuario) {
   return normalizado;
 }
 
-function executarComBloqueio(acao) {
-  const locks = globalThis.navigator?.locks;
-  return typeof locks?.request === 'function'
-    ? locks.request(STORAGE_LOCK, acao)
-    : acao();
+/**
+ * localStorage não tem leitura e gravação atômicas entre abas: sem Web Locks,
+ * duas abas poderiam gerar chaves diferentes para o mesmo resgate e debitar
+ * duas vezes. Por isso o resgate é recusado quando não há como coordenar.
+ */
+async function executarComBloqueio(locks, acao) {
+  if (typeof locks?.request !== 'function') {
+    throw new Error(
+      'Este navegador não permite proteger o resgate contra envios duplicados entre abas. '
+      + 'Atualize o navegador ou use outro para resgatar.',
+    );
+  }
+  return locks.request(STORAGE_LOCK, { mode: 'exclusive' }, acao);
 }
 
 export function criarOperacaoResgate({
   storage,
   criarChave = novaChaveIdempotencia,
+  locks = globalThis.navigator?.locks,
 } = {}) {
   const obterStorage = () => storage ?? armazenamentoPadrao();
 
@@ -84,7 +93,7 @@ export function criarOperacaoResgate({
       const recompensa = String(recompensaId);
       if (!recompensa) throw new Error('Recompensa inválida para o resgate.');
 
-      return executarComBloqueio(async () => {
+      return executarComBloqueio(locks, async () => {
         const local = obterStorage();
         const operacoes = lerOperacoes(local);
         const existente = operacoes.find(
@@ -104,7 +113,7 @@ export function criarOperacaoResgate({
       const conta = normalizarUsuario(usuario);
       const recompensa = String(recompensaId);
 
-      return executarComBloqueio(async () => {
+      return executarComBloqueio(locks, async () => {
         const local = obterStorage();
         const operacoes = lerOperacoes(local);
         const restante = operacoes.filter(

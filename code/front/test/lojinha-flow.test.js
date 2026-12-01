@@ -177,3 +177,36 @@ test('resgate devolvido pela chave antiga é identificado como recuperado', () =
   assert.equal(resgateRecuperado({ criadoEm: '2026-12-01T12:02:00Z' }, agora), false);
   assert.equal(resgateRecuperado({}, agora), false);
 });
+
+test('sem Web Locks o resgate é recusado antes de gerar ou gravar uma chave', async () => {
+  const storage = new ArmazenamentoMemoria();
+  let chavesCriadas = 0;
+  const operacao = criarOperacaoResgate({
+    storage,
+    locks: null,
+    criarChave: () => `chave-${++chavesCriadas}`,
+  });
+
+  await assert.rejects(
+    operacao.chavePara('aluno@example.test', 'item'),
+    /proteger o resgate contra envios duplicados entre abas/,
+  );
+  assert.equal(chavesCriadas, 0);
+  assert.equal(storage.getItem('ajudaai.lojinha.resgates-pendentes.v1'), null);
+});
+
+test('duas abas com Web Locks compartilham a mesma chave pendente', async () => {
+  const storage = new ArmazenamentoMemoria();
+  let sequencia = 0;
+  const criarChave = () => `chave-${++sequencia}`;
+  const abaA = criarOperacaoResgate({ storage, criarChave });
+  const abaB = criarOperacaoResgate({ storage, criarChave });
+
+  const [chaveA, chaveB] = await Promise.all([
+    abaA.chavePara('aluno@example.test', 'item'),
+    abaB.chavePara('aluno@example.test', 'item'),
+  ]);
+
+  assert.equal(chaveA, chaveB);
+  assert.equal(sequencia, 1);
+});

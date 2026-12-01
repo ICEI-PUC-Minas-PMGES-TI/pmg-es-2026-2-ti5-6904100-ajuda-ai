@@ -220,20 +220,27 @@ class _TelaRecompensasCoordState extends State<TelaRecompensasCoord> {
     _carregar();
   }
 
+  /// Só a consulta mais recente aplica o resultado: trocar o filtro durante
+  /// uma consulta não deixa a resposta antiga substituir a lista atual.
+  int _consulta = 0;
+
   Future<void> _carregar() async {
+    final consulta = ++_consulta;
+    final filtro = _filtro;
+    bool vigente() => mounted && consulta == _consulta;
     setState(() {
       _carregando = true;
       _erro = null;
     });
     try {
-      final recompensas = await widget.api.recompensas(status: _filtro);
-      if (!mounted) return;
+      final recompensas = await widget.api.recompensas(status: filtro);
+      if (!vigente()) return;
       setState(() {
         _recompensas = recompensas;
         _carregando = false;
       });
     } catch (erro) {
-      if (!mounted) return;
+      if (!vigente()) return;
       setState(() {
         _erro = erro.toString();
         _carregando = false;
@@ -242,14 +249,14 @@ class _TelaRecompensasCoordState extends State<TelaRecompensasCoord> {
 
     try {
       final programas = await widget.api.programas();
-      if (mounted) {
+      if (vigente()) {
         setState(() {
           _programas = programas;
           _erroProgramas = null;
         });
       }
     } catch (erro) {
-      if (mounted) setState(() => _erroProgramas = erro.toString());
+      if (vigente()) setState(() => _erroProgramas = erro.toString());
     }
   }
 
