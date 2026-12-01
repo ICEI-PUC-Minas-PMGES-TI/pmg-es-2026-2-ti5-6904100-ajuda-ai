@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'configuracoes/tela_config_suporte.dart';
 import 'configuracoes/tela_configuracoes.dart';
 import 'dados_cadastro.dart';
+import 'services/galeria.dart';
 import 'sessao_usuario.dart';
 import 'status_participacao.dart';
 import 'tela_cadastro_padrinho.dart';
@@ -21,6 +21,7 @@ import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
 import 'widgets/navegacao_app.dart';
 import 'widgets/progresso_gamificacao.dart';
+import 'widgets/seletor_programa.dart';
 import 'widgets/perfil_componentes.dart';
 import 'widgets/avatar_cropper.dart';
 
@@ -197,11 +198,11 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _escolherFoto() async {
     if (_salvando) return;
     try {
-      final resultado = await FilePicker.pickFiles(
-        type: FileType.image,
-        withData: true,
+      // O recorte reduz a foto; o limite só evita carregar arquivos enormes.
+      final imagem = await escolherImagemDaGaleria(
+        limiteBytes: 20 * 1024 * 1024,
       );
-      final bytes = resultado?.files.single.bytes;
+      final bytes = imagem?.bytes;
       if (bytes == null || !mounted) return;
       final recorte = await AvatarCropper.mostrar(context, bytes);
       if (recorte == null || !mounted) return;
@@ -405,36 +406,30 @@ class _ProfilePageState extends State<ProfilePage> {
               if (_erro != null)
                 Text(_erro!, style: const TextStyle(color: Colors.red)),
               if (_erro != null)
-                TextButton(
-                  onPressed: _sincronizar,
-                  child: const Text('Tentar novamente'),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 12),
+                  child: OutlinedButton.icon(
+                    onPressed: _sincronizar,
+                    style: estiloBotaoPerfil(),
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Tentar novamente'),
+                  ),
                 ),
               if (_sessao.programas.isNotEmpty)
-                DropdownButton<String>(
-                  value:
-                      _sessao.programas.any(
-                        (p) => p['codigo'] == _sessao.programaAtual,
-                      )
-                      ? _sessao.programaAtual
-                      : null,
-                  hint: const Text('Selecione o ciclo'),
-                  items: _sessao.programas
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p['codigo'] as String,
-                          child: Text('${p['titulo']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (codigo) async {
-                    if (codigo == null) return;
-                    try {
-                      await _sessao.selecionarPrograma(codigo);
-                      if (mounted) setState(() => _erro = null);
-                    } catch (erro) {
-                      if (mounted) setState(() => _erro = '$erro');
-                    }
-                  },
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: SeletorPrograma(
+                    programas: _sessao.programas,
+                    atual: _sessao.programaAtual,
+                    onSelecionar: (codigo) async {
+                      try {
+                        await _sessao.selecionarPrograma(codigo);
+                        if (mounted) setState(() => _erro = null);
+                      } catch (erro) {
+                        if (mounted) setState(() => _erro = '$erro');
+                      }
+                    },
+                  ),
                 ),
               if (_erroFoto != null)
                 Text(_erroFoto!, style: const TextStyle(color: Colors.red)),
@@ -773,7 +768,7 @@ class _Identidade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final linha = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Column(
@@ -811,31 +806,6 @@ class _Identidade extends StatelessWidget {
                     )
                   : _iniciaisAvatar(dados.iniciais),
             ),
-            if (editando && onSelecionarFoto != null) ...[
-              TextButton(
-                onPressed: onSelecionarFoto,
-                child: Text(
-                  fotoUrl != null || fotoPendente != null
-                      ? 'Trocar foto'
-                      : 'Adicionar foto',
-                ),
-              ),
-              if (fotoUrl != null || fotoPendente != null || fotoRemovida)
-                TextButton(
-                  onPressed: onRemoverFoto,
-                  child: Text(
-                    fotoRemovida ? 'Desfazer remoção' : 'Remover foto',
-                  ),
-                ),
-              const Text(
-                'PNG, JPG ou WEBP',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
-                  color: AppColors.muted,
-                ),
-              ),
-            ],
           ],
         ),
         const SizedBox(width: 14),
@@ -879,21 +849,12 @@ class _Identidade extends StatelessWidget {
                       ),
                     ),
                     if (onEditar != null) ...[
-                      const SizedBox(height: 8),
-                      TextButton(
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
                         onPressed: onEditar,
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          padding: EdgeInsets.zero,
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        child: const Text('Editar perfil'),
+                        style: estiloBotaoPerfil(),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('Editar perfil'),
                       ),
                     ],
                     if (interesses.isNotEmpty) ...[
@@ -905,7 +866,79 @@ class _Identidade extends StatelessWidget {
         ),
       ],
     );
+    if (!editando || onSelecionarFoto == null) return linha;
+    final temFoto = fotoUrl != null || fotoPendente != null;
+    // Ações da foto ficam abaixo da linha, para não estreitar o campo de nome.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        linha,
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onSelecionarFoto,
+              style: estiloBotaoPerfil(),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: Text(temFoto ? 'Trocar foto' : 'Adicionar foto'),
+            ),
+            if (temFoto || fotoRemovida)
+              TextButton.icon(
+                onPressed: onRemoverFoto,
+                style: estiloBotaoPerfil(
+                  cor: fotoRemovida
+                      ? AppColors.primary
+                      : const Color(0xFFB42318),
+                  contorno: false,
+                ),
+                icon: Icon(
+                  fotoRemovida ? Icons.undo : Icons.delete_outline,
+                  size: 18,
+                ),
+                label: Text(fotoRemovida ? 'Desfazer remoção' : 'Remover foto'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'PNG, JPG ou WEBP · escolha uma foto da galeria',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 11,
+            color: AppColors.muted,
+          ),
+        ),
+      ],
+    );
   }
+}
+
+/// Botão compacto em pílula, no tom roxo do app, para ações secundárias do
+/// perfil (editar, trocar foto, tentar novamente).
+ButtonStyle estiloBotaoPerfil({
+  Color cor = AppColors.primary,
+  bool contorno = true,
+}) {
+  return OutlinedButton.styleFrom(
+    foregroundColor: cor,
+    backgroundColor: contorno ? AppColors.lavender : Colors.transparent,
+    side: contorno
+        ? BorderSide(color: cor.withValues(alpha: 0.28))
+        : BorderSide.none,
+    shape: const StadiumBorder(),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    minimumSize: const Size(0, 36),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+    textStyle: const TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+    ),
+  );
 }
 
 Widget _iniciaisAvatar(String iniciais) => Center(
