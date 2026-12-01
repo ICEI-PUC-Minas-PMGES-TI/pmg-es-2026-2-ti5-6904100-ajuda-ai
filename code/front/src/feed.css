@@ -121,6 +121,7 @@
   gap: 6px;
 }
 .feed-editor input,
+.feed-editor select,
 .feed-editor textarea,
 .feed-comment-form input {
   border: 1px solid #d7cfe2;
