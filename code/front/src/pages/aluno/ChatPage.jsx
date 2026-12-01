@@ -17,6 +17,15 @@ import "./chat.css";
 const TAMANHO_MAXIMO_IMAGEM = 5 * 1024 * 1024;
 const TIPOS_IMAGEM = ["image/png", "image/jpeg", "image/webp"];
 
+/**
+ * Imagens cujo envio não foi confirmado, por conta e conversa. Fica fora do
+ * componente para sobreviver à troca de conversa (a Thread é remontada).
+ */
+const imagensPendentes = new Map();
+export function chavePendenciasImagem(email, chatId) {
+  return `${String(email || "").trim().toLowerCase()}|${chatId}`;
+}
+
 export function EstadoMensagem({ estado, recibos }) {
   const descricao =
     estado === "lida"
@@ -181,9 +190,20 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     envioRef = useRef(false),
     listaRef = useRef(null),
     arquivoRef = useRef(null),
-    idempotenciaImagem = useRef(null),
     tentativasReconexao = useRef(0),
     imagensTentadas = useRef(new Set());
+  const chaveImagens = chavePendenciasImagem(email, chat.id);
+  const [pendentesImagem, setPendentesImagem] = useState(
+    () => imagensPendentes.get(chaveImagens) ?? [],
+  );
+  const gravarPendentesImagem = useCallback(
+    (lista) => {
+      if (lista.length) imagensPendentes.set(chaveImagens, lista);
+      else imagensPendentes.delete(chaveImagens);
+      setPendentesImagem(lista);
+    },
+    [chaveImagens],
+  );
   const atualizarMensagens = useCallback((novas) => {
     mensagensRef.current = mesclarMensagens(mensagensRef.current, novas);
     setMensagens(mensagensRef.current);
@@ -445,33 +465,61 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       return;
     }
     const versao = versaoAcesso.current;
+    let bytes;
+    try {
+      bytes = new Uint8Array(await arquivo.arrayBuffer());
+    } catch (error) {
+      if (acessoVigente(versao))
+        setErro(error.message || "Não foi possível ler a imagem.");
+      return;
+    }
+    if (!acessoVigente(versao)) return;
+    // Cada arquivo pendente mantém o próprio clientId, mesmo após trocar de
+    // conversa ou tentar outro arquivo: repetir o mesmo arquivo nunca duplica.
+    const pendentes = imagensPendentes.get(chaveImagens) ?? [];
+    const existente = pendentes.find((p) =>
+      mesmosBytesImagemChat(p.bytes, bytes),
+    );
+    const pendente = existente ?? {
+      arquivo,
+      bytes,
+      clientId: novoIdClienteChat(),
+    };
+    if (!existente) gravarPendentesImagem([...pendentes, pendente]);
+    await transmitirImagem(pendente);
+  }
+  function removerPendenteImagem(pendente) {
+    gravarPendentesImagem(
+      (imagensPendentes.get(chaveImagens) ?? []).filter(
+        (p) => p.clientId !== pendente.clientId,
+      ),
+    );
+  }
+  async function transmitirImagem(pendente) {
+    if (!acesso.podeEnviar || envioRef.current) return;
+    const versao = versaoAcesso.current;
     envioRef.current = true;
     setEnviando(true);
     setErro("");
     try {
-      const bytes = new Uint8Array(await arquivo.arrayBuffer());
-      if (!acessoVigente(versao)) return;
-      const tentativa = idempotenciaImagem.current;
-      const clientId = mesmosBytesImagemChat(tentativa?.bytes, bytes)
-        ? tentativa.clientId
-        : novoIdClienteChat();
-      idempotenciaImagem.current = { bytes, clientId };
       const mensagem = await api.enviarImagemChat(
         chat.id,
-        arquivo,
+        pendente.arquivo,
         email,
-        clientId,
+        pendente.clientId,
       );
+      removerPendenteImagem(pendente);
       if (!acessoVigente(versao)) return;
       atualizarMensagens([mensagem]);
-      idempotenciaImagem.current = null;
       imagensTentadas.current.delete(mensagem.id);
       await carregar();
       onAtualizarLista();
     } catch (error) {
+      // Rejeição definitiva libera a pendência; falha incerta a mantém para
+      // um reenvio explícito com o mesmo clientId.
+      if ([400, 409, 410].includes(error.status))
+        removerPendenteImagem(pendente);
       if (acessoVigente(versao)) {
-        if ([400, 409, 410].includes(error.status))
-          idempotenciaImagem.current = null;
         if (error.motivo === "chat-access-blocked")
           setAcesso((a) => ({ ...a, podeEnviar: false }));
         bloquear(error);
@@ -590,6 +638,30 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
             {erro}
           </p>
         )}
+        {pendentesImagem.map((pendente) => (
+          <div className="chat-pending-actions" key={pendente.clientId}>
+            <p>
+              O envio da imagem “{pendente.arquivo.name}” não foi confirmado.
+              Reenviar usa o mesmo identificador e não duplica a mensagem.
+            </p>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando || !acesso.podeEnviar}
+              onClick={() => transmitirImagem(pendente)}
+            >
+              Reenviar imagem
+            </button>
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={enviando}
+              onClick={() => removerPendenteImagem(pendente)}
+            >
+              Descartar imagem
+            </button>
+          </div>
+        ))}
         {incerta && (
           <div className="chat-pending-actions">
             <p>

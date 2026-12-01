@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -452,7 +453,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     } catch (erro) {
       if (_acessoVigente(versao)) {
         setState(() => _falha(erro));
-        if (_eventos == null) _agendarReconexao();
+        // Com o SSE aberto, heartbeats não trazem a mudança perdida: a
+        // consulta que falhou é repetida com o mesmo backoff da reconexão.
+        _agendarReconexao();
       }
     } finally {
       _busy = false;
@@ -586,6 +589,19 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     });
   }
 
+  static const _tamanhoMaximoImagem = 5 * 1024 * 1024;
+
+  /// Lê o arquivo escolhido parando no limite: o tamanho informado pelo
+  /// seletor pode faltar ou divergir, e nunca se acumula mais de 5 MB.
+  static Future<Uint8List?> _lerComLimite(Stream<List<int>> stream) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final parte in stream) {
+      if (bytes.length + parte.length > _tamanhoMaximoImagem) return null;
+      bytes.add(parte);
+    }
+    return bytes.isEmpty ? null : bytes.takeBytes();
+  }
+
   Future<void> _escolherImagem() async {
     if (_enviando || !_valida || _acesso['podeEnviar'] != true) return;
     // Uma imagem pendente pode ser reenviada ou descartada pelo aviso acima
@@ -596,7 +612,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
       resultado = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp'],
-        withData: true,
+        // Só o stream: os bytes são lidos depois de validar o tamanho, para
+        // uma imagem grande não ocupar a memória antes da mensagem de erro.
+        withReadStream: true,
       );
     } catch (erro) {
       if (_acessoVigente(versao)) setState(() => _erro = '$erro');
@@ -607,15 +625,32 @@ class _TelaConversaChatState extends State<TelaConversaChat>
         !_acessoVigente(versao)) {
       return;
     }
-    final arquivo = resultado.files.first;
-    final extensao = arquivo.extension?.toLowerCase();
-    if (arquivo.size == 0 ||
-        arquivo.size > 5 * 1024 * 1024 ||
+    final escolhido = resultado.files.first;
+    final extensao = escolhido.extension?.toLowerCase();
+    if (escolhido.size <= 0 ||
+        escolhido.size > _tamanhoMaximoImagem ||
         !const {'png', 'jpg', 'jpeg', 'webp'}.contains(extensao) ||
-        arquivo.bytes == null) {
+        (escolhido.bytes == null && escolhido.readStream == null)) {
       setState(() => _erro = 'Escolha uma imagem PNG, JPEG ou WebP de até 5 MB.');
       return;
     }
+    final Uint8List? bytes;
+    try {
+      bytes = escolhido.bytes ?? await _lerComLimite(escolhido.readStream!);
+    } catch (erro) {
+      if (_acessoVigente(versao)) setState(() => _erro = '$erro');
+      return;
+    }
+    if (!_acessoVigente(versao)) return;
+    if (bytes == null) {
+      setState(() => _erro = 'Escolha uma imagem PNG, JPEG ou WebP de até 5 MB.');
+      return;
+    }
+    final arquivo = PlatformFile(
+      name: escolhido.name,
+      size: bytes.length,
+      bytes: bytes,
+    );
     setState(() {
       _imagemPendente = arquivo;
       _imagemClientId = novoIdMensagemChat();
