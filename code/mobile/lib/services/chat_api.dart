@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import '../widgets/chat_visual.dart' show nomeExibicaoChat;
 
 String novoIdMensagemChat() {
   final random = Random.secure();
@@ -306,11 +307,24 @@ List<Map<String, dynamic>> mesclarMensagensChat(
 }
 
 String tituloConversaChat(Map<String, dynamic> chat) {
+  final participantes = (chat['participantes'] as List? ?? []).whereType<Map>();
   if (chat['tipo'] == 'coletivo') {
-    return '${chat['titulo'] ?? 'Conversa do grupo'}';
+    final titulo = '${chat['titulo'] ?? 'Conversa do grupo'}';
+    // Títulos automáticos ("Grupo-16") viram o nome do padrinho do grupo.
+    if (RegExp(r'^Grupo-\d+$').hasMatch(titulo)) {
+      final padrinho = participantes
+          .where((p) => p['papel'] == 'padrinho')
+          .firstOrNull;
+      if (padrinho != null) {
+        return 'Grupo de ${nomeExibicaoChat('${padrinho['nome']}')}';
+      }
+    }
+    return titulo;
   }
-  final pessoas = (chat['participantes'] as List? ?? []).whereType<Map>().where(
+  final pessoas = participantes.where(
     (p) => p['participacaoId'] != chat['minhaParticipacaoId'],
   );
-  return pessoas.isEmpty ? 'Conversa privada' : '${pessoas.first['nome']}';
+  return pessoas.isEmpty
+      ? 'Conversa privada'
+      : nomeExibicaoChat('${pessoas.first['nome']}');
 }
