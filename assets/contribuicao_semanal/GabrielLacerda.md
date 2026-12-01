@@ -72,7 +72,7 @@
 
 - Implementei celebrações de subida de nível com animação e som na web e no app, confirmação pela API e painel de QA para simular a progressão. Ajustei a responsividade do feed, a legibilidade do painel e o contraste das interfaces. [PR #74][pr74]
 - Preparei a homologação no Azure com Docker, scripts de provisionamento e deploy da API e da web, geração do APK e workflows de CI e deploy. Configurei a separação de ambientes, as verificações de saúde e o login demo com chave digitada na web e no APK. Corrigi o deploy web e o rollback e documentei a hospedagem e a autenticação. [PR #71][pr71]
-- Publiquei o Documento de Arquitetura de Software final e revisei PRs sobre XP, moedas e resgates, matching e missões com notificações. [Documento de Arquitetura][arquitetura] · [PR #70][pr70] · [PR #73][pr73] · [PR #75][pr75]
+- Publiquei a versão de 24/11 do Documento de Arquitetura de Software e revisei PRs sobre XP, moedas e resgates, matching e missões com notificações. [DAS de 24/11][arquitetura] · [PR #70][pr70] · [PR #73][pr73] · [PR #75][pr75]
 
 #### 25/11 - 01/12
 
@@ -80,6 +80,9 @@
 - Revisei as entregas de matching, missões, conquistas, encontros e regras de XP, painel da coordenação, chat e correções de interface. [PR #73][pr73] · [PR #75][pr75] · [PR #76][pr76] · [PR #77][pr77] · [PR #79][pr79] · [PR #72][pr72] · [PR #78][pr78]
 - Corrigi a publicação de eventos e o envio de imagens no chat, preservando uploads pendentes e permitindo novas tentativas após falhas. Ajustei a concorrência no resgate da lojinha web, o filtro de recompensas no app e o tratamento de fotos de perfil. As correções entraram na `Sprint-6` em 01/12. [PR #72][pr72] · [PR #78][pr78]
 - Na branch `mobile-front`, redesenhei o chat em Flutter e React com personalização de aparência, modo escuro, informações do grupo, participantes, mídias e ampliação de imagens. No Flutter, acrescentei download de imagens do chat, seleção de foto pela galeria, ajustes no seletor de programa da coordenação e testes. Em 01/12, essas alterações constavam nos commits da `mobile-front` à frente da `Sprint-6`. [Comparação das branches][mobile-front]
+- Atualizei a modelagem para refletir a API NestJS como monólito modular. Revisei a macroarquitetura e recriei em Mermaid os diagramas de classes, componentes e dados. Conferi com as migrações as relações de apadrinhamento, chat, feed, encontros, gamificação, missões e notificações. [Modelagem](../../docs/4.modelagem.md)
+- Revisei a documentação de missões e notificações conforme a API, incluindo a validação dos requisitos, os avisos de encontros e a sincronização na consulta ao sino. Verifiquei o comportamento com 241 testes selecionados da API. [Solução](../../docs/7.solucao.md#missões-e-notificações) · [Regras e rotas](../../docs/tecnico/gamificacao/missoes.md)
+- Finalizei a Avaliação da Arquitetura com sete cenários baseados no ATAM, evidências de testes e requisitos pendentes de validação. Consolidei o DAS v1.1 com o estado integrado da Sprint 6, os fluxos de implantação e os riscos operacionais. [Avaliação da Arquitetura](../../docs/8.avaliacao_arquitetura.md) · [DAS v1.1](../../docs/DOCUMENTO_ARQUITETURA_SOFTWARE.md)
 
 O relatório cobre as contribuições registradas até 01/12/2026. As atividades foram conferidas nas atas, no histórico Git de Gabriel Lacerda Lemos e `Stteinz` e nos pull requests do GitHub. Os períodos sem numeração no relatório agrupam as datas dos registros. A melhoria do mapa de 11/11 consta na Sprint 6 porque foi integrada pela PR #69.
 
