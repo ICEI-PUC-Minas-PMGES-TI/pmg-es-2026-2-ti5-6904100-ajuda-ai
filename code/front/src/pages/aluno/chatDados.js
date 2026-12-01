@@ -56,12 +56,68 @@ export function mesclarMensagens(atuais, novas) {
   }
   return [...porId.values()].sort((a, b) => a.id - b.id);
 }
+/** Nome legível: contas demo e perfis sem nome chegam como e-mail. */
+export function nomeExibicao(valor) {
+  const texto = String(valor ?? "").trim();
+  if (!texto.includes("@")) return texto;
+  return texto
+    .split("@")[0]
+    .replace(/^demo\./, "")
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((parte) => parte[0].toUpperCase() + parte.slice(1))
+    .join(" ");
+}
+
+export function iniciaisDeNome(nome) {
+  return String(nome || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((parte) => parte[0].toUpperCase())
+    .join("");
+}
+
 export function tituloConversa(chat) {
-  return chat.tipo === "coletivo"
-    ? chat.titulo || "Conversa do grupo"
-    : chat.participantes?.find(
-        (p) => p.participacaoId !== chat.minhaParticipacaoId,
-      )?.nome || "Conversa privada";
+  if (chat.tipo === "coletivo") {
+    const titulo = chat.titulo || "Conversa do grupo";
+    // Títulos automáticos ("Grupo-16") viram o nome do padrinho do grupo.
+    if (/^Grupo-\d+$/.test(titulo)) {
+      const padrinho = chat.participantes?.find((p) => p.papel === "padrinho");
+      if (padrinho) return `Grupo de ${nomeExibicao(padrinho.nome)}`;
+    }
+    return titulo;
+  }
+  const outro = chat.participantes?.find(
+    (p) => p.participacaoId !== chat.minhaParticipacaoId,
+  );
+  return outro?.nome ? nomeExibicao(outro.nome) : "Conversa privada";
+}
+
+/** "14:05". */
+export function horaCurta(data) {
+  const d = data ? new Date(data) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : "";
+}
+
+/** "Hoje", "Ontem" ou "02/12/2026", para separar as mensagens por dia. */
+export function diaMensagem(data, agora = new Date()) {
+  const d = data ? new Date(data) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  const inicio = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const dias = Math.round((inicio(agora) - inicio(d)) / 86400000);
+  if (dias === 0) return "Hoje";
+  if (dias === 1) return "Ontem";
+  return d.toLocaleDateString("pt-BR");
+}
+
+/** Hora se for hoje; senão a data. Usado na lista de conversas. */
+export function quandoMensagem(data, agora = new Date()) {
+  const dia = diaMensagem(data, agora);
+  return dia === "Hoje" ? horaCurta(data) : dia;
 }
 export function horarioMensagem(data) {
   return data

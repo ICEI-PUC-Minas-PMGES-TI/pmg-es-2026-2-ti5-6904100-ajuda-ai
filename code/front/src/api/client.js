@@ -435,6 +435,10 @@ export const api = {
     body.append('clientId', clientId);
     return requestMapa(`/chats/${id}/imagens`, { method: 'POST', body, aluno: exigirEmailChat(email) });
   },
+  /** Pessoas atuais da conversa, com nome, papel e foto (quando houver). */
+  participantesChat(id, email) {
+    return request(`/chats/${id}/participantes`, { aluno: exigirEmailChat(email) });
+  },
   renovarImagemChat(id, mensagemId, email) {
     return request(`/chats/${id}/mensagens/${mensagemId}/imagem`, { aluno: exigirEmailChat(email) });
   },

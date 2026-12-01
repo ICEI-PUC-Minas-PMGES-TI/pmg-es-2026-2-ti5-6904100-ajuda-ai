@@ -11,8 +11,24 @@ import {
   novoIdClienteChat,
   tituloConversa,
   horarioMensagem,
+  horaCurta,
+  diaMensagem,
+  quandoMensagem,
+  nomeExibicao,
+  iniciaisDeNome,
 } from "./chatDados";
+import { atributosAparencia, useAparenciaChat } from "./chatAparencia";
+import {
+  PainelAparencia,
+  PainelInfoConversa,
+  VisualizadorImagens,
+  filtrarMidias,
+} from "./ChatExtras";
 import "./chat.css";
+import "./chat-tema.css";
+
+/** Cores dos nomes no grupo, estáveis por participante. */
+const CORES_NOMES = ["#7c4ddb", "#2563eb", "#15803d", "#db2777", "#ea580c", "#0e7490"];
 
 const TAMANHO_MAXIMO_IMAGEM = 5 * 1024 * 1024;
 const TIPOS_IMAGEM = ["image/png", "image/jpeg", "image/webp"];
@@ -58,16 +74,41 @@ export function ListaConversas({ conversas, selecionada, onSelecionar }) {
           <span className="chat-list-copy">
             <span className="chat-list-title">
               <strong>{tituloConversa(chat)}</strong>
-              <time>{horarioMensagem(chat.ultimaMensagem?.criadaEm)}</time>
+              <time className={chat.naoLidas > 0 ? "nao-lida" : ""}>
+                {quandoMensagem(chat.ultimaMensagem?.criadaEm)}
+              </time>
             </span>
             <span className="chat-list-preview">
-              {chat.ultimaMensagem?.texto ||
-                "Nenhuma mensagem no seu período de participação."}
+              {chat.ultimaMensagem &&
+                chat.ultimaMensagem.remetenteParticipacaoId ===
+                  chat.minhaParticipacaoId && (
+                  <span className="chat-list-voce">Você: </span>
+                )}
+              {chat.ultimaMensagem?.temImagem && (
+                <Icon name="image" size={14} />
+              )}
+              <span className="chat-list-texto">
+                {chat.ultimaMensagem
+                  ? chat.ultimaMensagem.temImagem
+                    ? "Foto"
+                    : chat.ultimaMensagem.texto
+                  : "Nenhuma mensagem no seu período de participação."}
+              </span>
+              {chat.naoLidas > 0 && (
+                <span
+                  className="chat-list-badge"
+                  aria-label={`${chat.naoLidas} não lida(s)`}
+                >
+                  {chat.naoLidas}
+                </span>
+              )}
             </span>
             <span className="chat-list-meta">
-              {chat.programa} · {chat.tipo === "coletivo" ? "Grupo" : "Privado"}
-              {!chat.podeEnviar ? " · Histórico" : ""}
-              {chat.naoLidas > 0 ? ` · ${chat.naoLidas} não lida(s)` : ""}
+              <span className="chat-tag">
+                {chat.tipo === "coletivo" ? "Grupo" : "Privado"}
+              </span>
+              <span className="chat-tag">{chat.programa}</span>
+              {!chat.podeEnviar && <span className="chat-tag">Histórico</span>}
             </span>
           </span>
         </button>
@@ -82,26 +123,52 @@ export function MensagensChat({
   onRenovarImagem,
   imagensIndisponiveis = new Set(),
   errosRenovacaoImagem = {},
+  onAmpliarImagem,
 }) {
   const [falhasImagem, setFalhasImagem] = useState({});
-  return mensagens.map((m) => {
+  return mensagens.map((m, i) => {
     const minha = meusIds.includes(m.remetenteParticipacaoId);
+    const anterior = mensagens[i - 1];
+    const dia = diaMensagem(m.criadaEm);
+    const novoDia = dia && dia !== diaMensagem(anterior?.criadaEm);
+    const emSequencia =
+      !novoDia &&
+      anterior?.remetenteParticipacaoId === m.remetenteParticipacaoId;
     return (
+      <div key={m.id} className="chat-bubble-grupo">
+        {novoDia && (
+          <div className="chat-day-divider" role="separator">
+            <span>{dia}</span>
+          </div>
+        )}
       <article
-        key={m.id}
-        className={`chat-bubble-row ${minha ? "outgoing" : "incoming"}`}
+        className={`chat-bubble-row ${minha ? "outgoing" : "incoming"}${emSequencia ? " sequencia" : ""}`}
       >
         <div className="chat-bubble">
-          {!minha && m.remetenteNome && <strong>{m.remetenteNome}</strong>}
+          {!minha && m.remetenteNome && !emSequencia && (
+            <strong
+              className="chat-bubble-autor"
+              style={{
+                color:
+                  CORES_NOMES[
+                    Math.abs(Number(m.remetenteParticipacaoId) || 0) %
+                      CORES_NOMES.length
+                  ],
+              }}
+            >
+              {nomeExibicao(m.remetenteNome)}
+            </strong>
+          )}
           {m.temImagem && imagensIndisponiveis.has(m.id) ? (
             <p>Esta imagem não está mais disponível.</p>
           ) : m.temImagem && m.imagemUrl ? (
             <>
-              <a
-                href={m.imagemUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Abrir imagem enviada"
+              <button
+                type="button"
+                className="chat-image-open"
+                onClick={() => onAmpliarImagem?.(m.id)}
+                aria-label="Ampliar imagem enviada"
+                title="Clique para ampliar"
               >
                 <img
                   className="chat-message-image"
@@ -124,7 +191,7 @@ export function MensagensChat({
                     })
                   }
                 />
-              </a>
+              </button>
               {falhasImagem[m.id] === m.imagemUrl && (
                 <button
                   type="button"
@@ -152,11 +219,14 @@ export function MensagensChat({
             </p>
           )}
           <span className="chat-bubble-meta">
-            <time>{horarioMensagem(m.criadaEm)}</time>
+            <time dateTime={m.criadaEm} title={horarioMensagem(m.criadaEm)}>
+              {horaCurta(m.criadaEm)}
+            </time>
             {minha && <EstadoMensagem estado={m.estado} recibos={m.recibos} />}
           </span>
         </div>
       </article>
+      </div>
     );
   });
 }
@@ -168,17 +238,18 @@ function AvatarConversa({ chat, pequeno = false }) {
       : chat.participantes?.find(
           (p) => p.participacaoId !== chat.minhaParticipacaoId,
         );
-  const nome = participante?.nome || tituloConversa(chat);
-  const iniciais =
-    chat.tipo === "coletivo"
-      ? "GR"
-      : nome
-          .trim()
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((parte) => parte[0] || "")
-          .join("")
-          .toUpperCase();
+  const nome = nomeExibicao(participante?.nome) || tituloConversa(chat);
+  const grupo = chat.tipo === "coletivo";
+  if (grupo)
+    return (
+      <span
+        className={`chat-avatar grupo${pequeno ? " small" : ""}`}
+        aria-hidden="true"
+      >
+        <Icon name="groups" size={pequeno ? 18 : 22} />
+      </span>
+    );
+  const iniciais = iniciaisDeNome(nome);
   return (
     <span className={`chat-avatar${pequeno ? " small" : ""}`} aria-hidden="true">
       {participante?.fotoUrl && (
@@ -196,6 +267,10 @@ function AvatarConversa({ chat, pequeno = false }) {
 }
 
 function Thread({ chat, email, onVoltar, onAtualizarLista }) {
+  // "info" (participantes e mídias) ou "aparencia" (personalizar).
+  const [painel, setPainel] = useState(null);
+  // Fotos abertas em tela cheia: { imagens, inicial }.
+  const [visualizador, setVisualizador] = useState(null);
   const [mensagens, setMensagens] = useState([]),
     [texto, setTexto] = useState(""),
     [erro, setErro] = useState("");
@@ -597,6 +672,11 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
     }
   }
   const ids = acesso.minhasParticipacoesIds || [acesso.minhaParticipacaoId];
+  function ampliarImagem(id) {
+    const imagens = filtrarMidias(mensagensRef.current);
+    const inicial = imagens.findIndex((m) => m.id === id);
+    if (inicial >= 0) setVisualizador({ imagens, inicial });
+  }
   return (
     <section
       className="chat-thread"
@@ -611,20 +691,89 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
         >
           <Icon name="arrowLeft" size={20} />
         </button>
-        <AvatarConversa chat={chat} pequeno />
-        <div className="chat-thread-person">
-          <strong>{tituloConversa(chat)}</strong>
-          <span>
-            {chat.tipo === "coletivo"
-              ? "Conversa do grupo"
-              : "Conversa privada"}{" "}
-            · {chat.programa}
+        <button
+          type="button"
+          className="chat-thread-identidade"
+          onClick={() => setPainel("info")}
+          title={
+            chat.tipo === "coletivo"
+              ? "Ver participantes e mídias"
+              : "Ver dados e mídias"
+          }
+        >
+          <AvatarConversa chat={chat} pequeno />
+          <span className="chat-thread-person">
+            <strong>{tituloConversa(chat)}</strong>
+            <span>
+              {acesso.podeEnviar && (
+                <span
+                  className={`chat-status-dot${conectado ? " online" : ""}`}
+                  aria-hidden="true"
+                />
+              )}
+              {chat.tipo === "coletivo" ? "Grupo" : "Privado"} ·{" "}
+              {chat.programa}
+            </span>
           </span>
-        </div>
-        <button type="button" className="mini-btn" onClick={() => carregar()}>
-          Atualizar conversa
         </button>
+        <div className="chat-thread-acoes">
+          <button
+            type="button"
+            className="chat-icon-btn"
+            onClick={() => setPainel("info")}
+            aria-label={
+              chat.tipo === "coletivo"
+                ? "Participantes e mídias"
+                : "Dados e mídias da conversa"
+            }
+            title={
+              chat.tipo === "coletivo"
+                ? "Participantes e mídias"
+                : "Dados e mídias"
+            }
+          >
+            <Icon name="users" size={18} />
+          </button>
+          <button
+            type="button"
+            className="chat-icon-btn"
+            onClick={() => setPainel("aparencia")}
+            aria-label="Personalizar conversa"
+            title="Personalizar conversa"
+          >
+            <Icon name="palette" size={18} />
+          </button>
+          <button
+            type="button"
+            className="chat-icon-btn"
+            onClick={() => carregar()}
+            aria-label="Atualizar conversa"
+            title="Atualizar conversa"
+          >
+            <Icon name="refresh" size={18} />
+          </button>
+        </div>
       </header>
+      {painel === "aparencia" && (
+        <PainelAparencia onFechar={() => setPainel(null)} />
+      )}
+      {painel === "info" && (
+        <PainelInfoConversa
+          chat={{ ...chat, ...acesso }}
+          email={email}
+          meusIds={ids}
+          mensagensConhecidas={mensagens}
+          onAmpliar={(imagens, inicial) => setVisualizador({ imagens, inicial })}
+          onFechar={() => setPainel(null)}
+        />
+      )}
+      {visualizador && (
+        <VisualizadorImagens
+          imagens={visualizador.imagens}
+          inicial={visualizador.inicial}
+          onFechar={() => setVisualizador(null)}
+        />
+      )}
       {!acesso.podeEnviar && (
         <p className="chat-demo-notice" role="status">
           {acesso.motivoBloqueio ||
@@ -654,6 +803,7 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
           imagensIndisponiveis={imagensIndisponiveis}
           errosRenovacaoImagem={errosRenovacaoImagem}
           onRenovarImagem={(id, forcar) => renovarImagem(id, forcar)}
+          onAmpliarImagem={ampliarImagem}
         />
       </div>
       <div className="chat-composer-wrap">
@@ -790,6 +940,8 @@ export default function ChatPage() {
   );
 }
 function ConversasDaConta({ email, programa }) {
+  const aparencia = useAparenciaChat();
+  const [personalizando, setPersonalizando] = useState(false);
   const [params, setParams] = useSearchParams();
   const [conversas, setConversas] = useState([]),
     [busca, setBusca] = useState(""),
@@ -851,11 +1003,25 @@ function ConversasDaConta({ email, programa }) {
     [conversas, busca],
   );
   return (
-    <div className="aluno-page chat-page">
+    <div
+      className="aluno-page chat-page chat-tematizado"
+      {...atributosAparencia(aparencia)}
+    >
       <PageHeader
         titulo="Conversas"
         subtitulo="Converse em particular ou com o seu grupo."
-      />
+      >
+        <button
+          type="button"
+          className="ghost-button chat-personalizar"
+          onClick={() => setPersonalizando(true)}
+        >
+          <Icon name="palette" size={17} /> Personalizar
+        </button>
+      </PageHeader>
+      {personalizando && (
+        <PainelAparencia onFechar={() => setPersonalizando(false)} />
+      )}
       {erro && (
         <p role="alert">
           {erro}
