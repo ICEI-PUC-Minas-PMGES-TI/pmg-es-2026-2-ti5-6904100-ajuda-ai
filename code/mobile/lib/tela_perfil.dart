@@ -21,6 +21,7 @@ import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
 import 'widgets/navegacao_app.dart';
 import 'widgets/progresso_gamificacao.dart';
+import 'widgets/seletor_programa.dart';
 import 'widgets/perfil_componentes.dart';
 import 'widgets/avatar_cropper.dart';
 
@@ -415,17 +416,20 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                 ),
               if (_sessao.programas.isNotEmpty)
-                _SeletorPrograma(
-                  programas: _sessao.programas,
-                  atual: _sessao.programaAtual,
-                  onSelecionar: (codigo) async {
-                    try {
-                      await _sessao.selecionarPrograma(codigo);
-                      if (mounted) setState(() => _erro = null);
-                    } catch (erro) {
-                      if (mounted) setState(() => _erro = '$erro');
-                    }
-                  },
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: SeletorPrograma(
+                    programas: _sessao.programas,
+                    atual: _sessao.programaAtual,
+                    onSelecionar: (codigo) async {
+                      try {
+                        await _sessao.selecionarPrograma(codigo);
+                        if (mounted) setState(() => _erro = null);
+                      } catch (erro) {
+                        if (mounted) setState(() => _erro = '$erro');
+                      }
+                    },
+                  ),
                 ),
               if (_erroFoto != null)
                 Text(_erroFoto!, style: const TextStyle(color: Colors.red)),
@@ -935,77 +939,6 @@ ButtonStyle estiloBotaoPerfil({
       fontWeight: FontWeight.w600,
     ),
   );
-}
-
-/// Seletor do ciclo em formato de cartão, no lugar do dropdown sublinhado.
-class _SeletorPrograma extends StatelessWidget {
-  const _SeletorPrograma({
-    required this.programas,
-    required this.atual,
-    required this.onSelecionar,
-  });
-
-  final List<Map<String, dynamic>> programas;
-  final String? atual;
-  final Future<void> Function(String codigo) onSelecionar;
-
-  @override
-  Widget build(BuildContext context) {
-    final valor = programas.any((p) => p['codigo'] == atual) ? atual : null;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Container(
-        padding: const EdgeInsets.only(left: 12, right: 6),
-        decoration: BoxDecoration(
-          color: AppColors.lavender,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
-        ),
-        child: Row(
-          children: [
-            const Icon(
-              Icons.event_note_outlined,
-              size: 20,
-              color: AppColors.primary,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: valor,
-                  isExpanded: true,
-                  borderRadius: BorderRadius.circular(14),
-                  dropdownColor: Colors.white,
-                  icon: const Icon(
-                    Icons.expand_more,
-                    color: AppColors.primary,
-                  ),
-                  hint: const Text('Selecione o ciclo'),
-                  style: const TextStyle(
-                    fontFamily: 'Inter',
-                    color: AppColors.ink,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  items: programas
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p['codigo'] as String,
-                          child: Text('${p['titulo']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (codigo) {
-                    if (codigo != null) onSelecionar(codigo);
-                  },
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 Widget _iniciaisAvatar(String iniciais) => Center(

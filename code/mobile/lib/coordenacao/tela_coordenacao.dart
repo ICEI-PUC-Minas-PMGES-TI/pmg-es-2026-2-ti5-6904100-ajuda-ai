@@ -8,6 +8,7 @@ import '../tela_login.dart';
 import '../tela_mapa.dart';
 import '../tela_feed.dart';
 import '../theme/colors.dart';
+import '../widgets/seletor_programa.dart';
 import 'tela_candidaturas_coord.dart';
 import 'tela_configuracoes_coord.dart';
 import 'tela_dashboard_coord.dart';
@@ -445,48 +446,47 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
               child: Row(
                 children: [
                   Expanded(
                     child: _programas.isEmpty
-                        ? const Text('Coordenação')
-                        : DropdownButton<String>(
-                            key: const ValueKey('programa-coordenacao'),
-                            isExpanded: true,
-                            value: _programa,
-                            hint: const Text('Selecione o programa/ciclo'),
-                            items: _programas
-                                .map(
-                                  (p) => DropdownMenuItem<String>(
-                                    value: p['codigo'] as String,
-                                    child: Text(
-                                      '${p['titulo'] ?? p['nome'] ?? 'Programa ${p['codigo']}'}',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged:
-                                _carregandoProgramas || _erroProgramas != null
-                                ? null
-                                : _selecionarPrograma,
+                        ? const Text(
+                            'Coordenação',
+                            style: TextStyle(
+                              color: AppColors.ink,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        : SeletorPrograma(
+                            chaveDropdown: const ValueKey(
+                              'programa-coordenacao',
+                            ),
+                            programas: _programas,
+                            atual: _programa,
+                            dica: 'Selecione o programa/ciclo',
+                            habilitado:
+                                !_carregandoProgramas &&
+                                _erroProgramas == null,
+                            onSelecionar: _selecionarPrograma,
                           ),
                   ),
-                  IconButton(
+                  const SizedBox(width: 6),
+                  _BotaoTopo(
                     tooltip: 'Feed do programa',
                     onPressed: () => _abrirDestino('feed', const {}),
-                    icon: const Icon(Icons.dynamic_feed_outlined),
+                    icone: Icons.dynamic_feed_outlined,
                   ),
-                  IconButton(
+                  _BotaoTopo(
                     tooltip: 'Atualizar programas',
                     onPressed: _carregandoProgramas ? null : _carregarProgramas,
-                    icon: const Icon(Icons.refresh),
+                    icone: Icons.refresh,
                   ),
-                  IconButton(
+                  _BotaoTopo(
                     tooltip: 'Sair da coordenação',
                     onPressed: _sair,
-                    icon: const Icon(Icons.logout),
+                    icone: Icons.logout,
                   ),
                 ],
               ),
@@ -539,6 +539,38 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
             label: 'Mais',
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Ação do topo da coordenação: ícone roxo em círculo lilás, como no app do aluno.
+class _BotaoTopo extends StatelessWidget {
+  const _BotaoTopo({
+    required this.tooltip,
+    required this.onPressed,
+    required this.icone,
+  });
+
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final IconData icone;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: IconButton.filledTonal(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icone, size: 20),
+        style: IconButton.styleFrom(
+          backgroundColor: AppColors.lavender,
+          foregroundColor: AppColors.primary,
+          disabledBackgroundColor: AppColors.lavender.withValues(alpha: 0.6),
+          minimumSize: const Size(40, 40),
+          side: BorderSide(color: AppColors.primary.withValues(alpha: 0.14)),
+        ),
       ),
     );
   }
