@@ -43,6 +43,8 @@ function sqlHoraDaPublicacao(requisito: RequisitoMissao | null): string {
 
 interface Linha {
   id: string;
+  versao?: number;
+  somente_leitura?: boolean;
   titulo: string;
   descricao: string;
   instrucoes?: string | null;
@@ -70,22 +72,25 @@ interface Linha {
 }
 
 const SELECT =
-  `SELECT m."id", m."titulo", m."descricao", m."instrucoes", m."tipo", m."publico", m."requisito", m."quantidade", m."alvo_id", m."codigo", ` +
+  `SELECT m."id", m."versao", m."titulo", m."descricao", m."instrucoes", m."tipo", m."publico", m."requisito", m."quantidade", m."alvo_id", m."codigo", ` +
   `CASE WHEN m."codigo_liberado_ate" > now() THEN m."codigo_liberado_ate" END AS codigo_liberado_ate, ` +
   `ev."titulo" AS alvo_nome, ` +
   `(SELECT json_agg(json_build_object('id', o."id", 'nome', ps."nome", 'ativo', COALESCE(ps."ativo", false)) ORDER BY o."n") ` +
   `FROM unnest(m."pucstops") WITH ORDINALITY AS o("id", "n") LEFT JOIN ${mp}."pucstops" ps ON ps."id" = o."id") AS pontos, ` +
   `m."xp", m."ativa", m."publicada_em", m."inicio", m."fim", m."ciclo", ` +
+  `(p."etapa_atual" = 'encerramento') AS somente_leitura, ` +
   `(${sqlMissaoVisivel('m')}) AS vigente_agora, ` +
   `(SELECT count(*)::int FROM ${g}."missoes_conclusoes" c WHERE c."missao_id" = m."id") AS conclusoes, ` +
   `(SELECT COALESCE(sum(c."xp_creditado"), 0)::int FROM ${g}."missoes_conclusoes" c WHERE c."missao_id" = m."id") AS xp_creditado_total, ` +
   `m."criado_por", m."criado_em", m."atualizado_em" FROM ${g}."missoes" m ` +
-  `LEFT JOIN ${mp}."eventos" ev ON m."requisito" = 'EVENTO' AND ev."id" = m."alvo_id"`;
+  `LEFT JOIN ${mp}."eventos" ev ON m."requisito" = 'EVENTO' AND ev."id" = m."alvo_id" `;
 
 function paraDto(l: Linha): MissaoAdminDto {
   const publicadaEm = l.publicada_em ?? null;
   return {
     id: l.id,
+    versao: l.versao ?? 1,
+    somenteLeitura: l.somente_leitura === true,
     titulo: l.titulo,
     descricao: l.descricao,
     instrucoes: l.instrucoes ?? null,
@@ -241,7 +246,7 @@ export class MissoesAdminService {
     ciclo = ParticipacoesService.programaAtual(),
   ): Promise<MissaoAdminDto[]> {
     const linhas = (await this.dataSource.query(
-      `${SELECT} WHERE m."ciclo" = $1 AND ($2::boolean IS NULL OR m."ativa" = $2) ORDER BY m."criado_em" DESC`,
+      `${SELECT} LEFT JOIN ${schemaUsuarios(this.dataSource)}."programas" p ON p."codigo" = m."ciclo" WHERE m."ciclo" = $1 AND ($2::boolean IS NULL OR m."ativa" = $2) ORDER BY m."criado_em" DESC`,
       [ciclo, status === undefined ? null : status === 'ativa'],
     )) as Linha[];
     return linhas.map(paraDto);
@@ -249,6 +254,13 @@ export class MissoesAdminService {
 
   async detalhe(id: string): Promise<MissaoAdminDto> {
     return this.buscar(this.dataSource.manager, id, false);
+  }
+
+  async versoes(id: string) {
+    await this.detalhe(id);
+    return this.dataSource.query(
+      `SELECT "versao", "dados", "registrada_em" AS "registradaEm", "origem" FROM ${g}."missoes_versoes" WHERE "missao_id" = $1 ORDER BY "versao" DESC`, [id],
+    );
   }
 
   async criar(
@@ -259,7 +271,7 @@ export class MissoesAdminService {
     const inicio = data(dados.inicio);
     const fim = data(dados.fim);
     exigirRegras(dados.tipo, dados.xp, inicio, fim, true, agora);
-    const ciclo = ParticipacoesService.programaAtual(agora);
+    const ciclo = dados.ciclo ?? ParticipacoesService.programaAtual(agora);
     await this.exigirPrograma(ciclo);
     const pedido = pontosPedidos(dados.requisito, dados.alvoId, dados.alvoIds);
     const pontos = pedido.pontos ? unicos(pedido.pontos) : null;
@@ -280,6 +292,7 @@ export class MissoesAdminService {
     );
     const ativar = dados.ativar === true;
     const [{ id }] = await this.dataSource.transaction(async (m) => {
+      await this.exigirPrograma(ciclo, m);
       if (ativar && r.requisito === 'ENCONTRO') {
         await m.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [
           TRAVA_CATALOGO_MISSOES,
@@ -748,16 +761,18 @@ export class MissoesAdminService {
     return { requisito, quantidade, alvoId: null, pontos: null, codigo: null };
   }
 
-  private async exigirPrograma(ciclo: string): Promise<void> {
-    const [programa] = (await this.dataSource.query(
-      `SELECT 1 FROM ${schemaUsuarios(this.dataSource)}."programas" WHERE "codigo" = $1`,
+  private async exigirPrograma(ciclo: string, manager?: EntityManager): Promise<void> {
+    const [programa] = (await (manager ?? this.dataSource).query(
+      `SELECT "etapa_atual" FROM ${schemaUsuarios(this.dataSource)}."programas" WHERE "codigo" = $1${manager ? ' FOR SHARE' : ''}`,
       [ciclo],
-    )) as unknown[];
+    )) as Array<{ etapa_atual: string }>;
     if (!programa) {
       throw new BadRequestException(
         `Ciclo ${ciclo} não cadastrado. A coordenação precisa abrir o ciclo em Programas.`,
       );
     }
+    if (programa.etapa_atual === 'encerramento')
+      throw new ConflictException('Ciclo encerrado: missões somente para consulta.');
   }
 
   private async buscar(
@@ -779,10 +794,11 @@ export class MissoesAdminService {
         id,
       ]);
     }
-    const [linha] = (await m.query(`${SELECT} WHERE m."id" = $1`, [
+    const [linha] = (await m.query(`${SELECT} LEFT JOIN ${schemaUsuarios(this.dataSource)}."programas" p ON p."codigo" = m."ciclo" WHERE m."id" = $1`, [
       id,
     ])) as Linha[];
     if (!linha) throw new NotFoundException('Missão não encontrada.');
+    if (travar) await this.exigirPrograma(linha.ciclo, m);
     return paraDto(linha);
   }
 }

@@ -418,6 +418,7 @@ function EditorPrograma({ programa, onCancelar, onSalvo, novo = false }) {
 
   async function salvar(event) {
     event.preventDefault();
+    if (encerrado) return;
     const datas = Object.fromEntries(DATAS.map((d) => [d.chave, form[d.chave]]));
     const erroDatas = validarCronograma(datas, novo);
     if (erroDatas) {
@@ -451,7 +452,7 @@ function EditorPrograma({ programa, onCancelar, onSalvo, novo = false }) {
 
   return (
     <form className="program-editor" onSubmit={salvar}>
-      <p className="field-hint">{novo ? 'Confira as datas sugeridas. O ciclo será criado ao confirmar no final do formulário.' : 'Revise os dados do ciclo e salve para aplicar as alterações.'}</p>
+      <p className="field-hint">{encerrado ? 'Programa histórico encerrado: dados somente para consulta.' : novo ? 'Confira as datas sugeridas. O ciclo será criado ao confirmar no final do formulário.' : 'Revise os dados do ciclo e salve para aplicar as alterações.'}</p>
       {!novo && <>
         <div className="editor-grid">
           <label className="editor-field">
@@ -470,16 +471,16 @@ function EditorPrograma({ programa, onCancelar, onSalvo, novo = false }) {
           </label>
           <label className="editor-field">
             <span>Vagas para apadrinhados</span>
-            <input type="number" min="0" max="10000" value={form.vagasApadrinhados} onChange={(e) => campo('vagasApadrinhados', e.target.value)} required />
+            <input type="number" min="0" max="10000" disabled={encerrado} value={form.vagasApadrinhados} onChange={(e) => campo('vagasApadrinhados', e.target.value)} required />
           </label>
           <label className="editor-field">
             <span>Grupos previstos</span>
-            <input type="number" min="0" max="10000" value={form.gruposPrevistos} onChange={(e) => campo('gruposPrevistos', e.target.value)} required />
+            <input type="number" min="0" max="10000" disabled={encerrado} value={form.gruposPrevistos} onChange={(e) => campo('gruposPrevistos', e.target.value)} required />
           </label>
         </div>
         <p className="field-hint">A abertura e o encerramento das inscrições e a liberação do matching são feitas pelas ações do programa para preservar a ordem das etapas.</p>
       </>}
-      <fieldset className="editor-dates">
+      <fieldset className="editor-dates" disabled={encerrado}>
         <legend>Calendário</legend>
         <div className="editor-grid">
           {DATAS.map((d) => (
@@ -533,7 +534,7 @@ function EditorPrograma({ programa, onCancelar, onSalvo, novo = false }) {
       </fieldset>
       {erro && <p className="form-error" role="alert"><Icon name="alert" size={15} /> {erro}</p>}
       <div className="editor-actions">
-        <button type="submit" className="primary-button inline" disabled={salvando}><Icon name="save" size={16} /> {salvando ? 'Salvando…' : novo ? 'Confirmar criação' : 'Salvar programa'}</button>
+        {!encerrado && <button type="submit" className="primary-button inline" disabled={salvando}><Icon name="save" size={16} /> {salvando ? 'Salvando…' : novo ? 'Confirmar criação' : 'Salvar programa'}</button>}
         <button type="button" className="ghost-button" onClick={onCancelar} disabled={salvando}>Cancelar</button>
       </div>
     </form>

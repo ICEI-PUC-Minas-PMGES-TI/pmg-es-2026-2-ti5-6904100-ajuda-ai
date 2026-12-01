@@ -275,7 +275,7 @@ describe.skipIf(!URL_TESTE)(
         `INSERT INTO feed.programas (codigo, titulo, etapa_atual) VALUES ('2026/2', 'Programa 2026/2', 'inscricoes')`,
       );
       await ds.query(
-        `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ('aluno@pucminas.edu.br', '2026/1', 'apadrinhado', 'em_andamento')`,
+        `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ('aluno@pucminas.edu.br', '2026/2', 'apadrinhado', 'em_andamento')`,
       );
 
       const modulo = await Test.createTestingModule({
@@ -710,9 +710,10 @@ describe.skipIf(!URL_TESTE)(
         const rascunho = await novo({ nome: 'Vis 2', publicar: false });
         const futura = await novo({ nome: 'Vis 3', disponivelDe: FUTURO });
         const padrinhos = await novo({ nome: 'Vis 4', publico: 'padrinhos' });
+        await ds.query(`INSERT INTO feed.programas (codigo, titulo, etapa_atual) VALUES ('2027/2', 'Outro ciclo', 'inscricoes')`);
         const programa = await novo({
           nome: 'Vis 5',
-          programaCodigo: '2026/2',
+          programaCodigo: '2027/2',
         });
         const doAluno = (await vitrine()).map((r) => r.id);
         expect(doAluno).toContain(visivel);
@@ -720,8 +721,9 @@ describe.skipIf(!URL_TESTE)(
           expect(doAluno).not.toContain(id);
         const doPadrinho = (await vitrine(outro())).map((r) => r.id);
         expect(doPadrinho).toEqual(
-          expect.arrayContaining([visivel, padrinhos, programa]),
+          expect.arrayContaining([visivel, padrinhos]),
         );
+        expect(doPadrinho).not.toContain(programa);
         await creditar(alunoId, 1000);
         await resgatar(padrinhos).expect(404);
         await resgatar(rascunho).expect(404);
@@ -868,7 +870,7 @@ describe.skipIf(!URL_TESTE)(
             [`Aluno ${i}`, `concorrente${i}@pucminas.edu.br`],
           )) as Array<{ id: number }>;
           await ds.query(
-            `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ($1, '2026/1', 'apadrinhado', 'em_andamento')`,
+            `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ($1, '2026/2', 'apadrinhado', 'em_andamento')`,
             [`concorrente${i}@pucminas.edu.br`],
           );
           await creditar(uid, 50);
@@ -999,7 +1001,7 @@ describe.skipIf(!URL_TESTE)(
         const ativo = 'encerrando@pucminas.edu.br';
         const ativoId = await inserirUsuario(ativo);
         await ds.query(
-          `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ($1, '2026/1', 'apadrinhado', 'em_andamento')`,
+          `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ($1, '2026/2', 'apadrinhado', 'em_andamento')`,
           [ativo],
         );
         await creditar(ativoId, 50);
@@ -1022,7 +1024,7 @@ describe.skipIf(!URL_TESTE)(
         expect(historico.body[0].id).toBe(feito.id);
       });
 
-      it('recompensa de programa exige participação ativa naquele programa', async () => {
+      it('participação antiga não autoriza lojinha quando o ciclo atual foi rejeitado', async () => {
         const id = await publicada({
           nome: 'Camiseta do ciclo',
           programaCodigo: '2026/2',
@@ -1033,15 +1035,14 @@ describe.skipIf(!URL_TESTE)(
           `INSERT INTO feed.participacoes (usuario_id, programa, papel, status) VALUES ($1, '2026/1', 'apadrinhado', 'em_andamento'), ($1, '2026/2', 'apadrinhado', 'nao_aprovado')`,
           [email],
         );
-        const lista = await http()
+        await http()
           .get('/me/lojinha')
           .set('Authorization', token(email, uid))
-          .expect(200);
-        expect(lista.body.map((r: { id: string }) => r.id)).not.toContain(id);
+          .expect(403);
         await http()
           .get(`/me/lojinha/${id}`)
           .set('Authorization', token(email, uid))
-          .expect(404);
+          .expect(403);
       });
     });
 

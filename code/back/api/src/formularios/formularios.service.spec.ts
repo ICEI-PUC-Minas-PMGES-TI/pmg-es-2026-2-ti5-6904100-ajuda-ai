@@ -335,13 +335,14 @@ describe('FormulariosService', () => {
       expect(republicado).toMatchObject({ status: 'publicado', versao: 2 });
     });
 
-    it('recusa publicar em programa encerrado, mas aceita salvar rascunho', async () => {
+    it('recusa publicar ou salvar rascunho em programa encerrado', async () => {
       programas[0].etapaAtual = 'encerramento';
       await expect(salvar({ publicado: true })).rejects.toThrow(
         /Programa encerrado/,
       );
       expect(registros).toHaveLength(0);
-      await expect(salvar()).resolves.toMatchObject({ status: 'rascunho' });
+      await expect(salvar()).rejects.toThrow(/Programa encerrado/);
+      expect(registros).toHaveLength(0);
     });
 
     it('recusa publicar formulário inválido sem alterar o que existe', async () => {

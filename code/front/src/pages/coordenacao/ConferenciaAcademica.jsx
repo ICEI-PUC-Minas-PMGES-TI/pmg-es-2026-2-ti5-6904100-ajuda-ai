@@ -229,7 +229,7 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
       )}
 
       {!verificacao && !podeRegistrar && (
-        <p className="detail-muted">Decidida sem conferência registrada (registro anterior a esta etapa).</p>
+        <p className="detail-muted">{conferencia.encerrado ? 'Programa encerrado sem conferência registrada. Consulta histórica.' : 'Decidida sem conferência registrada (registro anterior a esta etapa).'}</p>
       )}
       {erro && <p className="form-error" role="alert"><Icon name="alert" size={15} /> {erro}</p>}
       <p className="private-note">

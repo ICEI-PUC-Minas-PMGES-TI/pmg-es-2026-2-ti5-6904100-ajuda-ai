@@ -520,6 +520,7 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                   const SizedBox(height: 6),
                   TextField(
                     controller: _observacoes,
+                    readOnly: dados['somenteLeitura'] == true,
                     minLines: 2,
                     maxLines: 4,
                     decoration: InputDecoration(
@@ -532,7 +533,10 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: _processando || _detalhe == null
+                      onPressed:
+                          _processando ||
+                              _detalhe == null ||
+                              dados['somenteLeitura'] == true
                           ? null
                           : _salvarObservacoes,
                       child: const Text('Salvar observações'),
@@ -543,7 +547,11 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
             ],
           ),
         ),
-        if (_ehCandidato && !aprovado && !rejeitado && !liberada)
+        if (dados['somenteLeitura'] != true &&
+            _ehCandidato &&
+            !aprovado &&
+            !rejeitado &&
+            !liberada)
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 12, 18, 0),
             child: Text(
@@ -556,7 +564,8 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
             ),
           ),
 
-        if (_ehApadrinhado || (_ehCandidato && !aprovado && !rejeitado))
+        if (dados['somenteLeitura'] != true &&
+            (_ehApadrinhado || (_ehCandidato && !aprovado && !rejeitado)))
           SafeArea(
             top: false,
             child: Padding(
@@ -567,7 +576,10 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                       children: [
                         if (dados['grupo'] == null)
                           FilledButton.icon(
-                            onPressed: _processando ? null : _definirPadrinho,
+                            onPressed:
+                                _processando || dados['somenteLeitura'] == true
+                                ? null
+                                : _definirPadrinho,
                             icon: const Icon(Icons.link),
                             label: const Text('Definir padrinho'),
                             style: FilledButton.styleFrom(
@@ -577,7 +589,10 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                           )
                         else
                           TextButton(
-                            onPressed: _processando ? null : _desvincular,
+                            onPressed:
+                                _processando || dados['somenteLeitura'] == true
+                                ? null
+                                : _desvincular,
                             child: const Text('Desfazer vínculo'),
                           ),
                       ],
@@ -586,7 +601,10 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: _processando ? null : _rejeitar,
+                            onPressed:
+                                _processando || dados['somenteLeitura'] == true
+                                ? null
+                                : _rejeitar,
                             icon: const Icon(Icons.close),
                             label: const Text(
                               'Rejeitar',
@@ -602,7 +620,10 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: FilledButton.icon(
-                            onPressed: _processando || !liberada
+                            onPressed:
+                                _processando ||
+                                    dados['somenteLeitura'] == true ||
+                                    !liberada
                                 ? null
                                 : _aprovar,
                             icon: const Icon(Icons.check),

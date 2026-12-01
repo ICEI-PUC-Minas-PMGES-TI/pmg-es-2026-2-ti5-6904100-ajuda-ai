@@ -47,6 +47,11 @@ export class MissoesAdminController {
     return this.missoes.detalhe(id);
   }
 
+  @Get(':id/versoes')
+  versoes(@Param('id', UUID) id: string) {
+    return this.missoes.versoes(id);
+  }
+
   @Post()
   async criar(
     @Req() requisicao: AuthenticatedRequest,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
@@ -507,11 +508,11 @@ const COLUNAS = [
   { campo: 'atualizadoEm', rotulo: 'Atualizada' },
 ];
 
-function CaixaSelecao({ marcada, parcial = false, rotulo, onChange }) {
+function CaixaSelecao({ marcada, parcial = false, rotulo, onChange, disabled = false }) {
   const ref = useRef(null);
   useEffect(() => { if (ref.current) ref.current.indeterminate = parcial; }, [parcial]);
   return (
-    <input ref={ref} type="checkbox" className="missoes-check" checked={marcada} aria-label={rotulo} onChange={(e) => onChange(e.target.checked)} />
+    <input ref={ref} type="checkbox" className="missoes-check" disabled={disabled} checked={marcada} aria-label={rotulo} onChange={(e) => onChange(e.target.checked)} />
   );
 }
 
@@ -555,6 +556,7 @@ export function ListaMissoes({
   onDesativar,
   onExcluir,
   onCodigo,
+  onHistorico,
   onAtivarSelecionadas,
   onDesativarSelecionadas,
   agora = Date.now(),
@@ -579,7 +581,7 @@ export function ListaMissoes({
         <thead>
           <tr className={marcadas > 0 ? 'em-selecao' : undefined}>
             <th scope="col" className="col-check">
-              <CaixaSelecao marcada={todas} parcial={marcadas > 0 && !todas} rotulo="Selecionar todas as missões" onChange={(v) => onSelecionarTodas?.(v)} />
+              <CaixaSelecao disabled={missoes.every((m) => m.somenteLeitura)} marcada={todas} parcial={marcadas > 0 && !todas} rotulo="Selecionar todas as missões" onChange={(v) => onSelecionarTodas?.(v)} />
             </th>
             {marcadas > 0 ? (
               <th scope="col" colSpan={COLUNAS.length + 1} className="missoes-lote">
@@ -617,10 +619,11 @@ export function ListaMissoes({
             return (
               <tr key={m.id} className={marcada ? 'selecionada' : undefined}>
                 <td className="col-check">
-                  <CaixaSelecao marcada={marcada} rotulo={`Selecionar missão ${m.titulo}`} onChange={(v) => onSelecionar?.(m.id, v)} />
+                  <CaixaSelecao disabled={m.somenteLeitura} marcada={marcada} rotulo={`Selecionar missão ${m.titulo}`} onChange={(v) => onSelecionar?.(m.id, v)} />
                 </td>
                 <td data-label="Missão" className="col-titulo">
                   <strong title={m.titulo}>{m.titulo}</strong>
+                  {onHistorico && estadoMissao(m) !== 'rascunho' && <button type="button" className="help-inline" onClick={() => onHistorico(m)}>Versões · v{m.versao || 1}</button>}
                   <small title={m.descricao}><span className={`missoes-tipo ${m.tipo === 'SEMANAL' ? 'semanal' : ''}`}>{ROTULO_TIPO[m.tipo] ?? m.tipo}</span><span className={`missoes-tipo requisito ${m.requisito ? '' : 'sem'}`}>{rotuloRequisito(m)}</span>{m.publico && m.publico !== 'TODOS' && <span className="missoes-tipo publico">{PUBLICOS[m.publico]}</span>}{codigoAte && <span className="missoes-tipo codigo">Código até {horaCurta(codigoAte)}</span>}{m.descricao}</small>
                 </td>
                 <td data-label="Status"><span className={`missoes-selo ${situacao.chave}`}>{situacao.rotulo}</span></td>
@@ -629,7 +632,7 @@ export function ListaMissoes({
                 <td data-label="Período" className="col-secundaria">{periodoMissao(m)}</td>
                 <td data-label="Atualizada" className="col-secundaria">{textoAtualizada(m.atualizadoEm)}</td>
                 <td className="col-menu">
-                  <MenuMissao missao={m} ocupado={ocupadoId === m.id} onEditar={onEditar} onAtivar={onAtivar} onDesativar={onDesativar} onExcluir={onExcluir} onCodigo={onCodigo} />
+                  <MenuMissao missao={m} ocupado={ocupadoId === m.id || m.somenteLeitura} onEditar={onEditar} onAtivar={onAtivar} onDesativar={onDesativar} onExcluir={onExcluir} onCodigo={onCodigo} />
                 </td>
               </tr>
             );
@@ -815,7 +818,7 @@ const OPCOES_TIPO = [
   { valor: 'SEMANAL', rotulo: 'Semanal (renova toda segunda)' },
 ];
 
-export function FormularioMissao({ original, onCancelar, onSalvo }) {
+export function FormularioMissao({ original, ciclo, onCancelar, onSalvo }) {
   const criando = !original;
   const [form, setForm] = useState(() => formDaMissao(original));
   const [salvando, setSalvando] = useState(false);
@@ -894,7 +897,7 @@ export function FormularioMissao({ original, onCancelar, onSalvo }) {
     setErro('');
     try {
       const salvo = criando
-        ? await api.criarMissao(corpoCriacaoMissao(form))
+        ? await api.criarMissao({ ...corpoCriacaoMissao(form), ciclo })
         : await api.atualizarMissao(original.id, { ...alterados, atualizadoEm: original.atualizadoEm });
       onSalvo(salvo, criando);
     } catch (error) {
@@ -1038,8 +1041,40 @@ export function FormularioMissao({ original, onCancelar, onSalvo }) {
   );
 }
 
+export function VersoesMissao({ versoes }) {
+  return <ol className="recompensa-historico">{versoes.map((v) => <li key={v.versao}>
+    <strong>v{v.versao} · {v.dados.titulo}</strong>
+    <p>{v.dados.descricao}</p>
+    {v.dados.instrucoes && <p>{v.dados.instrucoes}</p>}
+    <p>{v.dados.xp} XP · {PUBLICOS[v.dados.publico] || v.dados.publico} · {REQUISITOS[v.dados.requisito]?.rotulo || 'Sem requisito'} · meta {v.dados.quantidade}</p>
+    <p>Início: {v.dados.inicio ? new Date(v.dados.inicio).toLocaleString('pt-BR') : 'Sem data'} · Fim: {v.dados.fim ? new Date(v.dados.fim).toLocaleString('pt-BR') : 'Sem prazo'}</p>
+    {v.origem === 'migracao' && <small>Registro legado: definição disponível na atualização. Alterações anteriores não foram registradas.</small>}
+  </li>)}</ol>;
+}
+
+function HistoricoVersoesMissao({ missao, onFechar }) {
+  const [versoes, setVersoes] = useState(null);
+  const [erro, setErro] = useState('');
+  useEffect(() => {
+    let atual = true;
+    api.versoesMissao(missao.id).then((lista) => { if (atual) setVersoes(lista); })
+      .catch((e) => { if (atual) setErro(e.message || 'Não foi possível carregar as versões.'); });
+    return () => { atual = false; };
+  }, [missao.id]);
+  return <Modal titulo={`Versões de ${missao.titulo}`} onFechar={onFechar}>
+    {erro ? <p role="alert">{erro}</p> : versoes ? <VersoesMissao versoes={versoes} /> : <p role="status">Carregando versões…</p>}
+  </Modal>;
+}
+
 export default function MissoesPage() {
   const mostrarToast = useToast();
+  const { programaQ } = useOutletContext() || {};
+  const [metaPrograma, setMetaPrograma] = useState(null);
+  const [historico, setHistorico] = useState(null);
+  const sequencia = useRef(0);
+  const programaVisivel = useRef(programaQ);
+  programaVisivel.current = programaQ;
+  const somenteLeitura = metaPrograma?.encerrado === true;
   const [missoes, setMissoes] = useState(null);
   const [erro, setErro] = useState('');
   const [erroAcao, setErroAcao] = useState('');
@@ -1071,17 +1106,22 @@ export default function MissoesPage() {
   }, [algumCodigoLiberado]);
 
   const carregar = useCallback(async () => {
+    const carga = ++sequencia.current;
     setErro('');
     try {
-      setMissoes(await api.missoesCoordenacao());
+      const [lista, programas] = await Promise.all([api.missoesCoordenacao(undefined, programaQ), api.programas()]);
+      if (carga !== sequencia.current) return;
+      setMetaPrograma(programas.find((p) => p.codigo === (programaQ || lista[0]?.ciclo)) || null);
+      setMissoes(lista);
     } catch (error) {
-      setErro(error.message || 'Não foi possível carregar as missões.');
+      if (carga === sequencia.current) setErro(error.message || 'Não foi possível carregar as missões.');
     }
-  }, []);
+  }, [programaQ]);
 
-  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { setMissoes(null); setMetaPrograma(null); setEditando(null); setHistorico(null); setCodigoDe(null); setDesativando(null); setExcluindo(null); setLoteDesativar(null); setSelecionadas(new Set()); carregar(); return () => { sequencia.current++; }; }, [carregar]);
 
   function substituir(item) {
+    if (programaVisivel.current && item.ciclo !== programaVisivel.current) return;
     setMissoes((lista) => {
       const resto = (lista || []).filter((m) => m.id !== item.id);
       return [item, ...resto].sort((a, b) => b.criadoEm.localeCompare(a.criadoEm));
@@ -1230,11 +1270,12 @@ export default function MissoesPage() {
             </ul>
           )}
         </div>
-        <button type="button" className="primary-button inline" onClick={() => setEditando('novo')}>
+        <button type="button" className="primary-button inline" disabled={somenteLeitura || !missoes} onClick={() => setEditando('novo')}>
           <Icon name="plus" size={17} /> Nova missão
         </button>
       </header>
 
+      {somenteLeitura && <p role="status">Programa histórico encerrado: missões somente para consulta.</p>}
       {missoes && missoes.length > 0 && (
         <div className="missoes-ferramentas">
           <div className="forms-tabs missoes-abas" role="tablist" aria-label="Filtrar por status">
@@ -1278,7 +1319,8 @@ export default function MissoesPage() {
           onSelecionar={selecionar}
           onSelecionarTodas={selecionarTodas}
           onOrdenar={ordenar}
-          onEditar={(m) => setEditando(m)}
+          onHistorico={setHistorico}
+          onEditar={(m) => { if (!somenteLeitura) setEditando(m); }}
           onAtivar={ativar}
           onDesativar={(m) => { setErroDesativacao(''); setDesativando(m); }}
           onExcluir={(m) => { setErroExclusao(''); setExcluindo(m); }}
@@ -1298,8 +1340,10 @@ export default function MissoesPage() {
         />
       )}
 
-      {editando && (
+      {historico && <HistoricoVersoesMissao missao={historico} onFechar={() => setHistorico(null)} />}
+      {editando && !somenteLeitura && (
         <FormularioMissao
+          ciclo={programaQ}
           original={editando === 'novo' ? null : editando}
           onCancelar={() => setEditando(null)}
           onSalvo={(salva, criada) => {

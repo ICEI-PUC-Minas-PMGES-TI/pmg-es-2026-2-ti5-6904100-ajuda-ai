@@ -94,7 +94,7 @@ export default function CadastroDetalhe({ id, programa, onFechar, onDecidido }) 
 
   const r = detalhe.respostas || {};
   const ehPadrinho = detalhe.tipoParticipacao === 'padrinho';
-  const pendente = detalhe.statusCadastro === 'pendente';
+  const pendente = !detalhe.somenteLeitura && detalhe.statusCadastro === 'pendente';
   const aprovado = detalhe.statusCadastro === 'aprovado';
   const extras = r.extras || {};
   const liberada = conferenciaLiberaAprovacao(conferencia);
