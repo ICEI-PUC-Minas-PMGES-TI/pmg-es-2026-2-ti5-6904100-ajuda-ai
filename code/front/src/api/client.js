@@ -4,24 +4,6 @@ const API_BASE =
   import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:3000';
 
 export const feedEventsUrl = `${API_BASE}/publicacoes/events`;
-export async function streamChatMessages(chatId, email, onEvent, signal) {
-  const token = getAlunoToken(email);
-  if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
-  const controller = new AbortController();
-  const cancelar = () => controller.abort();
-  if (signal?.aborted) cancelar();
-  signal?.addEventListener('abort', cancelar, { once: true });
-  const prazo = setTimeout(cancelar,12000);
-  try {
-    const response = await fetch(`${API_BASE}/chats/${chatId}/events`, { headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` }, signal: controller.signal });
-    clearTimeout(prazo);
-    if (!response.ok) throw Object.assign(new Error('Não foi possível atualizar a conversa.'), { status: response.status });
-    await consumirEventosChat(response, onEvent, controller.signal);
-  } finally {
-    clearTimeout(prazo); signal?.removeEventListener('abort',cancelar); controller.abort();
-  }
-}
-
 function exigirEmailChat(email) {
   const alvo = email || getAlunoSession()?.email;
   if (!alvo) throw Object.assign(new Error('Entre na sua conta de aluno.'), {status:401});
@@ -206,6 +188,53 @@ function query(params) {
   });
   const texto = busca.toString();
   return texto ? `?${texto}` : '';
+}
+
+export async function streamChatMessages(chatId, email, onEvent, signal, onStatus = () => {}) {
+  const token = getAlunoToken(email);
+  if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
+  const conexao = new AbortController();
+  const abortar = () => conexao.abort();
+  if (signal?.aborted) conexao.abort();
+  else signal?.addEventListener('abort', abortar, { once: true });
+  let limite = globalThis.setTimeout(abortar, 12_000);
+  const renovarInatividade = () => {
+    clearTimeout(limite);
+    limite = globalThis.setTimeout(abortar, 45_000);
+  };
+  try {
+    const response = await fetch(`${API_BASE}/chats/${chatId}/events`, {
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+      signal: conexao.signal,
+    });
+    renovarInatividade();
+    if (!response.ok) {
+      let message = `Erro ${response.status}`;
+      try {
+        const data = await response.json();
+        message = data.message || data.error || message;
+        if (Array.isArray(message)) message = message.join(', ');
+      } catch {
+        /* Mantém a resposta HTTP como erro quando o corpo não for JSON. */
+      }
+      throw Object.assign(new Error(message), { status: response.status });
+    }
+    if (!response.body) throw new Error('O servidor não iniciou o fluxo de mensagens.');
+    await consumirEventosChat(
+      response,
+      (evento) => {
+        renovarInatividade();
+        if (evento.tipo === 'chat.ready' || evento.tipo === 'chat.heartbeat')
+          onStatus(true);
+        onEvent(evento);
+      },
+      conexao.signal,
+    );
+  } finally {
+    clearTimeout(limite);
+    signal?.removeEventListener('abort', abortar);
+    onStatus(false);
+  }
 }
 
 export const api = {
@@ -399,6 +428,15 @@ export const api = {
   },
   enviarMensagemChat(id, texto, email, clientId) {
     return request(`/chats/${id}/mensagens`, { method: 'POST', body: { texto, clientId }, aluno: exigirEmailChat(email) });
+  },
+  enviarImagemChat(id, arquivo, email, clientId = crypto.randomUUID()) {
+    const body = new FormData();
+    body.append('arquivo', arquivo);
+    body.append('clientId', clientId);
+    return requestMapa(`/chats/${id}/imagens`, { method: 'POST', body, aluno: exigirEmailChat(email) });
+  },
+  renovarImagemChat(id, mensagemId, email) {
+    return request(`/chats/${id}/mensagens/${mensagemId}/imagem`, { aluno: exigirEmailChat(email) });
   },
   gruposMatching(programa) {
     return request(`/coordenacao/matching/grupos${query({ programa })}`);

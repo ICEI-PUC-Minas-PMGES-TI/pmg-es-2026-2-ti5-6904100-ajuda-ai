@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { AzureBlobStorageService } from './azure-blob-storage.service.js';
 
 export async function fotoPerfilOpcional(
-  storage: AzureBlobStorageService,
+  storage: Pick<AzureBlobStorageService, 'urlFotoPerfil'>,
   usuarioId: number,
   fallback?: string | null,
 ): Promise<string | null> {

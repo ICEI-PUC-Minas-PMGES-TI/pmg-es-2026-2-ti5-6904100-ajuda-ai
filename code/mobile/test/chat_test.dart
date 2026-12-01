@@ -62,7 +62,74 @@ class StreamChat extends http.BaseClient {
   }
 }
 
+class CapturaUploadImagem extends http.BaseClient {
+  http.MultipartRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    this.request = request as http.MultipartRequest;
+    final body = utf8.encode(jsonEncode(mensagem(12, 'Imagem')));
+    return http.StreamedResponse(
+      Stream.value(body),
+      201,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+  }
+}
+
 void main() {
+  test('envia imagem multipart com JWT e UUID idempotente', () async {
+    final client = CapturaUploadImagem();
+    final api = ChatApi(token: () => 'jwt', baseUrl: '', client: client);
+    final id = novoIdMensagemChat();
+
+    await api.enviarImagem(7, [1, 2, 3], 'foto.png', id);
+
+    expect(client.request!.url.path, '/chats/7/imagens');
+    expect(client.request!.headers['authorization'], 'Bearer jwt');
+    expect(client.request!.fields, {'clientId': id});
+    expect(client.request!.files.single.field, 'arquivo');
+    expect(client.request!.files.single.filename, 'foto.png');
+    expect(await client.request!.files.single.finalize().toBytes(), [1, 2, 3]);
+    api.fechar();
+    client.close();
+  });
+
+  testWidgets('exibe imagens recebidas nas conversas', (tester) async {
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient((request) async {
+        expect(request.headers['authorization'], 'Bearer jwt');
+        if (request.url.path.endsWith('/mensagens/1/imagem')) {
+          return json({
+            'imagemUrl': 'https://storage.test/chat/image-renewed.png',
+            'expiraEm': '2026-11-24T12:15:00Z',
+          });
+        }
+        return json({
+          ...conversa(pode: false),
+          'mensagens': [
+            {
+              ...mensagem(1, 'Imagem'),
+              'imagemUrl': 'https://storage.test/chat/image.png',
+            },
+          ],
+          'temMais': false,
+        });
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa(pode: false)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    api.fechar();
+  });
+
   testWidgets('envio 102 não pula mensagem 101 recebida durante o POST', (
     tester,
   ) async {
@@ -249,6 +316,7 @@ void main() {
       final id = novoIdMensagemChat();
       await api.enviar(7, 'Olá', id);
       await api.enviar(7, 'Olá', id);
+      await api.renovarImagem(7, 1);
       expect(
         pedidos.every((p) => p.headers['authorization'] == 'Bearer jwt'),
         isTrue,
@@ -257,6 +325,7 @@ void main() {
       expect(pedidos[1].url.queryParameters['depoisDe'], '0');
       expect(pedidos[2].body, pedidos[3].body);
       expect(jsonDecode(pedidos[2].body), {'texto': 'Olá', 'clientId': id});
+      expect(pedidos[4].url.path, '/chats/7/mensagens/1/imagem');
       expect(
         RegExp(
           r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
@@ -451,6 +520,65 @@ void main() {
     expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('conversa aberta recarrega só o histórico autorizado ao encerrar', (
+    tester,
+  ) async {
+    final stream = StreamChat();
+    final consultaAntiga = Completer<http.Response>();
+    final cursores = <String?>[];
+    var historico = false, atrasarConsulta = false;
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/recibos')) {
+          return json({'recibos': [], 'recibosRevisao': 1});
+        }
+        final cursor = request.url.queryParameters['depoisDe'];
+        cursores.add(cursor);
+        if (!historico && atrasarConsulta) return consultaAntiga.future;
+        return json({
+          ...conversa(pode: !historico),
+          'mensagens': [if (cursor == null) mensagem(1, 'Histórico autorizado')],
+          'temMais': false,
+        });
+      }),
+      streamClientFactory: () => stream,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: TelaConversaChat(api: api, chat: conversa())),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Histórico autorizado'), findsOneWidget);
+
+    cursores.clear();
+    atrasarConsulta = true;
+    stream.evento('chat.changed');
+    await tester.pump();
+    expect(cursores, ['1']);
+    historico = true;
+    stream.evento('chat.access', {
+      'podeEnviar': false,
+      'motivoBloqueio': 'O ciclo foi encerrado.',
+    });
+    await tester.pump();
+    consultaAntiga.complete(
+      json({
+        ...conversa(),
+        'mensagens': [mensagem(2, 'Resposta anterior ao encerramento')],
+        'temMais': false,
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    expect(cursores, ['1', null]);
+    expect(find.text('Histórico autorizado'), findsOneWidget);
+    expect(find.text('Resposta anterior ao encerramento'), findsNothing);
+    expect(find.text('O ciclo foi encerrado.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    expect(stream.fechou, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('troca de conta limpa a conversa e ignora resposta atrasada', (
     tester,
   ) async {
@@ -614,6 +742,111 @@ void main() {
       expect(streams.every((s) => s.fechou), isTrue);
     },
   );
+  testWidgets(
+    'SSE silencioso reconecta e recupera mensagens sem reabrir a tela',
+    (tester) async {
+      final streams = <StreamChat>[];
+      var novaDisponivel = false;
+      final api = ChatApi(
+        token: () => 'jwt',
+        baseUrl: '',
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/recibos')) {
+            return json({'recibos': [], 'recibosRevisao': 2});
+          }
+          return json({
+            ...conversa(),
+            'mensagens': [
+              mensagem(1, 'Antes'),
+              if (novaDisponivel) mensagem(2, 'Recuperada após silêncio'),
+            ],
+            'temMais': false,
+          });
+        }),
+        streamClientFactory: () {
+          final stream = StreamChat();
+          streams.add(stream);
+          return stream;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelaConversaChat(api: api, chat: conversa()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      novaDisponivel = true;
+      await tester.pump(const Duration(seconds: 46));
+      await tester.pumpAndSettle();
+      expect(streams.first.fechou, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(streams, hasLength(2));
+      expect(find.text('Recuperada após silêncio'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      api.fechar();
+      expect(streams.every((stream) => stream.fechou), isTrue);
+    },
+  );
+
+  testWidgets('heartbeats renovam a conexão e cancelar libera o timeout', (
+    tester,
+  ) async {
+    final stream = StreamChat();
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient(
+        (_) async => json({...conversa(), 'mensagens': [], 'temMais': false}),
+      ),
+      streamClientFactory: () => stream,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 30));
+      stream.evento('chat.heartbeat');
+      await tester.pumpAndSettle();
+      expect(stream.fechou, isFalse);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 2));
+    expect(stream.fechou, isTrue);
+    api.fechar();
+  });
+
+  testWidgets('conexão sem primeiro evento expira e permite reconectar', (
+    tester,
+  ) async {
+    final corpo = StreamController<List<int>>();
+    final client = _SseFinito(corpo.stream);
+    final api = ChatApi(
+      token: () => 'jwt',
+      baseUrl: '',
+      client: MockClient(
+        (_) async => json({...conversa(), 'mensagens': [], 'temMais': false}),
+      ),
+      streamClientFactory: () => client,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TelaConversaChat(api: api, chat: conversa()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(client.fechou, isFalse);
+    await tester.pump(const Duration(seconds: 46));
+    await tester.pumpAndSettle();
+    expect(client.fechou, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    unawaited(corpo.close());
+    api.fechar();
+  });
+
   testWidgets('pausa fecha conexão e retomada recupera a conversa', (
     tester,
   ) async {

@@ -29,5 +29,3 @@ export function useToast() {
   if (!ctx) throw new Error('useToast deve ser usado dentro de ToastProvider');
   return ctx.mostrar;
 }
-
-export const AVISO_MAPA = 'O mapa do campus e as PUC Stops ficam no app Mapa da PUC (em desenvolvimento).';

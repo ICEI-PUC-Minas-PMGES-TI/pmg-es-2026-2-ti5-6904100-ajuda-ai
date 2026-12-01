@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import {
+  ConflictException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
 import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
 import { repositorioEmMemoria } from '../../test/helpers/repositorio-memoria.js';
@@ -76,8 +81,9 @@ describe('Chat integrado ao domínio de vínculos', () => {
     const buscarAutoresPorEmails = vi.fn();
     const service = new ChatService(
       c.dados,
-      { buscarAutoresPorEmails } as never,
       storage as never,
+      undefined,
+      { buscarAutoresPorEmails } as never,
     );
 
     const conversas = await service.listar(email(c, 100));
@@ -131,6 +137,30 @@ describe('Chat integrado ao domínio de vínculos', () => {
     ).rejects.toThrow(/encontrada/);
   });
 
+  it('delta de recibos limita mensagens e não gera SAS de imagens', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const mensagem = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 1),
+      imagem,
+    );
+    const sasLeitura = vi.spyOn(c.armazenamento, 'sasLeitura');
+    sasLeitura.mockClear();
+
+    const delta = await c.servicoChat.listarRecibos(
+      chat,
+      email(c, 1),
+      0,
+      mensagem.id,
+    );
+
+    expect(delta.recibos).toHaveLength(1);
+    expect(sasLeitura).not.toHaveBeenCalled();
+  });
+
   it('entrega atrasada não apaga a leitura confirmada em outra sessão', async () => {
     const c = cenario();
     await c.operacoes.vincular(100, 1, autor);
@@ -142,7 +172,14 @@ describe('Chat integrado ao domínio de vínculos', () => {
     let simular = true;
     vi.spyOn(repo, 'find').mockImplementation(async (opcoes: any) => {
       const copia = structuredClone(await buscar(opcoes));
-      if (simular && opcoes?.where?.chatId === chat && !opcoes.where.lidaEm) {
+      const filtros: Array<Record<string, unknown> | undefined> =
+        Array.isArray(opcoes?.where)
+        ? opcoes.where
+        : [opcoes?.where];
+      if (
+        simular &&
+        filtros.some((filtro) => filtro?.chatId === chat && !filtro?.lidaEm)
+      ) {
         simular = false;
         c.recibos[0].lidaEm = leituraConfirmada;
         c.recibos[0].entregueEm = leituraConfirmada;
@@ -170,6 +207,22 @@ describe('Chat integrado ao domínio de vínculos', () => {
         .map((c) => c.tipo)
         .sort(),
     ).toEqual(['coletivo', 'privado']);
+  });
+  it('grava evento na outbox para revisões de vínculo', async () => {
+    const c = cenario();
+
+    await c.operacoes.vincular(100, 1, autor);
+
+    expect(c.outboxChat.length).toBeGreaterThan(0);
+    expect(c.outboxChat).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          chatId: expect.any(Number),
+          revisao: expect.any(Number),
+          publicadoEm: null,
+        }),
+      ]),
+    );
   });
   it('não cria conversa para vínculo inexistente, inativo ou participantes inelegíveis', async () => {
     const c = cenario();
@@ -336,6 +389,9 @@ describe('Chat integrado ao domínio de vínculos', () => {
     expect(
       (await c.servicoChat.listarMensagens(chat, email(c, 1))).mensagens[0],
     ).toMatchObject({ estado: 'lida', recibos: { lidas: 2 } });
+    const revisao = grupo(c).revisao;
+    await c.servicoChat.listarMensagens(chat, email(c, 101));
+    expect(grupo(c).revisao).toBe(revisao);
   });
   it('paginação não marca como lidas mensagens que não foram buscadas', async () => {
     const c = cenario();
@@ -479,9 +535,91 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await enviar(c, chat, 101, 'Segredo posterior à saída');
     await vi.advanceTimersByTimeAsync(2100);
     expect(encerrou).toBe(true);
-    expect(eventos.at(-1).type).toBe('chat.access');
+    expect(eventos.at(-1)).toMatchObject({
+      type: 'chat.access',
+      data: { chatId: chat, podeEnviar: false },
+    });
+    expect(eventos.at(-1).data).not.toHaveProperty('revogado');
     expect(JSON.stringify(eventos)).not.toContain('Segredo');
     sub.unsubscribe();
+  });
+  it('distingue encerramento do ciclo e revogação da consulta ao histórico', async () => {
+    vi.useFakeTimers();
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    await c.operacoes.vincular(101, 1, autor);
+    const chat = grupo(c).id;
+    const mensagem = await enviar(c, chat, 1, 'Histórico do ciclo');
+    const abrir = async (id: number) => {
+      const eventos: Array<{ type?: string; data?: unknown }> = [];
+      const stream = await c.servicoChat.observarMensagens(
+        chat,
+        email(c, id),
+        Date.now() + 60_000,
+      );
+      const assinatura = stream.subscribe((evento) => eventos.push(evento));
+      return { eventos, assinatura };
+    };
+    const padrinho = await abrir(1);
+    const aluno = await abrir(100);
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(padrinho.eventos.at(-1)?.type).toBe('chat.ready');
+      expect(aluno.eventos.at(-1)?.type).toBe('chat.ready');
+      c.programas[0].etapaAtual = 'encerramento';
+      c.participantes.find((p) => p.id === 100)!.status = 'nao_aprovado';
+      await vi.advanceTimersByTimeAsync(2100);
+
+      expect(padrinho.eventos.at(-1)).toEqual({
+        type: 'chat.access',
+        data: {
+          chatId: chat,
+          podeEnviar: false,
+          motivoBloqueio: expect.stringContaining('ciclo foi encerrado'),
+        },
+      });
+      expect(padrinho.assinatura.closed).toBe(true);
+      expect(aluno.eventos.at(-1)).toEqual({
+        type: 'chat.access',
+        data: { chatId: chat, revogado: true },
+      });
+      expect(aluno.assinatura.closed).toBe(true);
+      const historico = await c.servicoChat.listarMensagens(chat, email(c, 1));
+      expect(historico.podeEnviar).toBe(false);
+      expect(historico.mensagens.map((m) => m.id)).toEqual([mensagem.id]);
+    } finally {
+      aluno.assinatura.unsubscribe();
+      padrinho.assinatura.unsubscribe();
+    }
+  });
+  it('consulta o estado a cada 15 segundos quando o RabbitMQ está conectado', async () => {
+    vi.useFakeTimers();
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const eventos = {
+      observar: () => new Subject(),
+      conectado: vi.fn(() => true),
+    };
+    (c.servicoChat as any).eventos = eventos;
+    const consultar = vi.spyOn(
+      c.servicoChat as any,
+      'verificarAcessoEventos',
+    );
+    const stream = await c.servicoChat.observarMensagens(
+      grupo(c).id,
+      email(c, 100),
+      Date.now() + 60000,
+    );
+    const assinatura = stream.subscribe();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(consultar).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(14998);
+    expect(consultar).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(consultar).toHaveBeenCalledTimes(2);
+
+    assinatura.unsubscribe();
   });
   it('a conexão encerra quando o token expira e libera os timers', async () => {
     vi.useFakeTimers();
@@ -518,5 +656,345 @@ describe('Chat integrado ao domínio de vínculos', () => {
     await expect(
       c.servicoChat.listarMensagens(chat, email(c, 100), 1, 2),
     ).rejects.toThrow(/Cursor/);
+  });
+  it('envia imagens verificadas ao armazenamento privado e cria recibos', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const clientId = randomUUID();
+    const enviarBlob = vi.spyOn(c.armazenamento, 'enviar');
+
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      imagem,
+      clientId,
+    );
+    const repetida = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      imagem,
+      clientId,
+    );
+
+    expect(repetida.id).toBe(enviada.id);
+    expect(enviarBlob).toHaveBeenCalledTimes(1);
+    expect(enviarBlob).toHaveBeenCalledWith(
+      'chat',
+      expect.stringMatching(
+        new RegExp(`^chats/${chat}/${clientId}-[0-9a-f]{64}\\.png$`),
+      ),
+      imagem,
+      'image/png',
+      { cacheControl: 'private, no-store' },
+    );
+    expect(c.mensagens[0].imagemChave).toMatch(
+      new RegExp(`^chat/chats/${chat}/.+\\.png$`),
+    );
+    expect(enviada.imagemUrl).toContain(
+      `https://storage.test/chat/chats/${chat}/`,
+    );
+    expect(enviada).not.toHaveProperty('imagemChave');
+    expect(c.recibos).toHaveLength(1);
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(0);
+  });
+
+  it.each(['persistência da mensagem', 'resposta do upload'])(
+    'reconcilia o blob existente ao repetir após falha na %s',
+    async (falha) => {
+      const c = cenario();
+      await c.operacoes.vincular(100, 1, autor);
+      const chat = grupo(c).id;
+      const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      const clientId = randomUUID();
+      const blobs = new Set<string>();
+      const enviar = c.armazenamento.enviar.bind(c.armazenamento);
+      const enviarBlob = vi
+        .spyOn(c.armazenamento, 'enviar')
+        .mockImplementation(async (...args) => {
+          const chave = `${args[0]}/${args[1]}`;
+          if (blobs.has(chave)) throw new ConflictException('Blob existente');
+          blobs.add(chave);
+          if (falha === 'resposta do upload') throw new Error('Resposta perdida');
+          return enviar(...args);
+        });
+      const existe = vi
+        .spyOn(c.armazenamento, 'existe')
+        .mockImplementation(async (container, nome) =>
+          blobs.has(`${container}/${nome}`),
+        );
+      if (falha === 'persistência da mensagem')
+        vi.spyOn(c.repos.MensagemChatEntity, 'save').mockRejectedValueOnce(
+          new Error('Falha ao persistir'),
+        );
+
+      await expect(
+        c.servicoChat.enviarImagem(chat, email(c, 100), imagem, clientId),
+      ).rejects.toThrow();
+      expect(blobs.size).toBe(1);
+      expect(c.mensagens).toHaveLength(0);
+      await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+        1,
+      );
+
+      const enviada = await c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        imagem,
+        clientId,
+      );
+      const repetida = await c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        imagem,
+        clientId,
+      );
+
+      expect(repetida.id).toBe(enviada.id);
+      expect(c.mensagens).toHaveLength(1);
+      expect(c.recibos).toHaveLength(1);
+      expect(blobs.size).toBe(1);
+      expect(enviarBlob).toHaveBeenCalledTimes(2);
+      expect(existe).toHaveBeenCalledWith('chat', enviarBlob.mock.calls[0]![1]);
+      await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+        0,
+      );
+    },
+  );
+
+  it('não confirma a mensagem quando o upload conflita mas o blob não existe', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    vi.spyOn(c.armazenamento, 'enviar').mockRejectedValue(
+      new ConflictException('Blob existente'),
+    );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(false);
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        grupo(c).id,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        randomUUID(),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(existe).toHaveBeenCalledTimes(1);
+    expect(c.mensagens).toHaveLength(0);
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(1);
+  });
+
+  it('renova o link de uma imagem e respeita a autorização', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      randomUUID(),
+    );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(true);
+    const url = await c.servicoChat.renovarImagem(
+      chat,
+      enviada.id,
+      email(c, 100),
+    );
+    expect(url.imagemUrl).toBe(enviada.imagemUrl);
+    expect(url.expiraEm).toBeInstanceOf(Date);
+    expect(existe).toHaveBeenCalledWith(
+      'chat',
+      c.mensagens[0].imagemChave!.slice('chat/'.length),
+    );
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
+    ).rejects.toThrow(/encontrada/);
+    expect(existe).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantém a conversa disponível quando a SAS de uma imagem falha', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      randomUUID(),
+    );
+    vi.spyOn(c.armazenamento, 'sasLeitura').mockImplementation(() => {
+      throw new Error('Storage indisponível');
+    });
+
+    const pagina = await c.servicoChat.listarMensagens(chat, email(c, 100));
+
+    expect(pagina.mensagens).toHaveLength(1);
+    expect(pagina.mensagens[0].imagemUrl).toBeNull();
+    expect(pagina.mensagens[0].temImagem).toBe(true);
+    expect(pagina.podeEnviar).toBe(true);
+  });
+
+  it('responde 410 quando a mensagem existe mas sua imagem foi removida', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      randomUUID(),
+    );
+    c.mensagens.find((mensagem) => mensagem.id === enviada.id)!.imagemChave =
+      null;
+
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, email(c, 100)),
+    ).rejects.toMatchObject({ status: 410 });
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id + 1000, email(c, 100)),
+    ).rejects.toMatchObject({ status: 410 });
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, 'fora@teste.local'),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('distingue um blob ausente de uma indisponibilidade do Azure ao renovar a imagem', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const aluno = email(c, 100);
+    const enviada = await c.servicoChat.enviarImagem(
+      chat,
+      aluno,
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
+    const existe = vi.spyOn(c.armazenamento, 'existe').mockResolvedValue(false);
+
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, aluno),
+    ).rejects.toMatchObject({ status: 410 });
+    existe.mockRejectedValue(new ServiceUnavailableException());
+    await expect(
+      c.servicoChat.renovarImagem(chat, enviada.id, aluno),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('recupera a mensagem concorrente após colisão da chave idempotente', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const clientId = randomUUID();
+    const repo = c.repos.MensagemChatEntity;
+    let concorrente: any;
+    const transacao = c.dados.transaction.bind(c.dados);
+    vi.spyOn(c.dados, 'transaction').mockImplementation(async (acao: any) => {
+      try {
+        return await transacao(acao);
+      } catch (erro) {
+        if (concorrente && !c.mensagens.some((m) => m.id === 987))
+          c.mensagens.push(concorrente);
+        throw erro;
+      }
+    });
+
+    vi.spyOn(repo, 'save').mockImplementation(async (registro: any) => {
+      concorrente = {
+        ...registro,
+        id: 987,
+        imagemChave:
+          `chat/chats/${chat}/${clientId}-` +
+          '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6.png',
+      };
+      throw {
+        driverError: {
+          code: '23505',
+          constraint: 'uq_chat_mensagem_cliente',
+        },
+      };
+    });
+
+    const resposta = await c.servicoChat.enviarImagem(
+      chat,
+      email(c, 100),
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      clientId,
+    );
+
+    expect(resposta.id).toBe(987);
+    expect(resposta.clientId).toBe(clientId);
+    expect(c.mensagens).toHaveLength(1);
+  });
+
+  it('preserva o blob quando uma gravação concorrente ainda pode confirmá-lo', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const excluir = vi.spyOn(c.armazenamento, 'excluir');
+    vi.spyOn(c.repos.MensagemChatEntity, 'save').mockRejectedValue(
+      new Error('Falha temporária ao persistir a mensagem'),
+    );
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        randomUUID(),
+      ),
+    ).rejects.toThrow(/persistir/);
+    expect(excluir).not.toHaveBeenCalled();
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+      1,
+    );
+  });
+
+  it('mantém a reserva após falha do storage para a limpeza reconciliar', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    vi.spyOn(c.armazenamento, 'enviar').mockRejectedValue(
+      new Error('Storage indisponível'),
+    );
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        randomUUID(),
+      ),
+    ).rejects.toThrow('Storage indisponível');
+    await expect(c.repos.ChatImagemUploadEntity.find()).resolves.toHaveLength(
+      1,
+    );
+  });
+
+  it('recusa reutilizar o UUID de imagem para bytes diferentes', async () => {
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const chat = grupo(c).id;
+    const clientId = randomUUID();
+    const imagem = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    await c.servicoChat.enviarImagem(chat, email(c, 100), imagem, clientId);
+
+    await expect(
+      c.servicoChat.enviarImagem(
+        chat,
+        email(c, 100),
+        Buffer.concat([imagem, Buffer.from([1])]),
+        clientId,
+      ),
+    ).rejects.toThrow(/outra imagem/);
+    expect(c.mensagens).toHaveLength(1);
+  });
+
+  it('recusa conteúdo que não seja PNG, JPEG ou WebP antes do upload', async () => {
+    const c = cenario();
+    const enviarBlob = vi.spyOn(c.armazenamento, 'enviar');
+
+    await expect(
+      c.servicoChat.enviarImagem(1, email(c, 100), Buffer.from('not an image')),
+    ).rejects.toThrow(/PNG, JPEG ou WebP/);
+    expect(enviarBlob).not.toHaveBeenCalled();
   });
 });

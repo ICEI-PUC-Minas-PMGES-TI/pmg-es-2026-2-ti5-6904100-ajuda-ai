@@ -8,6 +8,7 @@ import {
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
   MensagemChatEntity,
+  ChatEventOutboxEntity,
 } from './entities/chat.entity.js';
 
 it('resolve os relacionamentos e índices de chat sem conectar ao banco', async () => {
@@ -53,6 +54,11 @@ it('resolve os relacionamentos e índices de chat sem conectar ao banco', async 
         (i) =>
           i.isUnique && i.columns.some((c) => c.propertyName === 'clientId'),
       ),
+  ).toBe(true);
+  expect(
+    ds
+      .getMetadata(ChatEventOutboxEntity)
+      .indices.some((i) => i.columns.some((c) => c.propertyName === 'publicadoEm')),
   ).toBe(true);
   expect(ds.isInitialized).toBe(false);
 });

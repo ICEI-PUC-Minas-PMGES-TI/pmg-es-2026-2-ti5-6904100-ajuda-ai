@@ -158,6 +158,7 @@ describe.skipIf(
       .expect(201);
     await esperar('chat.access');
     expect(eventos).toContain('"podeEnviar":false');
+    expect(eventos).not.toContain('"revogado":true');
     await reader.cancel();
     await http1
       .post(`/chats/${grupo.id}/mensagens`)
@@ -173,6 +174,7 @@ describe.skipIf(
       .get(`/chats/${grupo.id}/mensagens`)
       .set('Authorization', aluno)
       .expect(200);
+    expect(historico.body.podeEnviar).toBe(false);
     expect(
       historico.body.mensagens.map((m: { texto: string }) => m.texto),
     ).toEqual(['Antes da transferência']);

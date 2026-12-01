@@ -172,6 +172,7 @@ describe('operações no container', () => {
     const deleteIfExists = vi.fn().mockResolvedValue({ succeeded: true });
     const exists = vi.fn().mockResolvedValue(true);
     const containerExists = vi.fn().mockResolvedValue(containerExiste);
+    const listBlobsFlat = vi.fn().mockReturnValue([]);
     vi.spyOn(base, 'getContainerClient').mockImplementation((nome: string) => {
       const real =
         BlobServiceClient.fromConnectionString(
@@ -179,6 +180,7 @@ describe('operações no container', () => {
         ).getContainerClient(nome);
       return {
         exists: containerExists,
+        listBlobsFlat,
         getBlockBlobClient: (blobName: string) => {
           const blob = real.getBlockBlobClient(blobName);
           return { url: blob.url, uploadData, deleteIfExists, exists };
@@ -195,6 +197,7 @@ describe('operações no container', () => {
       deleteIfExists,
       exists,
       containerExists,
+      listBlobsFlat,
     };
   }
 
@@ -401,6 +404,32 @@ describe('operações no container', () => {
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(uploadData).not.toHaveBeenCalled();
+  });
+
+  it('lista apenas imagens antigas no prefixo do chat', async () => {
+    const { service, listBlobsFlat } = servicoMockado();
+    const limite = new Date('2026-01-02T00:00:00.000Z');
+    listBlobsFlat.mockReturnValue([
+      {
+        name: 'chats/antiga.webp',
+        properties: { lastModified: new Date('2026-01-01T00:00:00.000Z') },
+      },
+      {
+        name: 'chats/recente.webp',
+        properties: { lastModified: new Date('2026-01-03T00:00:00.000Z') },
+      },
+      {
+        name: 'outra/antiga.webp',
+        properties: { lastModified: new Date('2026-01-01T00:00:00.000Z') },
+      },
+    ]);
+
+    const nomes: string[] = [];
+    for await (const nome of service.listarImagensChatAnteriores(limite))
+      nomes.push(nome);
+
+    expect(listBlobsFlat).toHaveBeenCalledWith({ prefix: 'chats/' });
+    expect(nomes).toEqual(['chats/antiga.webp']);
   });
 
   it('envia sem sobrescrever e só devolve URL permanente se o container for público', async () => {

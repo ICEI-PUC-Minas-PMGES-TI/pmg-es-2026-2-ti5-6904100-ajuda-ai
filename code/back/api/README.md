@@ -70,6 +70,43 @@ A API não cria containers. Upload direto pelo navegador exige CORS na conta de
 armazenamento (origem do front, `PUT` e `OPTIONS`); o app mobile nativo não
 depende desse CORS, e esta API não altera a conta.
 
+Mensagens usam o container privado `chat`, com imagens limitadas a 5 MB
+(PNG/JPEG/WebP). O envio passa pela API e não precisa de CORS do Azure. A
+conversa, as mensagens e os recibos são persistidos no PostgreSQL. Mensagem,
+recibos e evento de outbox são gravados na mesma transação; o publicador usa
+RabbitMQ com confirmação e retentativa, e cada instância da API recebe os
+eventos por sua própria fila para notificar o SSE autenticado. Eventos são
+apenas avisos: a web e o app recuperam mensagens/recibos pela API usando cursores,
+sem duplicar mensagens ao receber avisos repetidos. Configure `RABBITMQ_URL` e
+inicie o serviço local com `docker compose up -d rabbitmq` (a partir de `code`).
+Com a URL configurada, a indisponibilidade do broker mantém a outbox pendente
+até a reconexão. Se `RABBITMQ_URL` estiver ausente, configure-a e reinicie a API
+para ativar o publicador.
+O publicador consulta a outbox em intervalos de 1 segundo. O SSE revalida o
+estado a cada 15 segundos com o RabbitMQ conectado e a cada 2 segundos como
+fallback quando desconectado; avisos recebidos pela fila continuam provocando
+consulta imediata. Eventos da outbox, publicados ou pendentes, expiram após
+24 horas; são avisos transitórios e não a fonte de verdade das mensagens.
+Sem `RABBITMQ_URL`, o SSE continua usando a consulta de fallback e a outbox não
+cresce indefinidamente. O rollback da migration descarta esses avisos transitórios.
+
+Uploads incluem `clientId` (UUID) no multipart. Clientes devem reutilizar o mesmo
+UUID ao repetir um envio cujo resultado HTTP ficou incerto; a API devolve a
+mensagem já persistida, recusa reutilizar o UUID com outros bytes e não cria uma
+segunda mensagem. URLs SAS de imagem expiram; use a rota autenticada de renovação
+quando uma imagem antiga deixar de abrir. A rota revalida o período de acesso ao
+histórico antes de emitir uma nova URL, sem persistir a SAS. O caminho do blob
+usa conversa, `clientId` e hash do conteúdo, sem depender da participação ativa
+que pode mudar enquanto o upload está em andamento. Em caso de erro ambíguo, a
+API preserva o blob para não apagar um envio concorrente que ainda não confirmou
+sua transação.
+No desenvolvimento, a web também permite upload via HTTP no IP da rede local.
+Para repetir o mesmo envio após uma resposta incerta, identifica o arquivo por
+nome, tamanho e data de modificação e gera UUID sem depender de
+`crypto.randomUUID`; a API valida o conteúdo com SHA-256.
+O app mobile permite visualizar, renovar URLs expiradas e enviar PNG, JPEG e
+WebP de até 5 MB.
+
 ```bash
 npm run start:dev
 ```
@@ -92,6 +129,25 @@ A API fica disponível em `http://localhost:3000`.
 | `POST` | `/participacoes/confirmar`            | Confirmação manual de ingresso. Exige JWT de coordenador.                                                                     |
 | `POST` | `/participacoes/rejeitar-candidatura` | Rejeição manual por e-mail. Exige JWT de coordenador.                                                                         |
 | `GET`  | `/formularios/:tipo`                  | Perguntas extras publicadas para `padrinho` ou `apadrinhado`.                                                                 |
+| `GET`  | `/chats`                              | Conversas do aluno autenticado, com participantes, última mensagem e não lidas.                                                |
+| `GET`  | `/chats/:id/mensagens`                | Últimas 50 mensagens; aceita `?antesDe=<id>` para histórico anterior.                                                          |
+| `POST` | `/chats/:id/mensagens`                | Envia `{ "texto": "..." }` para uma conversa da qual o aluno participa.                                                       |
+| `POST` | `/chats/:id/imagens`                  | Envia multipart (`arquivo`, `clientId`) PNG/JPEG/WebP de até 5 MB ao storage privado, com idempotência.                       |
+| `GET`  | `/chats/:id/mensagens/:mensagemId/imagem` | Emite URL SAS nova após validar acesso à mensagem e ao histórico.                                                          |
+| `GET`  | `/chats/:id/events`                   | Fluxo SSE autenticado, com avisos RabbitMQ entre instâncias, heartbeat e revalidação de acesso.                                |
+
+O chat é criado na mesma transação que aprova uma sugestão do matching (ou
+confirma um vínculo manual), com as participações de padrinho e apadrinhado.
+Depois de atualizar a API, aplique as migrations com `npm run migration:run`;
+elas adicionam a chave privada às mensagens e criam `chat_event_outbox`; nenhuma
+alteração manual no schema é necessária.
+O container privado `chat` precisa existir na conta Azure, e a API precisa de
+permissão de escrita/leitura nesse container. A abertura SSE é limitada a 10
+segundos; a conexão encerra no vencimento do JWT. Os clientes usam retentativa
+progressiva e recuperam deltas de mensagens e recibos ao reconectar.
+Na web e no mobile, 45 segundos sem eventos encerram o stream para iniciar
+uma nova conexão; cada heartbeat renova esse prazo. O CI valida vínculos,
+grupos, SSE e recuperação da outbox com PostgreSQL e RabbitMQ reais.
 
 ### Coordenação (exige JWT com perfil `coordenador`)
 

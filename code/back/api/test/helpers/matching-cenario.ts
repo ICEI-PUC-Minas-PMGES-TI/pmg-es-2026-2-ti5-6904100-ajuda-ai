@@ -3,6 +3,8 @@ import {
   ChatParticipanteEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
+  ChatEventOutboxEntity,
   MensagemChatEntity,
 } from '../../src/chat/entities/chat.entity.js';
 import { In, type DataSource, type Repository } from 'typeorm';
@@ -11,6 +13,7 @@ import {
   repositorioEmMemoria,
 } from './repositorio-memoria.js';
 import { ChatService } from '../../src/chat/chat.service.js';
+import type { AzureBlobStorageService } from '../../src/storage/azure-blob-storage.service.js';
 import { MatchingService } from '../../src/matching/matching.service.js';
 import { VinculosService } from '../../src/matching/vinculos.service.js';
 import {
@@ -96,7 +99,9 @@ export function cenarioMatching(
     membros: ChatParticipanteEntity[] = [],
     periodos: ChatPeriodoEntity[] = [],
     mensagens: MensagemChatEntity[] = [],
-    recibos: ChatDestinatarioEntity[] = [];
+    recibos: ChatDestinatarioEntity[] = [],
+    uploadsChat: ChatImagemUploadEntity[] = [],
+    outboxChat: ChatEventOutboxEntity[] = [];
   const locks: string[] = [];
   const tabelas = new Map<Function, any[]>([
     [ChatEntity, conversas],
@@ -104,6 +109,8 @@ export function cenarioMatching(
     [ChatPeriodoEntity, periodos],
     [MensagemChatEntity, mensagens],
     [ChatDestinatarioEntity, recibos],
+    [ChatImagemUploadEntity, uploadsChat],
+    [ChatEventOutboxEntity, outboxChat],
     [ProgramaEntity, programas],
     [ParticipacaoEntity, participantes],
     [MatchingConfiguracaoEntity, configs],
@@ -147,6 +154,17 @@ export function cenarioMatching(
           d.decididaEm ??= new Date();
       return salvar(dados);
     }) as typeof repo.save;
+    if (entidade === ChatImagemUploadEntity) {
+      repo.upsert = (async ({
+        imagemChave,
+        atualizadoEm,
+      }: Pick<ChatImagemUploadEntity, 'imagemChave' | 'atualizadoEm'>) => {
+        const existente = uploadsChat.find((r) => r.imagemChave === imagemChave);
+        if (existente) existente.atualizadoEm = atualizadoEm;
+        else uploadsChat.push({ imagemChave, atualizadoEm, criadoEm: new Date() });
+        return { identifiers: [{ imagemChave }], generatedMaps: [], raw: [] };
+      }) as typeof repo.upsert;
+    }
     repo.createQueryBuilder = (() => {
       let parametros: Record<string, any> = {};
       let ordem: Record<string, string> | undefined;
@@ -193,6 +211,26 @@ export function cenarioMatching(
   }
   conectarRepositorios(repos);
   const manager = repos.ProgramaEntity.manager;
+  const armazenamento: Pick<
+    AzureBlobStorageService,
+    'enviar' | 'excluir' | 'existe' | 'sasLeitura'
+  > = {
+    enviar: async (container, blobName) => ({
+      container,
+      blobName,
+      chave: `${container}/${blobName}`,
+      url: null,
+    }),
+    excluir: async () => {},
+    existe: async () => false,
+    sasLeitura: (container, blobName) => ({
+      container,
+      blobName,
+      chave: `${container}/${blobName}`,
+      url: `https://storage.test/${container}/${blobName}`,
+      expiraEm: new Date(),
+    }),
+  };
   let falharChat = false;
   const chats: number[] = [];
   const chat = {
@@ -220,14 +258,16 @@ export function cenarioMatching(
       return resultado;
     },
   } as unknown as DataSource;
-  const servicoChat = new ChatService(dados);
+  const servicoChat = new ChatService(dados, armazenamento);
   return {
     servicoChat,
+    armazenamento,
     conversas,
     membros,
     periodos,
     mensagens,
     recibos,
+    outboxChat,
     service: new MatchingService(dados, chat),
     operacoes: new VinculosService(
       dados,

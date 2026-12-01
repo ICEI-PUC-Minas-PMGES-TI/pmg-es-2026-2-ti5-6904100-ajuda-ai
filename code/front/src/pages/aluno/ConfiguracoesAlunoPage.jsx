@@ -35,7 +35,7 @@ const FAQ = [
   { p: 'Como funciona o match com o padrinho?', r: 'A coordenação compara as respostas do cadastro (curso, interesses, disponibilidade e áreas de apoio) e confirma o vínculo durante a formação dos grupos.' },
   { p: 'Quem pode ser padrinho?', r: 'Alunos a partir do 2º período que cumpram os requisitos definidos pela coordenação para o semestre (exibidos no formulário de candidatura). A candidatura passa pela análise da coordenação.' },
   { p: 'Posso editar minha candidatura?', r: 'Revise e edite antes de confirmar o envio. Após o envio, as respostas ficam registradas e não podem ser editadas.' },
-  { p: 'Onde fica o mapa do campus?', r: 'O mapa e as PUC Stops ficam no app Mapa da PUC, que está em desenvolvimento.' },
+  { p: 'Onde fica o mapa do campus?', r: 'Abra a opção Mapa no menu do aplicativo para consultar locais, eventos, restaurantes e PUC Stops.' },
 ];
 
 function Secao({ id, icon, titulo, children }) {

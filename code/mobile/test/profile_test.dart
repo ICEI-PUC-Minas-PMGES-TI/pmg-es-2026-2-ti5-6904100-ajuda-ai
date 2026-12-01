@@ -7,6 +7,8 @@ import 'package:ajuda_ai/tela_login.dart';
 import 'package:ajuda_ai/tela_padrinho_definido.dart';
 import 'package:ajuda_ai/tela_participacao.dart';
 import 'package:ajuda_ai/tela_perfil.dart';
+import 'package:ajuda_ai/widgets/app_bottom_navigation.dart';
+import 'package:ajuda_ai/widgets/navegacao_app.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -275,33 +277,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('aguardando padrinho mostra o card e o aviso do mapa', (
-    tester,
-  ) async {
-    api.situacao = {
-      'situacao': 'apadrinhado_aguardando',
-      'programa': {
-        'codigo': '2026/2',
-        'etapaAtual': 'formacao',
-        'inscricoesAbertas': false,
-      },
-      'registro': {
-        'id': 5,
-        'programa': '2026/2',
-        'papel': 'apadrinhado',
-        'status': 'aprovado',
-      },
-    };
+  testWidgets('atalho de mapa abre a tela integrada ao app', (tester) async {
+    api.situacao = {'situacao': 'apadrinhado_aguardando', 'registro': null};
     SessaoUsuario.atual.definir(
       dadosCadastro: _camila,
       escolha: Participacao.apadrinhado,
     );
 
-    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          inicial: AppDestination.perfil,
+          construtorDePagina: (destino) => destino == AppDestination.perfil
+              ? const ProfilePage()
+              : const Text('Mapa conectado'),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.pumpAndSettle();
 
-    expect(find.text('Aprovado — aguardando matching'), findsOneWidget);
     expect(find.text('Minha jornada'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -310,8 +305,8 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.tap(find.text('Explorar mapa'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.textContaining('app Mapa da PUC'), findsOneWidget);
+    expect(find.text('Mapa conectado'), findsOneWidget);
   });
 }

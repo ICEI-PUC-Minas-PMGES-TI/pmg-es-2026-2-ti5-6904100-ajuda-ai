@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module.js';
 import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
@@ -13,9 +14,13 @@ import {
   MensagemChatEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
+  ChatEventOutboxEntity,
 } from './entities/chat.entity.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
+import { ChatImagemLimpezaService } from './chat-imagem-limpeza.service.js';
+import { ChatEventsService } from './chat-events.service.js';
 
 export const ENTIDADES_CHAT = [
   ChatEntity,
@@ -23,11 +28,14 @@ export const ENTIDADES_CHAT = [
   MensagemChatEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
+  ChatEventOutboxEntity,
 ] as const;
 
 @Module({
   imports: [
     AuthModule,
+    ConfigModule,
     StorageModule,
     UsuariosModule,
     TypeOrmModule.forFeature([
@@ -39,7 +47,7 @@ export const ENTIDADES_CHAT = [
     ]),
   ],
   controllers: [ChatController],
-  providers: [ChatService],
-  exports: [ChatService, TypeOrmModule],
+  providers: [ChatService, ChatImagemLimpezaService, ChatEventsService],
+  exports: [ChatService, ChatEventsService, TypeOrmModule],
 })
 export class ChatModule {}

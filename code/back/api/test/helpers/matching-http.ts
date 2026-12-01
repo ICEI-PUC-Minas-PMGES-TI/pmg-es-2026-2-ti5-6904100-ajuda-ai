@@ -10,6 +10,7 @@ import { Test } from '@nestjs/testing';
 import type { DataSource } from 'typeorm';
 import { ChatController } from '../../src/chat/chat.controller.js';
 import { ChatService } from '../../src/chat/chat.service.js';
+import { ChatEventsService } from '../../src/chat/chat-events.service.js';
 import { MatchingController } from '../../src/matching/matching.controller.js';
 import { MatchingService } from '../../src/matching/matching.service.js';
 import { VinculosService } from '../../src/matching/vinculos.service.js';
@@ -38,8 +39,11 @@ import type { AuthenticatedRequest } from '../../src/auth/authenticated-request.
 import { servicosMatching } from './matching-postgres.js';
 
 /** API real com identidades de teste locais; não usa Entra ID nem Azure Storage. */
-export async function apiMatchingIsolada(dados: DataSource) {
-  const servicos = servicosMatching(dados);
+export async function apiMatchingIsolada(
+  dados: DataSource,
+  eventos?: ChatEventsService,
+) {
+  const servicos = servicosMatching(dados, eventos);
   const participacoes = new ParticipacoesService(
     dados.getRepository(ParticipacaoEntity),
     dados.getRepository(ProgramaEntity),

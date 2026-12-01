@@ -40,6 +40,7 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
     opcoes: ['Acadêmico', 'Carreira'],
   };
   const storage = {
+    disponivel: () => false,
     substituirFotoPerfil: vi.fn().mockResolvedValue(undefined),
     removerFotoPerfil: vi.fn().mockResolvedValue(undefined),
     existe: vi.fn().mockResolvedValue(true),
