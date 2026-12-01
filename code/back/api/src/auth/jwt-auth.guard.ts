@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { SessoesService } from './sessoes.service.js';
 import type {
   AccessTokenPayload,
   AuthenticatedRequest,
@@ -12,7 +13,10 @@ import type {
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly sessoes: SessoesService,
+  ) {}
 
   async canActivate(contexto: ExecutionContext): Promise<boolean> {
     const requisicao = contexto
@@ -24,18 +28,25 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token de acesso não informado.');
     }
 
+    let payload: AccessTokenPayload;
     try {
-      requisicao.user =
-        await this.jwtService.verifyAsync<AccessTokenPayload>(token);
-      if (requisicao.user.escopo === 'onboarding') {
+      payload = await this.jwtService.verifyAsync<AccessTokenPayload>(token);
+      if (payload.escopo === 'onboarding') {
         throw new UnauthorizedException(
           'Token de onboarding não autoriza o acesso ao sistema.',
         );
       }
-      return true;
+      if (payload.escopo !== 'acesso' || !Number.isFinite(payload.exp)) {
+        throw new UnauthorizedException('Token de acesso inválido ou expirado.');
+      }
     } catch (erro) {
       if (erro instanceof UnauthorizedException) throw erro;
       throw new UnauthorizedException('Token de acesso inválido ou expirado.');
     }
+    // Falha de banco não é tratada como sessão válida nem como logout bem-sucedido.
+    await this.sessoes.validar(payload);
+    requisicao.user = payload;
+    requisicao.revalidarSessao = () => this.sessoes.validar(payload);
+    return true;
   }
 }

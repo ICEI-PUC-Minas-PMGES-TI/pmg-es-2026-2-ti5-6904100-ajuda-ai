@@ -84,6 +84,8 @@ class _Backend {
     final podeInteragir = r.headers['authorization'] != 'Bearer nenhuma';
     Map<String, dynamic> respostaPost(Map<String, dynamic> post) => {
       ...apresentar(post, admin),
+      'podeEditar': admin || (padrinho && post['ownerToken'] == 'padrinho'),
+      'podeExcluir': admin || (padrinho && post['ownerToken'] == 'padrinho'),
       'podeInteragir': podeInteragir,
     };
     final path = r.url.path;
@@ -119,6 +121,7 @@ class _Backend {
       final body = jsonDecode(r.body) as Map<String, dynamic>;
       expect(body.containsKey('autor'), isFalse);
       final post = {
+        'ownerToken': padrinho ? 'padrinho' : 'coord',
         'autor': padrinho ? 'Pedro Santos' : 'Renata Martins',
         'id': posts.length + 1,
         'texto': body['texto'],
@@ -129,10 +132,11 @@ class _Backend {
       };
       posts.insert(0, post);
       emitir('feed.post.created');
-      return json(apresentar(post, admin), 201);
+      return json(respostaPost(post), 201);
     }
     if (path == '/publicacoes/1' && r.method == 'PATCH') {
-      if (!admin || recusarEdicao) {
+      if (!(admin || (padrinho && posts.first['ownerToken'] == 'padrinho')) ||
+          recusarEdicao) {
         return json({'message': 'Permissão revogada'}, 403);
       }
       final body = jsonDecode(r.body) as Map<String, dynamic>;
@@ -142,10 +146,12 @@ class _Backend {
         'midias': body['imagens'],
       });
       emitir('feed.post.updated');
-      return json(apresentar(posts.first, admin));
+      return json(respostaPost(posts.first));
     }
     if (path == '/publicacoes/1' && r.method == 'DELETE') {
-      if (!admin) return json({'message': 'Sem permissão'}, 403);
+      if (!(admin || (padrinho && posts.first['ownerToken'] == 'padrinho'))) {
+        return json({'message': 'Sem permissão'}, 403);
+      }
       posts.clear();
       emitir('feed.post.deleted');
       return json({'removido': true});
@@ -377,71 +383,82 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets(
-    'coordenador cria com imagem, edita mantendo referência, remove mídia e exclui',
-    (tester) async {
-      tamanho(tester);
-      final backend = _Backend();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: FeedPage(
-            accessToken: 'coord',
-            nomeAutor: 'Renata Martins',
-            coordenacao: true,
-            client: backend.client,
-            eventsClientFactory: backend.abrirStream,
+  for (final perfil in ['coord', 'padrinho']) {
+    testWidgets(
+      '$perfil cria com imagem, edita mantendo referência, remove mídia e exclui',
+      (tester) async {
+        tamanho(tester);
+        final backend = _Backend();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FeedPage(
+              accessToken: perfil,
+              nomeAutor: perfil == 'coord' ? 'Renata Martins' : 'Pedro Santos',
+              coordenacao: perfil == 'coord',
+              client: backend.client,
+              eventsClientFactory: backend.abrirStream,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tocar(tester, find.text('Compartilhe algo com a comunidade...'));
-      await tester.enterText(
-        find.byType(TextField).first,
-        'Comunicado publicado pelo celular',
-      );
-      await tocar(tester, find.text('Adicionar foto (0/10)'));
-      await tocar(tester, find.text('Publicar'));
-      expect(backend.uploads, 1);
-      expect(backend.posts.single['midias'], [
-        'feed/publicacoes/autor/imagem-1.png',
-      ]);
-      expect(find.text('Comunicado publicado pelo celular'), findsOneWidget);
-      await tocar(tester, find.byTooltip('Mais opções'));
-      await tocar(tester, find.text('Editar publicação'));
-      await tester.enterText(
-        find.byType(TextField).first,
-        'Texto editado no celular',
-      );
-      backend.recusarEdicao = true;
-      await tocar(tester, find.text('Salvar alterações'));
-      expect(find.text('Permissão revogada'), findsOneWidget);
-      expect(find.byType(TextField), findsOneWidget);
-      backend.recusarEdicao = false;
-      await tocar(tester, find.text('Salvar alterações'));
-      expect(backend.uploads, 1); // A imagem existente não é enviada novamente.
-      expect(backend.posts.single['texto'], 'Texto editado no celular');
-      await tocar(tester, find.byTooltip('Mais opções'));
-      await tocar(tester, find.text('Editar publicação'));
-      await tocar(tester, find.byTooltip('Remover imagem'));
-      await tocar(tester, find.text('Salvar alterações'));
-      expect(backend.posts.single['midias'], isEmpty);
-      await tocar(tester, find.byTooltip('Mais opções'));
-      await tocar(tester, find.text('Editar publicação'));
-      await tocar(tester, find.text('Adicionar foto (0/10)'));
-      await tocar(tester, find.text('Salvar alterações'));
-      expect(backend.uploads, 2);
-      expect(backend.posts.single['midias'], [
-        'feed/publicacoes/autor/imagem-2.png',
-      ]);
-      await tocar(tester, find.byTooltip('Mais opções'));
-      await tocar(tester, find.text('Apagar publicação'));
-      await tocar(tester, find.text('Apagar'));
-      expect(backend.posts, isEmpty);
-      expect(find.text('Nada por aqui ainda'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-    },
-  );
+        );
+        await tester.pumpAndSettle();
+        await tocar(tester, find.text('Compartilhe algo com a comunidade...'));
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Comunicado publicado pelo celular',
+        );
+        await tocar(tester, find.text('Adicionar foto (0/10)'));
+        await tocar(tester, find.text('Publicar'));
+        expect(backend.uploads, 1);
+        expect(backend.posts.single['midias'], [
+          'feed/publicacoes/autor/imagem-1.png',
+        ]);
+        expect(find.text('Comunicado publicado pelo celular'), findsOneWidget);
+        await tocar(tester, find.byTooltip('Mais opções'));
+        await tocar(tester, find.text('Editar publicação'));
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Texto editado no celular',
+        );
+        backend.recusarEdicao = true;
+        await tocar(tester, find.text('Salvar alterações'));
+        expect(find.text('Permissão revogada'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        backend.recusarEdicao = false;
+        await tocar(tester, find.text('Salvar alterações'));
+        expect(
+          backend.uploads,
+          1,
+        ); // A imagem existente não é enviada novamente.
+        expect(backend.posts.single['texto'], 'Texto editado no celular');
+        expect(
+          backend.pedidos
+              .where((r) => r.method == 'PATCH')
+              .every((r) => r.headers['authorization'] == 'Bearer $perfil'),
+          isTrue,
+        );
+        await tocar(tester, find.byTooltip('Mais opções'));
+        await tocar(tester, find.text('Editar publicação'));
+        await tocar(tester, find.byTooltip('Remover imagem'));
+        await tocar(tester, find.text('Salvar alterações'));
+        expect(backend.posts.single['midias'], isEmpty);
+        await tocar(tester, find.byTooltip('Mais opções'));
+        await tocar(tester, find.text('Editar publicação'));
+        await tocar(tester, find.text('Adicionar foto (0/10)'));
+        await tocar(tester, find.text('Salvar alterações'));
+        expect(backend.uploads, 2);
+        expect(backend.posts.single['midias'], [
+          'feed/publicacoes/autor/imagem-2.png',
+        ]);
+        await tocar(tester, find.byTooltip('Mais opções'));
+        await tocar(tester, find.text('Apagar publicação'));
+        await tocar(tester, find.text('Apagar'));
+        expect(backend.posts, isEmpty);
+        expect(find.text('Nada por aqui ainda'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets(
     'dois Flutter: publicação do coordenador chega ao aluno e interações voltam por SSE',

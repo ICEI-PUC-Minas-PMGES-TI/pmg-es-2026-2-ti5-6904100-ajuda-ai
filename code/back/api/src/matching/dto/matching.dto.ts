@@ -1,6 +1,9 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  Equals,
   IsArray,
   IsBoolean,
   IsIn,
@@ -95,6 +98,19 @@ export class ProgramaMatchingDto {
   @IsString()
   @MaxLength(20)
   programa!: string;
+}
+
+export class AprovarLoteMatchingDto extends ProgramaMatchingDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  ids!: number[];
+
+  @Equals(true)
+  confirmar!: boolean;
 }
 
 export class ExecutarMatchingDto extends ProgramaMatchingDto {

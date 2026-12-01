@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/notificacao.dart';
 import '../models/situacao_participacao.dart';
 import '../services/lojinha_api.dart';
+import '../services/encontros_api.dart';
 import '../services/notificacoes_api.dart';
 import '../sessao_usuario.dart';
 import '../status_participacao.dart';
@@ -10,6 +11,8 @@ import '../tela_conquistas.dart';
 import '../tela_encontro_detalhe.dart';
 import '../tela_padrinho_definido.dart';
 import '../tela_resgates.dart';
+import '../tela_historico.dart';
+import '../tela_missoes.dart';
 import '../tela_status_candidatura.dart';
 import '../theme/colors.dart';
 import 'app_bottom_navigation.dart';
@@ -29,8 +32,29 @@ const avisosOffline = [
   ),
 ];
 
-String? caminhoDaNotificacao(String? link) =>
-    link == null ? null : Uri.tryParse(link)?.path;
+String? caminhoDaNotificacao(String? link) {
+  if (link == null ||
+      !link.startsWith('/') ||
+      link.startsWith('//') ||
+      RegExp(r'[\\\s]').hasMatch(link)) {
+    return null;
+  }
+  try {
+    final uri = Uri.tryParse(link);
+    if (uri == null || uri.hasScheme || uri.hasAuthority || uri.hasFragment) {
+      return null;
+    }
+    final ciclos = uri.queryParametersAll['ciclo'];
+    if (ciclos != null &&
+        (ciclos.length != 1 ||
+            !RegExp(r'^\d{4}/[12]$').hasMatch(ciclos.single))) {
+      return null;
+    }
+    return uri.path;
+  } on FormatException {
+    return null;
+  }
+}
 
 String? encontroDaNotificacao(String? link) {
   final caminho = caminhoDaNotificacao(link);
@@ -39,8 +63,9 @@ String? encontroDaNotificacao(String? link) {
       : RegExp(r'^/encontros/([0-9a-f-]{36})$').firstMatch(caminho)?.group(1);
 }
 
-String? cicloDaNotificacao(String? link) =>
-    link == null ? null : Uri.tryParse(link)?.queryParameters['ciclo'];
+String? cicloDaNotificacao(String? link) => caminhoDaNotificacao(link) == null
+    ? null
+    : Uri.tryParse(link!)?.queryParameters['ciclo'];
 
 const _statusDeApadrinhado = {
   StatusParticipacao.apadrinhadoPendente,
@@ -105,6 +130,7 @@ class _PainelNotificacoes extends StatefulWidget {
 class _PainelNotificacoesState extends State<_PainelNotificacoes> {
   late final Future<List<_Notificacao>> _carregamento = Future(_carregar);
   bool _offline = false;
+  String? _erroDestino;
 
   @override
   void initState() {
@@ -148,20 +174,44 @@ class _PainelNotificacoesState extends State<_PainelNotificacoes> {
     CentralNotificacoes.atual.marcarLida(notificacao.id);
     final pai = widget.contextoPai;
     final sessao = SessaoUsuario.atual;
+    final token = sessao.accessToken;
+    if (token == null) return;
     final caminho = caminhoDaNotificacao(notificacao.link);
-    final encontroId = encontroDaNotificacao(notificacao.link);
-    if (encontroId != null) {
-      Navigator.of(context).pop();
-      if (pai.mounted) {
-        Navigator.of(pai).push(
-          MaterialPageRoute<void>(
-            builder: (_) => TelaEncontroDetalhe(id: encontroId),
-          ),
-        );
-      }
+    setState(() => _erroDestino = null);
+    void indisponivel(String texto) {
+      if (mounted) setState(() => _erroDestino = texto);
+    }
+
+    if (caminho == null) {
+      indisponivel(
+        'Este aviso não tem um destino disponível. Consulte a coordenação.',
+      );
       return;
     }
-    final ciclo = cicloDaNotificacao(notificacao.link);
+    final encontroId = encontroDaNotificacao(notificacao.link);
+    var ciclo = cicloDaNotificacao(notificacao.link);
+    if (encontroId != null) {
+      try {
+        final encontro = await EncontrosApi().detalhe(token, encontroId);
+        if (!mounted || token != sessao.accessToken) return;
+        if (ciclo != null && ciclo != encontro.programa) {
+          indisponivel('O encontro não pertence ao programa deste aviso.');
+          return;
+        }
+        ciclo = encontro.programa;
+      } catch (_) {
+        indisponivel('Encontro indisponível para sua conta.');
+        return;
+      }
+    }
+    if (ciclo != null &&
+        ciclo != sessao.programaAtual &&
+        !sessao.programas.any((p) => p['codigo'] == ciclo)) {
+      indisponivel(
+        'O programa deste aviso não está disponível para sua conta. Consulte o histórico.',
+      );
+      return;
+    }
     if (ciclo != null &&
         ciclo != sessao.programaAtual &&
         sessao.programas.any((p) => p['codigo'] == ciclo)) {
@@ -179,7 +229,47 @@ class _PainelNotificacoesState extends State<_PainelNotificacoes> {
         }
         return;
       }
-      if (!mounted) return;
+      if (!mounted || sessao.accessToken != token) return;
+    }
+    if (!mounted || sessao.accessToken != token) return;
+    if (encontroId != null) {
+      Navigator.of(context).pop();
+      if (pai.mounted) {
+        Navigator.of(pai).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TelaEncontroDetalhe(id: encontroId),
+          ),
+        );
+      }
+      return;
+    }
+    if (ciclo == null && (caminho == '/candidatura' || caminho == '/dupla')) {
+      Navigator.of(context).pop();
+      if (pai.mounted) {
+        Navigator.of(pai).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const HistoricoParticipacaoPage(),
+          ),
+        );
+      }
+      return;
+    }
+    final missaoId = RegExp(r'^/missoes/([0-9a-fA-F-]{36})$')
+        .firstMatch(caminho)
+        ?.group(1);
+    if (missaoId != null) {
+      Navigator.of(context).pop();
+      if (pai.mounted) {
+        Navigator.of(pai).push(
+          MaterialPageRoute<void>(
+            builder: (_) => MissoesPage(
+              missaoInicialId: missaoId,
+              cicloNotificacao: ciclo ?? sessao.programaAtual,
+            ),
+          ),
+        );
+      }
+      return;
     }
     if (caminho == '/dupla' &&
         sessao.status == StatusParticipacao.apadrinhadoAtivo) {
@@ -221,16 +311,52 @@ class _PainelNotificacoesState extends State<_PainelNotificacoes> {
       }
       return;
     }
-    if (notificacao.link?.startsWith('/lojinha/resgates') == true) {
+    final resgateId = RegExp(r'^/lojinha/resgates/([0-9a-fA-F-]{36})$')
+        .firstMatch(caminho)
+        ?.group(1);
+    if (resgateId != null) {
+      Map<String, dynamic> resgate;
+      try {
+        resgate = await LojinhaApi().comprovante(token, resgateId);
+      } catch (_) {
+        indisponivel('Resgate indisponível para sua conta.');
+        return;
+      }
+      if (!mounted || sessao.accessToken != token) return;
+      final programaDoResgate = resgate['programa'] as String?;
+      if (ciclo != null &&
+          programaDoResgate != null &&
+          ciclo != programaDoResgate) {
+        indisponivel('O resgate não pertence ao programa deste aviso.');
+        return;
+      }
+      if (programaDoResgate != null &&
+          programaDoResgate != sessao.programaAtual) {
+        if (!sessao.programas.any((p) => p['codigo'] == programaDoResgate)) {
+          indisponivel(
+            'O programa do resgate não está disponível. Consulte seu histórico.',
+          );
+          return;
+        }
+        try {
+          await sessao.selecionarPrograma(programaDoResgate);
+        } catch (_) {
+          indisponivel('Não foi possível abrir o programa do resgate.');
+          return;
+        }
+        if (!mounted || sessao.accessToken != token) return;
+      }
       Navigator.of(context).pop();
       if (pai.mounted) {
         Navigator.of(pai).push(
-          MaterialPageRoute(
-            builder: (_) => TelaMeusResgates(api: LojinhaApi()),
-          ),
+          MaterialPageRoute(builder: (_) => TelaComprovante(resgate: resgate)),
         );
       }
+      return;
     }
+    indisponivel(
+      'Este registro está indisponível para sua participação. Consulte o histórico ou a coordenação.',
+    );
   }
 
   void _abrirPadrinho() {
@@ -256,6 +382,14 @@ class _PainelNotificacoesState extends State<_PainelNotificacoes> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_erroDestino != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _erroDestino!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ),
               ValueListenableBuilder<Notificacoes>(
                 valueListenable: CentralNotificacoes.atual.estado,
                 builder: (context, dados, _) => Row(

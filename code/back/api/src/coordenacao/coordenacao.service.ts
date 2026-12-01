@@ -956,6 +956,7 @@ export class CoordenacaoService implements OnModuleInit {
         itens: await this.participacoesService.itensDaConferencia(item),
         verificacao: item.verificacao?.atual ?? null,
         anteriores: item.verificacao?.anteriores ?? [],
+        versaoRespostas: item.respostas?._servidor?.versaoRespostas ?? 1,
         podeRegistrar:
           !somenteLeitura &&
           item.papel !== 'padrinho' &&

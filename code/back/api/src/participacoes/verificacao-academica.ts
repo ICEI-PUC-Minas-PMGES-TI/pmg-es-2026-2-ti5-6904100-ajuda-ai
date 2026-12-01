@@ -23,6 +23,7 @@ export interface ItemConferido extends ItemConferencia {
 }
 
 export interface VerificacaoAcademica {
+  versaoRespostas?: number;
   resultado: ResultadoVerificacao;
   itens: ItemConferido[];
   observacoes: string | null;
@@ -34,12 +35,14 @@ export interface VerificacaoAcademica {
 
 /** Conteúdo da coluna `participacoes.verificacao`. */
 export interface RegistroVerificacao {
-  atual: VerificacaoAcademica;
+  atual: VerificacaoAcademica | null;
+  invalidadaEm?: string;
   /** Conferências substituídas, da mais recente para a mais antiga. */
   anteriores: VerificacaoAcademica[];
 }
 
 export interface EntradaVerificacao {
+  versaoRespostas?: unknown;
   itens?: unknown;
   observacoes?: unknown;
 }
@@ -160,14 +163,14 @@ export function montarVerificacao(
 export function acrescentarVerificacao(
   registro: RegistroVerificacao | null | undefined,
   nova: VerificacaoAcademica,
-): RegistroVerificacao {
+): RegistroVerificacao & { atual: VerificacaoAcademica } {
   return {
     atual: nova,
     anteriores: registro
-      ? [registro.atual, ...(registro.anteriores ?? [])].slice(
-          0,
-          LIMITE_HISTORICO_VERIFICACAO,
-        )
+      ? [
+          ...(registro.atual ? [registro.atual] : []),
+          ...(registro.anteriores ?? []),
+        ].slice(0, LIMITE_HISTORICO_VERIFICACAO)
       : [],
   };
 }

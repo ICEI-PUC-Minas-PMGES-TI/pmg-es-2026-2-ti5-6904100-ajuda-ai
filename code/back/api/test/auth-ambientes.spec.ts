@@ -7,6 +7,8 @@ import { buscarCoordenadorPorEmail } from '../src/dados/dados.js';
 import { UsuarioEntity } from '../src/usuarios/entities/usuario.entity.js';
 import { UsuariosService } from '../src/usuarios/usuarios.service.js';
 import { repositorioEmMemoria } from './helpers/repositorio-memoria.js';
+import { SessoesService } from '../src/auth/sessoes.service.js';
+import { SessaoEntity } from '../src/auth/entities/sessao.entity.js';
 
 /**
  * Regras de autenticação por ambiente (hospedagem):
@@ -29,6 +31,7 @@ describe('Autenticação por ambiente', () => {
   const jwtService = new JwtService({ secret: 'segredo-de-teste' });
   const microsoft = { verificar } as unknown as MicrosoftTokenVerifier;
   let service: AuthService;
+  let sessoes: SessoesService;
   const original: Partial<Record<(typeof VARIAVEIS)[number], string | undefined>> = {};
 
   beforeEach(async () => {
@@ -39,7 +42,8 @@ describe('Autenticação por ambiente', () => {
     process.env.NODE_ENV = 'test';
     const usuarios = new UsuariosService(repositorioEmMemoria<UsuarioEntity>());
     await usuarios.onModuleInit();
-    service = new AuthService(jwtService, microsoft, usuarios);
+    sessoes = new SessoesService(repositorioEmMemoria<SessaoEntity>([]));
+    service = new AuthService(jwtService, microsoft, usuarios, sessoes);
   });
 
   afterEach(() => {
@@ -84,7 +88,8 @@ describe('Autenticação por ambiente', () => {
         APP_ENV: 'homologacao',
         DEMO_OPERADORES: 'operador@pucminas.edu.br',
       });
-      const operador = await jwtService.signAsync({ sub: '1', email: 'operador@pucminas.edu.br', perfil: 'nenhuma', escopo: 'acesso' });
+      const sessaoOperador = await sessoes.criar('operador@pucminas.edu.br');
+      const operador = await jwtService.signAsync({ sub: '1', email: 'operador@pucminas.edu.br', perfil: 'nenhuma', escopo: 'acesso', sid: sessaoOperador.id }, { expiresIn: '15m' });
       const aluno = await jwtService.signAsync({ sub: '2', email: 'aluno@pucminas.edu.br', perfil: 'apadrinhado', escopo: 'acesso' });
       const onboarding = await jwtService.signAsync({ sub: '1', email: 'operador@pucminas.edu.br', escopo: 'onboarding' });
 
@@ -109,8 +114,9 @@ describe('Autenticação por ambiente', () => {
   describe('SEG-006: sessão não renova pelo cadastro', () => {
     it('token de acesso: a sessão devolvida expira junto com o token apresentado', async () => {
       const agora = Math.floor(Date.now() / 1000);
+      const sessaoOriginal = await sessoes.criar('camila@pucminas.edu.br');
       const quase = await jwtService.signAsync(
-        { sub: '1', email: 'camila@pucminas.edu.br', perfil: 'apadrinhado', escopo: 'acesso' },
+        { sub: '1', email: 'camila@pucminas.edu.br', perfil: 'apadrinhado', escopo: 'acesso', sid: sessaoOriginal.id },
         { expiresIn: 120 },
       );
       const identidade = await service.identidadeDoCadastro(`Bearer ${quase}`);
@@ -118,14 +124,15 @@ describe('Autenticação por ambiente', () => {
       const usuarios = new UsuariosService(repositorioEmMemoria<UsuarioEntity>());
       await usuarios.onModuleInit();
       const camila = await usuarios.buscarPorEmail('camila@pucminas.edu.br');
-      const sessao = await service.emitirSessao(camila!, identidade.expiraEm);
+      const sessao = await service.emitirSessao(camila!, identidade.expiraEm, identidade.sessaoId);
       expect(sessao.expiresIn).toBeLessThanOrEqual(120);
       const payload = await jwtService.verifyAsync(sessao.accessToken);
       expect(payload.exp).toBeLessThanOrEqual(agora + 121);
     });
 
     it('token de onboarding (vindo do login Microsoft) abre sessão normal de 1 h', async () => {
-      const onboarding = await jwtService.signAsync({ sub: 'ms', email: 'novo@pucminas.edu.br', escopo: 'onboarding' });
+      const sessaoOriginal = await sessoes.criar('novo@pucminas.edu.br');
+      const onboarding = await jwtService.signAsync({ sub: 'ms', email: 'novo@pucminas.edu.br', escopo: 'onboarding', sid: sessaoOriginal.id }, { expiresIn: '15m' });
       const identidade = await service.identidadeDoCadastro(`Bearer ${onboarding}`);
       expect(identidade.expiraEm).toBeUndefined();
     });

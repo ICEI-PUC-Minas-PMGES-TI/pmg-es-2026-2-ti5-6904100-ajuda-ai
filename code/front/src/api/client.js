@@ -99,6 +99,42 @@ export function clearAlunoSession() {
   }
 }
 
+function sessaoAlunoParaEncerrar() {
+  try { return alunoEmMemoria || JSON.parse(lerStorage(ALUNO_TOKEN_KEY) || 'null'); }
+  catch { return null; }
+}
+
+async function confirmarEncerramento(token) {
+  if (!token) return;
+  try {
+    const resposta = await api.logout(token);
+    if (resposta?.encerrada !== true) throw new Error('O servidor não confirmou o encerramento da sessão.');
+  }
+  catch (erro) {
+    // Token expirado/inválido já não dá acesso. Falha de rede/servidor não
+    // confirma revogação: conservamos a sessão para permitir nova tentativa.
+    if (erro.status !== 401) throw erro;
+  }
+}
+
+export async function encerrarSessaoAluno() {
+  const sessao = sessaoAlunoParaEncerrar();
+  const armazenamento = lerStorage(ALUNO_TOKEN_KEY);
+  const token = sessao?.accessToken || sessao?.onboardingToken;
+  await confirmarEncerramento(token);
+  const atual = sessaoAlunoParaEncerrar();
+  if ((atual?.accessToken || atual?.onboardingToken) === token) {
+    if (lerStorage(ALUNO_TOKEN_KEY) === armazenamento) clearAlunoSession();
+    else { alunoEmMemoria = null; programaAluno = ''; }
+  }
+}
+
+export async function encerrarSessaoCoordenacao() {
+  const token = getStoredToken();
+  await confirmarEncerramento(token);
+  if (getStoredToken() === token) clearSession();
+}
+
 /** Aluno exige seu próprio JWT; consultas não usam identidade livre por e-mail. */
 async function request(path, { method = 'GET', body, token, aluno, anonimo = false, signal, cabecalhos } = {}) {
   const headers = { Accept: 'application/json', ...cabecalhos };
@@ -238,6 +274,12 @@ export async function streamChatMessages(chatId, email, onEvent, signal, onStatu
 }
 
 export const api = {
+  encontroAluno(id) { return request(`/me/encontros/${encodeURIComponent(id)}`, {aluno:getAlunoSession()?.email || '__sem_sessao__'}); },
+  missoesAluno() { return request('/me/missoes', {aluno:getAlunoSession()?.email || '__sem_sessao__'}); },
+  edicaoCandidatura(programa) { return request(`/cadastro/candidatura?programa=${encodeURIComponent(programa)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' }); },
+  editarCandidatura(programa, versaoBase, respostas) { return request('/cadastro/candidatura', { method: 'PATCH', body: { programa, versaoBase, respostas }, aluno: getAlunoSession()?.email || '__sem_sessao__' }); },
+  aprovarLoteMatching(programa, ids) { return request('/coordenacao/matching/sugestoes/aprovar-lote', { method: 'POST', body: { programa, ids, confirmar: true }, signal: AbortSignal.timeout(120000) }); },
+  logout(token) { return request('/auth/logout', { method: 'POST', token }); },
   regrasXp() { return request('/coordenacao/regras-xp'); },
   regraXp(id) { return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`); },
   criarRegraXp(body) { return request('/coordenacao/regras-xp', { method: 'POST', body }); },
@@ -348,8 +390,8 @@ export const api = {
     return request(`/coordenacao/candidaturas/${id}/revogar`, { method: 'POST', body: { justificativa } });
   },
   /** Conferência acadêmica (F09): itens = [{ id, atende }]. Devolve o detalhe atualizado. */
-  registrarVerificacao(id, itens, observacoes) {
-    return request(`/coordenacao/candidaturas/${id}/verificacao`, { method: 'PUT', body: { itens, observacoes } });
+  registrarVerificacao(id, itens, observacoes, versaoRespostas) {
+    return request(`/coordenacao/candidaturas/${id}/verificacao`, { method: 'PUT', body: { itens, observacoes, versaoRespostas } });
   },
   encerrarVinculo(id, vinculoId) {
     return request(`/coordenacao/candidaturas/${id}/vinculos/${vinculoId}/encerrar`, { method: 'POST' });

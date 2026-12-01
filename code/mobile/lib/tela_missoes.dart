@@ -38,7 +38,14 @@ String _dataCurta(DateTime data) =>
 enum FiltroMissoes { disponiveis, semanais, concluidas }
 
 class MissoesPage extends StatefulWidget {
-  const MissoesPage({super.key, this.api, this.localizacao});
+  const MissoesPage({
+    super.key,
+    this.api,
+    this.localizacao,
+    this.missaoInicialId,
+    this.cicloNotificacao,
+  });
+  final String? missaoInicialId, cicloNotificacao;
 
   final MissoesApi? api;
 
@@ -63,6 +70,7 @@ class _MissoesPageState extends State<MissoesPage> with WidgetsBindingObserver {
   int _paginaDestaque = _paginaInicial;
   List<Missao> _missoesDestaque = const [];
   AppDestination? _aba;
+  bool _notificacaoAberta = false;
 
   @override
   void initState() {
@@ -114,13 +122,38 @@ class _MissoesPageState extends State<MissoesPage> with WidgetsBindingObserver {
     });
     try {
       final dados = await _api.listar(token);
-      if (!mounted) return;
+      if (!mounted || token != SessaoUsuario.atual.accessToken) return;
+      if (widget.cicloNotificacao != null &&
+          widget.cicloNotificacao != dados.ciclo) {
+        throw const ApiException(
+          'A missão pertence a outro programa. Consulte o histórico do programa original.',
+        );
+      }
       setState(() {
         _missoesDestaque = _destaques(dados);
         _dados = dados;
         if (_missoesDestaque.length < 2) _paginaDestaque = _paginaInicial;
         _carregando = false;
       });
+      if (!_notificacaoAberta && widget.missaoInicialId != null) {
+        _notificacaoAberta = true;
+        final encontradas = dados.missoes.where(
+          (m) => m.id == widget.missaoInicialId,
+        );
+        if (encontradas.isEmpty) {
+          setState(
+            () => _erro = const ApiException(
+              'Missão indisponível para sua participação: pode ter encerrado ou mudado de público.',
+            ),
+          );
+        } else {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && token == SessaoUsuario.atual.accessToken) {
+              _abrirDetalhe(encontradas.first);
+            }
+          });
+        }
+      }
     } catch (erro) {
       if (!mounted) return;
       setState(() {

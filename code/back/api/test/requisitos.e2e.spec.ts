@@ -1,9 +1,9 @@
+import { assinarSessaoTeste } from './helpers/assinar-sessao-teste.js';
 import { moduloMatchingMemoria } from './helpers/modulo-matching-memoria.js';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
-import { JwtService } from '@nestjs/jwt';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { CadastroModule } from '../src/cadastro/cadastro.module.js';
 import { FormularioEntity } from '../src/formularios/entities/formulario.entity.js';
@@ -88,7 +88,7 @@ describe('Período e requisitos de padrinho (e2e)', () => {
 
   const http = () => request(app.getHttpServer());
   const postCadastro = (corpo: { email: string; nome?: string }) => {
-    const token = app.get(JwtService).sign({
+    const token = assinarSessaoTeste(app, {
       sub: corpo.email,
       email: corpo.email,
       nome: corpo.nome ?? 'Aluno',
@@ -172,7 +172,7 @@ describe('Período e requisitos de padrinho (e2e)', () => {
   });
 
   it('B. rota antiga do mobile aplica os mesmos requisitos', async () => {
-    const token = app.get(JwtService).sign({
+    const token = assinarSessaoTeste(app, {
       sub: 'legado@pucminas.edu.br',
       email: 'legado@pucminas.edu.br',
       perfil: 'padrinho',

@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import { INestApplication } from '@nestjs/common';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -69,7 +70,7 @@ describe('formulários da coordenação (e2e)', () => {
       null as never,
     );
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: 'segredo-apenas-testes' })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: 'segredo-apenas-testes', signOptions: { expiresIn: '1h' } })],
       controllers: [CoordenacaoController],
       providers: [
         // Sem `onModuleInit`: nada de seed de demonstração nestes testes.

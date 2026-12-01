@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {useNavigate} from 'react-router-dom';
-import {api, clearAlunoSession, persistAlunoSession, selecionarProgramaAluno} from '../api/client';
+import {api, encerrarSessaoAluno, persistAlunoSession, selecionarProgramaAluno} from '../api/client';
 import {useAuth} from '../auth/AuthContext';
 import {iniciarMicrosoft, concluirMicrosoft} from '../auth/microsoft';
 import {escolherCiclo, resolverAluno} from '../auth/resolverAluno';
@@ -52,7 +52,8 @@ export default function LoginPage() {
   const [chaveDemo, setChaveDemo] = useState(() => { try { return sessionStorage.getItem(CHAVE_DEMO_SESSAO) || ''; } catch { return ''; } });
   const callback = useRef(false);
   async function aceitar(resultado) {
-    logout(); clearAlunoSession();
+    if (!await logout()) throw new Error('Não foi possível encerrar a sessão anterior. Tente novamente.');
+    await encerrarSessaoAluno();
     if (resultado.usuario?.perfil === 'coordenador') { aceitarSessao(resultado); navigate('/coordenacao', {replace: true}); return; }
     persistAlunoSession(resultado);
     if (resultado.onboardingToken) { navigate('/', {replace: true}); return; }

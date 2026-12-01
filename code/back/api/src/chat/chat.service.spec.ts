@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { vi, afterEach } from 'vitest';
@@ -638,6 +639,35 @@ describe('Chat integrado ao domínio de vínculos', () => {
     });
     await vi.advanceTimersByTimeAsync(150);
     expect(encerrou).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('logout encerra o SSE do chat mesmo com RabbitMQ conectado, sem emitir nova revisão', async () => {
+    vi.useFakeTimers();
+    const c = cenario();
+    await c.operacoes.vincular(100, 1, autor);
+    const eventos = new Subject<void>();
+    (c.servicoChat as any).eventos = {
+      observar: () => eventos,
+      conectado: () => true,
+    };
+    let revogada = false;
+    const verificar = vi.fn(async () => {
+      if (revogada) throw new UnauthorizedException('Sessão encerrada');
+    });
+    const stream = await c.servicoChat.observarMensagens(
+      grupo(c).id,
+      email(c, 100),
+      Date.now() + 60000,
+      verificar,
+    );
+    const recebidos: any[] = [];
+    const assinatura = stream.subscribe((evento) => recebidos.push(evento));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(recebidos.map((e) => e.type)).toEqual(['chat.ready']);
+    revogada = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(assinatura.closed).toBe(true);
+    expect(recebidos.map((e) => e.type)).toEqual(['chat.ready', 'chat.access']);
     expect(vi.getTimerCount()).toBe(0);
   });
   it('locks da conversa começam pelo programa, na mesma ordem do matching', async () => {

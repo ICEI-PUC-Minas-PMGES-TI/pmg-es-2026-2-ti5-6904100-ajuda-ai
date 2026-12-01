@@ -642,7 +642,8 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
   Future<void> _abrirCriacao() => _abrirEditor();
 
   Future<void> _abrirEditor([_Publicacao? original]) async {
-    if (!_podePublicar || (original != null && !original.podeAdministrar)) {
+    if (!_podePublicar ||
+        (original != null && (!original.podeEditar || !original.cicloAtual))) {
       return;
     }
     if (original != null) {
@@ -1395,7 +1396,7 @@ class _PublicacaoCardState extends State<_PublicacaoCard> {
                 ),
                 // Sem ações reais (editar/apagar) não há menu: nada de
                 // "Denunciar" ou "Silenciar", que não faziam nada.
-                if (post.podeAdministrar || post.podeExcluir)
+                if (post.podeEditar || post.podeExcluir)
                   PopupMenuButton<String>(
                     tooltip: 'Mais opções',
                     color: Colors.white,
@@ -1413,23 +1414,18 @@ class _PublicacaoCardState extends State<_PublicacaoCard> {
                           break;
                       }
                     },
-                    itemBuilder: (_) => post.podeAdministrar && post.cicloAtual
-                        ? const [
-                            PopupMenuItem(
-                              value: 'editar',
-                              child: Text('Editar publicação'),
-                            ),
-                            PopupMenuItem(
-                              value: 'apagar',
-                              child: Text('Apagar publicação'),
-                            ),
-                          ]
-                        : const [
-                            PopupMenuItem(
-                              value: 'apagar',
-                              child: Text('Apagar publicação'),
-                            ),
-                          ],
+                    itemBuilder: (_) => [
+                      if (post.podeEditar && post.cicloAtual)
+                        const PopupMenuItem(
+                          value: 'editar',
+                          child: Text('Editar publicação'),
+                        ),
+                      if (post.podeExcluir)
+                        const PopupMenuItem(
+                          value: 'apagar',
+                          child: Text('Apagar publicação'),
+                        ),
+                    ],
                   ),
               ],
             ),
@@ -2582,6 +2578,7 @@ class _Publicacao {
     required this.corAvatar,
     this.verificado = false,
     this.podeAdministrar = false,
+    this.podeEditar = false,
     this.podeExcluir = false,
     this.cicloAtual = true,
     this.podeInteragir = false,
@@ -2612,6 +2609,7 @@ class _Publicacao {
   final Color corAvatar;
   final bool verificado;
   final bool podeAdministrar;
+  final bool podeEditar;
   final bool podeExcluir;
 
   /// false = publicação de semestre anterior (só leitura; só remover).
@@ -2645,7 +2643,11 @@ class _Publicacao {
           (json['comentarios'] as num?)?.toInt() ?? comentariosTexto.length,
       corAvatar: AppColors.primary,
       podeAdministrar: json['podeAdministrar'] as bool? ?? false,
-      podeExcluir: json['podeExcluir'] as bool? ?? false,
+      podeEditar:
+          json['podeEditar'] as bool? ??
+          (json['podeAdministrar'] == true && json['cicloAtual'] != false),
+      podeExcluir:
+          json['podeExcluir'] as bool? ?? json['podeAdministrar'] == true,
       cicloAtual: json['cicloAtual'] as bool? ?? true,
       podeInteragir: json['podeInteragir'] == true,
       curtidoPeloUsuario: json['curtidoPeloUsuario'] as bool? ?? false,
@@ -2705,6 +2707,7 @@ class _Publicacao {
     corAvatar: corAvatar,
     verificado: verificado,
     podeAdministrar: podeAdministrar,
+    podeEditar: podeEditar,
     podeExcluir: podeExcluir,
     cicloAtual: cicloAtual,
     podeInteragir: podeInteragir,

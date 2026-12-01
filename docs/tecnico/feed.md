@@ -58,12 +58,27 @@ Comando REST autenticado
   concluídas não publicam. Um ciclo antigo/futuro enviado pelo cliente não concede
   permissão: o feed global usa `ParticipacoesService.programaAtual()`.
 - Coordenação, padrinhos e apadrinhados curtem/descurtem e comentam.
-- Perfil `nenhuma` (ou ausente/desconhecido) mantém leitura autenticada, sem novas
-  interações. Nenhuma regra de matching/candidatura é alterada.
-- Qualquer autor pode excluir seu próprio comentário, mesmo após mudar de perfil;
-  somente a coordenação pode excluir comentários alheios.
-- Edição/exclusão de publicações continua administrativa, exclusiva da coordenação.
-  Poder publicar não concede administração de posts ou comentários alheios.
+- O papel do aluno vem da participação atual, não do perfil no JWT: uma conta
+  real com claim `nenhuma` pode ser participante. Usuários somente do mapa e
+  ex-participantes sem participação atual não acessam o feed.
+- Qualquer participante autorizado pode excluir seu próprio comentário,
+  incluindo o apadrinhado. Essa regra foi confirmada pelo responsável pelo
+  produto em 01/12/2026 e substitui, nesta entrega, a proibição de exclusão
+  própria descrita originalmente na F17 (#39).
+- A coordenação modera todos os comentários; um padrinho ativo também pode
+  excluir comentários dos apadrinhados atualmente vinculados a ele. Um
+  apadrinhado não exclui comentários alheios. Vínculo e acesso são revalidados
+  pelo servidor na transação da remoção; transferir ou encerrar a participação
+  retira as permissões correspondentes sem exigir um novo JWT.
+- Padrinhos ativos editam e excluem suas próprias publicações. Para editar, o
+  servidor verifica autoria e permissão de publicação dentro da transação,
+  depois de travar o ciclo e o post. Não é possível trocar autoria, programa
+  ou data de criação pelo corpo da requisição. Comentários e curtidas são
+  preservados. A coordenação mantém a administração das publicações.
+- Cada post retorna `podeEditar`, independente de `podeAdministrar`. React e
+  Flutter usam essa permissão para mostrar a edição ao autor sem lhe conceder
+  administração. Publicações históricas não oferecem edição. Ganhar permissão
+  para publicar ou editar o próprio post não concede edição de posts alheios.
 - Comunicados oficiais são publicações do próprio feed com categoria `Comunicados`.
   React e Flutter permitem selecionar e filtrar as categorias, inclusive legadas.
 
@@ -76,11 +91,8 @@ não houve migração nem exclusão desses dados nesta alteração.
 A autoria é obtida pelo servidor; posts de padrinhos são identificados como
 `Padrinho do programa`, sem o rótulo da coordenação. Não se cria concessão ou role nova.
 
-**Pendência:** moderação de comentários de apadrinhados vinculados por padrinhos.
-A participação existente depende de ciclo/grupo e o post ainda não identifica esse
-contexto; não é seguro inferir vínculo por nome ou pelo papel do JWT. Quando o
-contrato de vínculos/contexto estiver finalizado, estender `podeExcluirComentario`
-com a consulta autorizada. Até lá, padrinhos só excluem seus próprios comentários.
+A moderação por padrinho usa os vínculos confirmados do ciclo consultados por
+`PermissoesAlunoService`; não é inferida por nome, grupo legado ou perfil do JWT.
 
 O publicador usa `amqplib` e `amqp-connection-manager`, bibliotecas indicadas na
 [documentação RabbitMQ do NestJS](https://docs.nestjs.com/microservices/rabbitmq).
@@ -116,11 +128,11 @@ Todos exigem `Authorization: Bearer <JWT da API>`:
 - `GET /publicacoes/permissoes`: `{ podePublicar, podeAdministrar, podeInteragir }`, calculado pela policy.
 - `GET /publicacoes/events`: `text/event-stream` autenticado.
 - `POST /publicacoes`: cria; exige permissão de publicação.
-- `PATCH /publicacoes/:id`: edita; exige administração da coordenação.
-- `DELETE /publicacoes/:id`: exclui com seus comentários/curtidas; exige administração.
+- `PATCH /publicacoes/:id`: edita; coordenação ou padrinho ativo autor do post.
+- `DELETE /publicacoes/:id`: exclui com seus comentários/curtidas; coordenação ou autor autorizado.
 - `POST /publicacoes/midias`: multipart, campo `arquivo`; exige permissão.
 - `POST /publicacoes/:id/comentarios`: `{ texto }`, até 2000 caracteres.
-- `DELETE /publicacoes/:id/comentarios/:comentarioId`: autor do comentário ou administração.
+- `DELETE /publicacoes/:id/comentarios/:comentarioId`: autor autorizado (inclusive apadrinhado), coordenação ou padrinho atualmente vinculado ao autor.
 - `POST /publicacoes/:id/curtidas`: `{ delta: 1 }` ou `{ delta: -1 }`, idempotente por intenção.
 
 Corpo de criação/edição: `{ texto, categoria, imagens }`. `imagens` contém chaves

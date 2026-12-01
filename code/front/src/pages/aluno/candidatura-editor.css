@@ -1,0 +1,51 @@
+.candidatura-editor {
+  max-width: 900px;
+  display: grid;
+  gap: 20px;
+}
+.candidatura-editor form > fieldset {
+  display: grid;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid #e5e3ed;
+  border-radius: 12px;
+  background: white;
+}
+.candidatura-editor .field-wrap {
+  display: grid;
+  gap: 8px;
+}
+.candidatura-editor input:not([type="checkbox"]),
+.candidatura-editor textarea,
+.candidatura-editor select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #c8c3d6;
+  border-radius: 6px;
+  font: inherit;
+}
+.candidatura-editor input[type="checkbox"] {
+  appearance: auto;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 6px 8px 6px 0;
+  accent-color: #6b4aba;
+  vertical-align: middle;
+}
+.candidatura-editor fieldset fieldset {
+  border: 1px solid #e5e3ed;
+  padding: 12px;
+  border-radius: 8px;
+}
+.candidatura-editor summary {
+  cursor: pointer;
+  padding: 12px 0;
+}
+.candidatura-editor dt {
+  font-weight: 600;
+}
+.candidatura-editor dd {
+  margin: 4px 0 14px;
+  white-space: pre-wrap;
+}

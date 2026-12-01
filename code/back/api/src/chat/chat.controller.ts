@@ -82,7 +82,12 @@ export class ChatController {
   ) {
     const exp = (req.user as typeof req.user & { exp?: number }).exp;
     const expiraEm = exp ? exp * 1000 : Date.now() + 3600_000;
-    return this.chats.observarMensagens(id, req.user.email, expiraEm);
+    return this.chats.observarMensagens(
+      id,
+      req.user.email,
+      expiraEm,
+      req.revalidarSessao,
+    );
   }
 
   @Post(':id/mensagens')

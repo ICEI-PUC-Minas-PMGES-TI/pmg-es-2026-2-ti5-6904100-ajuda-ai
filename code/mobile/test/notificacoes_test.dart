@@ -459,6 +459,7 @@ void main() {
         link: '/candidatura?ciclo=2026%2F2',
       ),
     ]);
+    SessaoUsuario.atual.participacoesApi.programa = '2026/2';
     await abrirPainel(tester);
     await tester.tap(find.byKey(const Key('notificacao-c')));
     await tester.pumpAndSettle();

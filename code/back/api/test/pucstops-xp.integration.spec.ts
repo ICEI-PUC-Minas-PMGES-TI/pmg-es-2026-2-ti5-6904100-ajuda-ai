@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /**
  * PucStops (CRUD da coordenação), geofence e XP contra PostgreSQL/PostGIS
  * REAL. Pulado sem MAPA_TEST_DB_URL; mesmo procedimento de
@@ -265,7 +266,7 @@ describe.skipIf(!URL_TESTE)('PucStops e XP com PostGIS real', () => {
     await importarSnapshot(ds, mapa, { ativar: true });
 
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: SEGREDO })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
       controllers: [
         NiveisController,
         PucStopsController,

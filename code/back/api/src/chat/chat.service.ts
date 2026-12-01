@@ -9,6 +9,7 @@ import {
   NotFoundException,
   Optional,
   ServiceUnavailableException,
+  UnauthorizedException,
   type MessageEvent,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -1179,7 +1180,13 @@ export class ChatService {
     return (causa.driverError?.code ?? causa.code) === '23505';
   }
 
-  async observarMensagens(chatId: number, email: string, expiraEm: number) {
+  async observarMensagens(
+    chatId: number,
+    email: string,
+    expiraEm: number,
+    revalidarSessao?: () => Promise<unknown>,
+  ) {
+    await revalidarSessao?.();
     let limite: ReturnType<typeof setTimeout> | undefined;
     const idsAutorizados = await Promise.race([
       this.comAcesso(
@@ -1232,6 +1239,7 @@ export class ChatService {
               this.acesso(c),
             );
           });
+          await revalidarSessao?.();
           if (terminado || Date.now() >= expiraEm) return;
           if (!acesso.podeEnviar) {
             assinante.next({
@@ -1257,7 +1265,7 @@ export class ChatService {
           }
         } catch (erro) {
           if (!terminado) {
-            if (erro instanceof NotFoundException) {
+            if (erro instanceof NotFoundException || erro instanceof UnauthorizedException) {
               assinante.next({
                 type: 'chat.access',
                 data: { chatId, revogado: true },
@@ -1283,7 +1291,7 @@ export class ChatService {
       void consultar();
       let timer: ReturnType<typeof setTimeout>;
       const agendarConsulta = () => {
-        const intervalo = this.eventos?.conectado() ? 15000 : 2000;
+        const intervalo = !revalidarSessao && this.eventos?.conectado() ? 15000 : 2000;
         timer = setTimeout(() => {
           void consultar();
           agendarConsulta();

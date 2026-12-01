@@ -173,11 +173,14 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
     });
   }
 
-  void _sair() {
-    _consultaProgramas++;
-    _sessao = null;
-    _api = null;
-    encerrarSessao(context, client: widget.client, baseUrl: widget.baseUrl);
+  Future<void> _sair() async {
+    final saiu = await encerrarSessao(
+      context,
+      client: widget.client,
+      baseUrl: _authApi.baseUrl,
+      accessToken: _sessao?.accessToken,
+    );
+    if (saiu) _consultaProgramas++;
   }
 
   Widget _estadoContexto() {

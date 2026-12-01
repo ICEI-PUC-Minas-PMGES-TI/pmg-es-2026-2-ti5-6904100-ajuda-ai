@@ -1,7 +1,11 @@
 import { TypeOrmModule } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
 import { cenarioMatching } from './matching-cenario.js';
-import { conectarRepositorios } from './repositorio-memoria.js';
+import {
+  conectarRepositorios,
+  repositorioEmMemoria,
+} from './repositorio-memoria.js';
+import { SessaoEntity } from '../../src/auth/entities/sessao.entity.js';
 import type { ParticipacaoEntity } from '../../src/participacoes/entities/participacao.entity.js';
 import type { ProgramaEntity } from '../../src/programas/entities/programa.entity.js';
 
@@ -12,7 +16,10 @@ export function moduloMatchingMemoria(repos: Record<string, Repository<any>>) {
       ._registros as ParticipacaoEntity[],
     programas: (repos.ProgramaEntity as any)._registros as ProgramaEntity[],
   });
-  const adicionais = { ...repos };
+  const adicionais = {
+    SessaoEntity: repositorioEmMemoria<SessaoEntity>([]),
+    ...repos,
+  };
   Object.assign(repos, c.repos);
   for (const [nome, repo] of Object.entries(adicionais)) {
     if (!['ParticipacaoEntity', 'ProgramaEntity'].includes(nome))

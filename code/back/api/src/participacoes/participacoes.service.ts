@@ -141,6 +141,17 @@ export class ParticipacoesService {
     return this.participacoes.manager.transaction(async (manager) => {
       const repo = manager.getRepository(ParticipacaoEntity);
       const registro = await this.registroEditavel(manager, id);
+      const versaoRespostas =
+        registro.respostas?._servidor?.versaoRespostas ?? 1;
+      if (
+        (entrada.versaoRespostas != null &&
+          entrada.versaoRespostas !== versaoRespostas) ||
+        (versaoRespostas > 1 && entrada.versaoRespostas == null)
+      ) {
+        throw new ConflictException(
+          'As respostas da candidatura mudaram. Recarregue e confira a versão atual antes de registrar a conferência.',
+        );
+      }
       if (
         registro.papel === 'padrinho' ||
         !['pendente', 'em_analise'].includes(registro.status)
@@ -154,6 +165,7 @@ export class ParticipacoesService {
         entrada,
         coordenador,
       );
+      verificacao.versaoRespostas = versaoRespostas;
       registro.verificacao = acrescentarVerificacao(
         registro.verificacao,
         verificacao,
@@ -176,7 +188,9 @@ export class ParticipacoesService {
       );
     }
     if (existe.etapaAtual === 'encerramento')
-      throw new ConflictException('Ciclo encerrado: novas inscrições não são permitidas.');
+      throw new ConflictException(
+        'Ciclo encerrado: novas inscrições não são permitidas.',
+      );
   }
 
   /**
@@ -439,6 +453,15 @@ export class ParticipacoesService {
         );
       }
       if (resultado === 'aprovado') {
+        const versao = registro.respostas?._servidor?.versaoRespostas ?? 1;
+        if (
+          versao > 1 &&
+          registro.verificacao?.atual?.versaoRespostas !== versao
+        ) {
+          throw new ConflictException(
+            'Registre uma conferência acadêmica sobre as respostas atuais antes de aprovar.',
+          );
+        }
         exigirConferenciaParaAprovar(
           registro.verificacao,
           await this.itensDaConferencia(registro),
@@ -494,17 +517,25 @@ export class ParticipacoesService {
   private async registroEditavel(manager: EntityManager, id: number) {
     const repo = manager.getRepository(ParticipacaoEntity);
     const localizador = await repo.findOne({ where: { id } });
-    if (!localizador) throw new NotFoundException('Participação não encontrada.');
+    if (!localizador)
+      throw new NotFoundException('Participação não encontrada.');
     // Mesma ordem do matching e do encerramento: programa antes da participação.
     const ciclo = await manager.getRepository(ProgramaEntity).findOne({
       where: { codigo: localizador.programa },
       lock: { mode: 'pessimistic_write' },
     });
     if (!ciclo || ciclo.etapaAtual === 'encerramento')
-      throw new ConflictException('Ciclo encerrado ou indisponível: participação somente para consulta.');
-    const registro = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      throw new ConflictException(
+        'Ciclo encerrado ou indisponível: participação somente para consulta.',
+      );
+    const registro = await repo.findOne({
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
     if (!registro || registro.programa !== ciclo.codigo)
-      throw new ConflictException('Participação alterada. Atualize a consulta.');
+      throw new ConflictException(
+        'Participação alterada. Atualize a consulta.',
+      );
     return registro;
   }
 
@@ -926,7 +957,7 @@ export class ParticipacoesService {
   }
 
   /** Mantém só campos conhecidos e limita o tamanho dos textos. */
-  private limparRespostas(respostas: RespostasCadastro): RespostasCadastro {
+  limparRespostas(respostas: RespostasCadastro): RespostasCadastro {
     const texto = (valor: unknown, limite: number) =>
       typeof valor === 'string' && valor.trim()
         ? valor.trim().slice(0, limite)
@@ -974,6 +1005,7 @@ export class ParticipacoesService {
       motivacao: texto(respostas.motivacao, 500),
       experiencias: texto(respostas.experiencias, 300),
       declaraPreRequisitos: booleano(respostas.declaraPreRequisitos),
+      declaraPrimeiroPeriodo: booleano(respostas.declaraPrimeiroPeriodo),
       requisitos: Array.isArray(respostas.requisitos)
         ? respostas.requisitos.slice(0, 20).map((r) => ({
             id: String(r.id).slice(0, 60),

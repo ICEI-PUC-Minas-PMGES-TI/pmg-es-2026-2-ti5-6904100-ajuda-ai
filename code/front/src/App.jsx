@@ -7,6 +7,7 @@ import FeedPage from './pages/FeedPage';
 import AlunoLayout from './pages/aluno/AlunoLayout';
 import ConfiguracoesAlunoPage from './pages/aluno/ConfiguracoesAlunoPage';
 import EditarCandidaturaPage from './pages/aluno/EditarCandidaturaPage';
+import AtividadeNotificadaPage from './pages/aluno/AtividadeNotificadaPage';
 import ConquistasAlunoPage from './pages/aluno/ConquistasAlunoPage';
 import HistoricoPage from './pages/aluno/HistoricoPage';
 import InicioAlunoPage from './pages/aluno/InicioAlunoPage';
@@ -59,6 +60,10 @@ export default function App() {
               <Route path="perfil/editar" element={<PerfilEditarPage />} />
               <Route path="candidatura" element={<StatusCandidaturaPage />} />
               <Route path="candidatura/editar" element={<EditarCandidaturaPage />} />
+              <Route path="encontros/:id" element={<AtividadeNotificadaPage tipo="encontro" />} />
+              <Route path="missoes" element={<AtividadeNotificadaPage tipo="missao" />} />
+              <Route path="missoes/:id" element={<AtividadeNotificadaPage tipo="missao" />} />
+              <Route path="resgates/:id" element={<AtividadeNotificadaPage tipo="resgate" />} />
               <Route path="padrinho" element={<PadrinhoPage />} />
               <Route path="chat" element={<ChatPage />} />
               <Route path="historico" element={<HistoricoPage />} />

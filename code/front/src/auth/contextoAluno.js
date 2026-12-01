@@ -10,6 +10,11 @@ export async function consultarContextoAluno({ api, email, codigo, vigente }) {
   ]);
   if (!vigente()) return null;
   const programa = codigo || escolherCiclo(programas);
+  if (codigo && (!/^\d{4}\/[12]$/.test(codigo) || !programas.some(p => p.codigo === codigo))) {
+    const erro = new Error('O programa solicitado não está disponível para sua conta. Selecione um programa disponível.');
+    erro.programas = programas;
+    throw erro;
+  }
   const situacao =
     programa || programas.length === 0
       ? await api.situacao(email, programa)

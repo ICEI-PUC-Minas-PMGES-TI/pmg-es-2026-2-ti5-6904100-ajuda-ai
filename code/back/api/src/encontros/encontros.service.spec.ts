@@ -327,7 +327,7 @@ describe(EncontrosService.name, () => {
         tipo: 'ENCONTRO_ALTERADO',
         titulo: 'Encontro atualizado',
         mensagem: expect.stringContaining('mudou a descrição'),
-        link: `/encontros/${ENCONTRO}`,
+        link: `/encontros/${ENCONTRO}?ciclo=2026%2F2`,
         chave: expect.stringMatching(
           new RegExp(`^encontro-editado:${ENCONTRO}:`),
         ),

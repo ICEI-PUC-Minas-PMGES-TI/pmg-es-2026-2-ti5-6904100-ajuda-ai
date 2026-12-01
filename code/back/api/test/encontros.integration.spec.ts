@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ValidationPipe } from '@nestjs/common';
@@ -2156,7 +2157,7 @@ describe.skipIf(!URL_TESTE)('Encontros com banco real', () => {
 
   it('respeita o contrato HTTP e reenvia a presença gravada após a janela', async () => {
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: 'segredo-teste-encontros' })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: 'segredo-teste-encontros' })],
       controllers: [EncontrosController],
       providers: [
         { provide: DataSource, useValue: ds },

@@ -4,6 +4,7 @@ import {
   Headers,
   HttpException,
   HttpStatus,
+  HttpCode,
   Ip,
   Post,
 } from '@nestjs/common';
@@ -19,6 +20,13 @@ export class AuthController {
   private readonly limiteDemo = new LimiteTentativas(10, 5 * 60_000);
 
   constructor(private readonly authService: AuthService) {}
+
+  /** Valida a assinatura, mas aceita repetir o encerramento da mesma sessão. */
+  @Post('logout')
+  @HttpCode(200)
+  logout(@Headers('authorization') autorizacao?: string) {
+    return this.authService.encerrarSessao(autorizacao);
+  }
 
   @Post('login')
   login(@Body() corpo: LoginDto, @Ip() ip: string) {

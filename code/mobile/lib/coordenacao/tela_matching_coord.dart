@@ -59,6 +59,8 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
   bool _carregando = true;
   bool _alterando = false;
   int _sequencia = 0;
+  final Set<int> _selecionadas = {};
+  List<Map<String, dynamic>> _resultadoLote = [];
 
   @override
   void initState() {
@@ -74,6 +76,8 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
       _execucoes = const [];
       _sugestoes = const [];
       _status = 'pendente';
+      _selecionadas.clear();
+      _resultadoLote = [];
       _alterando = false;
       _carregar();
     }
@@ -99,6 +103,11 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
         _visao = _mapa(resultados[0]);
         _execucoes = _mapas(resultados[1]);
         _sugestoes = _mapas(resultados[2]);
+        _selecionadas.removeWhere(
+          (id) => !_sugestoes.any(
+            (s) => s['id'] == id && s['status'] == 'pendente',
+          ),
+        );
         _carregando = false;
       });
     } catch (erro) {
@@ -116,6 +125,62 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
     if (_status == status) return;
     setState(() => _status = status);
     await _carregar();
+  }
+
+  Future<void> _aprovarLote() async {
+    if (_alterando || _selecionadas.isEmpty) return;
+    final programa = widget.programa;
+    final api = widget.api;
+    final ids = _selecionadas.toList();
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Aprovar sugestões selecionadas?'),
+        content: Text(
+          'Programa $programa: ${ids.length} sugestões. Cada par será revalidado; os motivos de recusa serão apresentados individualmente.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirmar aprovações'),
+          ),
+        ],
+      ),
+    );
+    if (confirmado != true ||
+        !mounted ||
+        programa != widget.programa ||
+        api != widget.api) {
+      return;
+    }
+    setState(() {
+      _alterando = true;
+      _erro = null;
+    });
+    try {
+      final resultado = await api.aprovarLoteMatching(programa, ids);
+      if (!mounted || programa != widget.programa || api != widget.api) return;
+      setState(() {
+        _resultadoLote = _mapas(resultado['resultados']);
+        _selecionadas.clear();
+      });
+      await _carregar();
+    } catch (erro) {
+      if (mounted && programa == widget.programa && api == widget.api) {
+        setState(
+          () => _erro =
+              'Resultado não confirmado. Atualize antes de repetir. ${mensagemDeErro(erro)}',
+        );
+      }
+    } finally {
+      if (mounted && programa == widget.programa && api == widget.api) {
+        setState(() => _alterando = false);
+      }
+    }
   }
 
   Future<void> _configurar() async {
@@ -268,6 +333,58 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_status == 'pendente')
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _alterando || _carregando
+                      ? null
+                      : () => setState(() {
+                          _selecionadas.clear();
+                          _selecionadas.addAll(
+                            _sugestoes
+                                .where((s) => s['status'] == 'pendente')
+                                .take(50)
+                                .map((s) => s['id'] as int),
+                          );
+                        }),
+                  child: const Text('Selecionar até 50'),
+                ),
+                TextButton(
+                  onPressed: _alterando
+                      ? null
+                      : () => setState(_selecionadas.clear),
+                  child: const Text('Limpar seleção'),
+                ),
+                FilledButton(
+                  onPressed: _alterando || _selecionadas.isEmpty
+                      ? null
+                      : _aprovarLote,
+                  child: Text('Aprovar ${_selecionadas.length} selecionadas'),
+                ),
+              ],
+            ),
+          if (_resultadoLote.isNotEmpty)
+            ExpansionTile(
+              title: const Text('Resultado das aprovações'),
+              initiallyExpanded: true,
+              children: [
+                for (final r in _resultadoLote)
+                  ListTile(
+                    title: Text(
+                      'Sugestão ${r['id']}: ${r['situacao'] == 'aprovada'
+                          ? 'aprovada'
+                          : r['situacao'] == 'indeterminado'
+                          ? 'resultado não confirmado'
+                          : 'não aprovada'}',
+                    ),
+                    subtitle: Text(
+                      '${r['motivo'] ?? 'Vínculo ${r['vinculoId']} confirmado.'}',
+                    ),
+                  ),
+              ],
+            ),
           _CabecalhoSugestoes(
             execucao: _execucoes.isEmpty ? null : _execucoes.first,
           ),
@@ -305,9 +422,33 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
             )
           else
             for (final sugestao in _sugestoes)
-              _CardSugestao(
-                sugestao: sugestao,
-                onAbrir: () => _abrirSugestao(sugestao),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (sugestao['status'] == 'pendente')
+                    CheckboxListTile(
+                      title: Text('Selecionar sugestão ${sugestao['id']}'),
+                      value: _selecionadas.contains(sugestao['id']),
+                      onChanged:
+                          _alterando ||
+                              (!_selecionadas.contains(sugestao['id']) &&
+                                  _selecionadas.length >= 50)
+                          ? null
+                          : (v) => setState(() {
+                              if (v == true) {
+                                _selecionadas.add(sugestao['id'] as int);
+                              } else {
+                                _selecionadas.remove(sugestao['id']);
+                              }
+                            }),
+                    ),
+                  _CardSugestao(
+                    sugestao: sugestao,
+                    onAbrir: () {
+                      if (!_alterando) _abrirSugestao(sugestao);
+                    },
+                  ),
+                ],
               ),
         ],
       ),
@@ -801,21 +942,28 @@ class _CardSugestao extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
                 children: [
                   Chip(
                     label: Text('${sugestao['status']}'),
                     visualDensity: VisualDensity.compact,
                   ),
-                  const Spacer(),
-                  const Text(
-                    'Comparar',
-                    style: TextStyle(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Comparar',
+                        style: TextStyle(
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Icon(Icons.chevron_right, color: AppColors.primary),
+                    ],
                   ),
-                  const Icon(Icons.chevron_right, color: AppColors.primary),
                 ],
               ),
             ],

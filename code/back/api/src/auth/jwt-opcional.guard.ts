@@ -3,9 +3,10 @@ import type { AuthenticatedRequest } from './authenticated-request.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 
 /**
- * Como o JwtAuthGuard, mas sem exigir token: se vier `Authorization`, ele é
- * validado e `req.user` é preenchido (token inválido → 401); sem token a rota
- * segue no modo antigo, identificada por `x-user-id` (app mobile).
+ * Compatibilidade das rotas antigas: Authorization presente passa pela mesma
+ * validação de assinatura e sessão do JwtAuthGuard. Ausência de header não
+ * estabelece identidade: o cadastro ainda exige identidadeDoCadastro no serviço.
+ * `x-user-id` não autentica uma conta nem substitui uma sessão revogada.
  */
 @Injectable()
 export class JwtOpcionalGuard implements CanActivate {

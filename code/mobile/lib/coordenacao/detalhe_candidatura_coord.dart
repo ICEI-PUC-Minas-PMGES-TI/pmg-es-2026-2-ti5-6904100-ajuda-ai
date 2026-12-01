@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/preferencia_genero.dart';
+import '../widgets/historico_respostas.dart';
 
 import '../services/coordenacao_api.dart';
 import '../theme/colors.dart';
@@ -468,6 +469,7 @@ class _DetalheCandidaturaState extends State<_DetalheCandidatura> {
                 ],
               ],
               if (aba == 'registros') ...[
+                HistoricoRespostas(respostas: _respostas),
                 const TituloPainelCoord(
                   titulo: 'Notas e histórico',
                   descricao: 'Registros de participação e anotações internas da coordenação.',

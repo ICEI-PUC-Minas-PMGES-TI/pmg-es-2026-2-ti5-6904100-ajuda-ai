@@ -875,6 +875,10 @@ function MatchingPorPrograma({ programa }) {
   const [acompanhamento, setAcompanhamento] = useState(null);
   const [confirmarExecucao, setConfirmarExecucao] = useState(false);
   const [detalheId, setDetalheId] = useState(null);
+  const [selecionadas, setSelecionadas] = useState([]);
+  const [confirmarLote, setConfirmarLote] = useState(false);
+  const [aprovandoLote, setAprovandoLote] = useState(false);
+  const [resultadoLote, setResultadoLote] = useState(null);
   const ativo = useRef(true);
   const sequencia = useRef(0);
   const retomada = useRef(null);
@@ -897,6 +901,7 @@ function MatchingPorPrograma({ programa }) {
       setVisao(v);
       setExecucoes(e);
       setSugestoes(s);
+      setSelecionadas(atual => atual.filter(id => s.some(item => item.id === id && item.status === 'pendente')));
       return e;
     } catch (e) {
       if (!vigente()) return;
@@ -914,6 +919,20 @@ function MatchingPorPrograma({ programa }) {
       sequencia.current++;
     };
   }, [carregar]);
+
+  async function aprovarLote() {
+    if (aprovandoLote || !selecionadas.length) return;
+    const token = getStoredToken();
+    setAprovandoLote(true); setConfirmarLote(false); setErro('');
+    try {
+      const dados = await api.aprovarLoteMatching(programa, [...selecionadas]);
+      if (!ativo.current || getStoredToken() !== token) return;
+      setResultadoLote(dados); setSelecionadas([]);
+      await carregar();
+    } catch (e) {
+      if (ativo.current && getStoredToken() === token) setErro(`Resultado do lote não confirmado. Atualize as sugestões antes de repetir. ${e.message}`);
+    } finally { if (ativo.current) setAprovandoLote(false); }
+  }
 
   async function executar() {
     const operacaoId = intencaoOperacao.current ?? crypto.randomUUID();
@@ -1091,8 +1110,16 @@ function MatchingPorPrograma({ programa }) {
                   </div>
                 )}
                 <div className="matching-list">
+                  {status === 'pendente' && <div className="matching-help">
+                    <button type="button" className="mini-btn" disabled={aprovandoLote || carregando} onClick={() => setSelecionadas(sugestoes.filter(s => s.status === 'pendente').slice(0, 50).map(s => s.id))}>Selecionar até 50 pendentes</button>
+                    <button type="button" className="mini-btn" disabled={aprovandoLote} onClick={() => setSelecionadas([])}>Limpar seleção</button>
+                    <button type="button" className="primary-button inline" disabled={!selecionadas.length || aprovandoLote || carregando} onClick={() => setConfirmarLote(true)}>{aprovandoLote ? 'Aprovando…' : `Aprovar selecionadas (${selecionadas.length})`}</button>
+                  </div>}
+                  {resultadoLote && <section role="status" aria-label="Resultado da aprovação em lote"><h3>Resultado do lote — {resultadoLote.programa}</h3>
+                    <ul>{resultadoLote.resultados.map(r => <li key={r.id}>Sugestão {r.id}: {r.situacao === 'aprovada' ? 'Aprovada' : r.situacao === 'indeterminado' ? 'Resultado não confirmado' : 'Não aprovada'}{r.motivo && ` — ${r.motivo}`}</li>)}</ul></section>}
                   {sugestoes.map((sugestao) => (
                     <article key={sugestao.id} className={`matching-row ${sugestao.status}`}>
+                      {sugestao.status === 'pendente' && <input type="checkbox" aria-label={`Selecionar sugestão ${sugestao.id}`} checked={selecionadas.includes(sugestao.id)} disabled={aprovandoLote || (!selecionadas.includes(sugestao.id) && selecionadas.length >= 50)} onChange={e => setSelecionadas(atual => e.target.checked ? [...atual, sugestao.id] : atual.filter(id => id !== sugestao.id))} />}
                       <div className="matching-pair">
                         <div><small>Padrinho</small><strong>{nomePessoa(sugestao.padrinho)}</strong><span>{sugestao.padrinho?.curso || 'Curso não informado'}</span></div>
                         <Icon name="link" size={20} />
@@ -1118,6 +1145,7 @@ function MatchingPorPrograma({ programa }) {
         </>
       )}
 
+      {confirmarLote && <Modal titulo="Confirmar aprovação em lote?" descricao={`Programa ${programa}. Serão processadas ${selecionadas.length} sugestões selecionadas. Cada par será revalidado; uma recusa não aprova nem reprova as candidaturas.`} onFechar={() => setConfirmarLote(false)} acoes={<><button type="button" className="ghost-button" onClick={() => setConfirmarLote(false)}>Cancelar</button><button type="button" className="primary-button inline" onClick={aprovarLote}>Confirmar {selecionadas.length} aprovações</button></>}><p>Você verá o resultado individual de cada sugestão. Repetir uma aprovação já concluída não cria outro vínculo.</p></Modal>}
       {confirmarExecucao && (
         <Modal
           titulo="Gerar nova rodada de sugestões?"

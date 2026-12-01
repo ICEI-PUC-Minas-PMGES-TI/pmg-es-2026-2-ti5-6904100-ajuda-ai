@@ -45,7 +45,7 @@ const SEM_PROGRAMA = ['/coordenacao/regras-xp', '/coordenacao/feed', '/coordenac
 const SEM_SELETOR = ['/coordenacao/regras-xp', '/coordenacao/feed', '/coordenacao/comunicados', '/coordenacao/configuracoes', '/coordenacao/pucstops', '/coordenacao/mapa', '/coordenacao/lojinha', '/coordenacao/resgates', '/coordenacao/xp', '/coordenacao/missoes', '/coordenacao/conquistas', '/coordenacao/eventos', '/coordenacao/restaurantes'];
 
 export default function CoordLayout() {
-  const { autenticado, ehCoordenador, usuario, logout } = useAuth();
+  const { autenticado, ehCoordenador, usuario, logout, saindo, erroLogout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const rota = location.pathname.replace(/\/+$/, '');
@@ -148,9 +148,8 @@ export default function CoordLayout() {
     return `${path}${sep}programa=${encodeURIComponent(programa)}`;
   }
 
-  function sair() {
-    logout();
-    navigate('/login', { replace: true });
+  async function sair() {
+    if (await logout()) navigate('/login', { replace: true });
   }
 
   const navLinks = (
@@ -196,7 +195,7 @@ export default function CoordLayout() {
               <span>Coordenação</span>
             </div>
           </div>
-          <button type="button" className="coord-logout" onClick={sair}>
+          <button type="button" className="coord-logout" onClick={sair} disabled={saindo}>
             <Icon name="logout" size={17} />
             Sair
           </button>
@@ -238,7 +237,7 @@ export default function CoordLayout() {
               onClick={(e) => e.stopPropagation()}
             >
               {navLinks}
-              <button type="button" className="coord-logout" onClick={sair}>
+              <button type="button" className="coord-logout" onClick={sair} disabled={saindo}>
                 <Icon name="logout" size={17} />
                 Sair
               </button>
@@ -247,6 +246,7 @@ export default function CoordLayout() {
         )}
 
         <div className="coord-content">
+          {erroLogout && <p role="alert" className="dash-inline-error">{erroLogout}</p>}
           {!SEM_SELETOR.includes(rota) && (
             <div className="coord-cycle-picker">
               <div className="program-select" ref={seletorWrapRef}>

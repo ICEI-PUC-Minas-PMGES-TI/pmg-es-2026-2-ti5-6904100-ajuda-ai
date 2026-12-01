@@ -29,6 +29,7 @@ interface Linha {
   titulo: string;
   mensagem: string;
   link: string | null;
+  chave?: string;
   lida_em: Date | null;
   criado_em: Date;
 }
@@ -39,12 +40,22 @@ interface Executor {
 }
 
 function paraDto(l: Linha): NotificacaoDto {
+  // A chave dos avisos antigos já identificava a missão individual.
+  const missaoLegada =
+    l.tipo === 'MISSAO_NOVA' &&
+    l.link === '/missoes' &&
+    l.chave?.startsWith(CHAVE_MISSAO_NOVA)
+      ? l.chave.slice(CHAVE_MISSAO_NOVA.length)
+      : null;
   return {
     id: l.id,
     tipo: l.tipo,
     titulo: l.titulo,
     mensagem: l.mensagem,
-    link: l.link,
+    link:
+      missaoLegada && ID_NOTIFICACAO.test(missaoLegada)
+        ? `/missoes/${missaoLegada}`
+        : l.link,
     lida: l.lida_em !== null,
     lidaEm: l.lida_em?.toISOString() ?? null,
     criadoEm: l.criado_em.toISOString(),
@@ -70,7 +81,7 @@ export class NotificacoesService {
     // Busca uma a mais para saber se ainda há páginas.
     const [linhas, naoLidas] = await Promise.all([
       this.dataSource.query(
-        `SELECT "id", "tipo", "titulo", "mensagem", "link", "lida_em", "criado_em" FROM ${this.tabela} n ` +
+        `SELECT "id", "tipo", "titulo", "mensagem", "link", "chave", "lida_em", "criado_em" FROM ${this.tabela} n ` +
           `WHERE n."usuario_id" = $1 AND ($3::uuid IS NULL OR (n."criado_em", n."id") < ` +
           `(SELECT a."criado_em", a."id" FROM ${this.tabela} a WHERE a."id" = $3 AND a."usuario_id" = $1)) ` +
           `ORDER BY n."criado_em" DESC, n."id" DESC LIMIT $2`,
@@ -238,7 +249,10 @@ export class NotificacoesService {
         [usuarioId, ciclo, CHAVE_MISSAO_NOVA],
       )) as Array<{ id: string; titulo: string; xp: number }>;
       if (missoes.length > 0) {
-        await this.inserir(usuarioId, missoes.map(notificacaoMissaoNova));
+        await this.inserir(
+          usuarioId,
+          missoes.map((m) => notificacaoMissaoNova({ ...m, ciclo })),
+        );
       }
     } catch (erro) {
       this.logger.warn(

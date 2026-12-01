@@ -14,7 +14,10 @@ export async function conferirTudo(
   const itens = await service.itensDaConferencia(registro);
   return service.registrarVerificacao(
     id,
-    { itens: itens.map((item) => ({ id: item.id, atende: true })) },
+    {
+      itens: itens.map((item) => ({ id: item.id, atende: true })),
+      versaoRespostas: registro.respostas?._servidor?.versaoRespostas ?? 1,
+    },
     por,
   );
 }

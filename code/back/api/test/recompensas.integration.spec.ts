@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /**
  * Cadastro de recompensas da lojinha (F27) contra PostgreSQL REAL.
  * Pulado sem MAPA_TEST_DB_URL; mesmo procedimento de
@@ -279,7 +280,7 @@ describe.skipIf(!URL_TESTE)(
       );
 
       const modulo = await Test.createTestingModule({
-        imports: [JwtModule.register({ secret: SEGREDO })],
+        imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
         controllers: [RecompensasAdminController, LojinhaController],
         providers: [
           RecompensasAdminService,

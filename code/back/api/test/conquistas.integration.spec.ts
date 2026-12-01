@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /// <reference types="vite/client" />
 /**
  * Conquistas (F32) contra PostgreSQL/PostGIS REAL: todas as migrations do
@@ -251,7 +252,7 @@ describe.skipIf(!URL_TESTE)('Conquistas (F32) com banco real', () => {
     }
 
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: SEGREDO })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
       controllers: [
         ConquistasAdminController,
         ConquistasController,

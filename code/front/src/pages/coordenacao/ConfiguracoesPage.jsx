@@ -5,7 +5,7 @@ import Icon from '../../components/Icon';
 /** Conta da coordenação — preferências e dados básicos da sessão. */
 export default function ConfiguracoesPage() {
   const [params] = useSearchParams();
-  const { usuario, logout } = useAuth();
+  const { usuario, logout, saindo, erroLogout } = useAuth();
 
   // Link antigo do dashboard: /configuracoes?secao=comunicados
   if (params.get('secao') === 'comunicados') {
@@ -46,10 +46,11 @@ export default function ConfiguracoesPage() {
             Sessão da coordenação neste navegador. Em produção, o acesso usa a conta institucional @pucminas.edu.br.
           </p>
           <div className="settings-actions">
-            <button type="button" className="outline-button" onClick={logout}>
+            <button type="button" className="outline-button" onClick={logout} disabled={saindo}>
               <Icon name="logout" size={17} /> Sair da coordenação
             </button>
           </div>
+          {erroLogout && <p role="alert">{erroLogout}</p>}
         </section>
 
         <section className="dash-card" aria-labelledby="atalhos-titulo">

@@ -27,6 +27,7 @@ class ConviteEncontro {
 class Encontro {
   Encontro.fromJson(Map<String, dynamic> json)
     : id = json['id'] as String,
+      programa = json['programa'] as String? ?? '',
       organizador = json['organizador']['nome'] as String,
       organizadorPresente = json['organizador']['presenteEm'] != null,
       localId = json['local']['pucstopId'] as String,
@@ -54,6 +55,7 @@ class Encontro {
           .toList(growable: false);
 
   final String id;
+  final String programa;
   final String organizador;
   final bool organizadorPresente;
   final String localId;

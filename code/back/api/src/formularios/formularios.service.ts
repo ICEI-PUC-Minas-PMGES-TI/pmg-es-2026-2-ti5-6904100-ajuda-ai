@@ -210,6 +210,12 @@ export class FormulariosService {
     };
   }
 
+  validarRespostasDaVersao(perguntas: unknown[], extras: unknown): void {
+    const versao = perguntas as PerguntaFormulario[];
+    this.exigirPerguntasSuportadas(versao);
+    this.conferirRespostas(versao, this.normalizarExtras(extras));
+  }
+
   private normalizarExtras(extras: unknown): Record<string, unknown> {
     if (extras == null) return {};
     if (typeof extras !== 'object' || Array.isArray(extras))

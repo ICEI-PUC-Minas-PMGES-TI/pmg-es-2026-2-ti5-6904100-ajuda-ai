@@ -40,6 +40,7 @@ class CoordenacaoApi {
     Map<String, String?> query = const {},
     Object? corpo,
     required String erro,
+    Duration timeout = const Duration(seconds: 10),
   }) async {
     final uri = _uri(caminho, query);
     final headers = {
@@ -56,6 +57,7 @@ class CoordenacaoApi {
         _ => _client.get(uri, headers: headers),
       },
       erroPadrao: erro,
+      timeout: timeout,
     );
     return decodificarJson(resposta);
   }
@@ -125,11 +127,16 @@ class CoordenacaoApi {
     int id, {
     required List<Map<String, dynamic>> itens,
     required String observacoes,
+    int? versaoRespostas,
   }) async => _mapa(
     await _enviar(
       'PUT',
       '/coordenacao/candidaturas/$id/verificacao',
-      corpo: {'itens': itens, 'observacoes': observacoes},
+      corpo: {
+        'itens': itens,
+        'observacoes': observacoes,
+        'versaoRespostas': ?versaoRespostas,
+      },
       erro: 'Não foi possível registrar a conferência acadêmica.',
     ),
   );
@@ -457,6 +464,19 @@ class CoordenacaoApi {
       'GET',
       '/coordenacao/matching/sugestao/$id',
       erro: 'Falha ao carregar a comparação',
+    ),
+  );
+
+  Future<Map<String, dynamic>> aprovarLoteMatching(
+    String programa,
+    List<int> ids,
+  ) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/matching/sugestoes/aprovar-lote',
+      corpo: {'programa': programa, 'ids': ids, 'confirmar': true},
+      timeout: const Duration(seconds: 120),
+      erro: 'Resultado do lote não confirmado. Atualize as sugestões antes de repetir.',
     ),
   );
 

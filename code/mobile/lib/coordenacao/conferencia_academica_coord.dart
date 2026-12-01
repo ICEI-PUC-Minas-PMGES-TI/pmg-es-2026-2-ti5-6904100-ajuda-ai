@@ -98,6 +98,7 @@ class _ConferenciaAcademicaCoordState extends State<ConferenciaAcademicaCoord>
             {'id': i['id'], 'atende': _marcacoes['${i['id']}']},
         ],
         observacoes: _observacoes.text.trim(),
+        versaoRespostas: widget.conferencia['versaoRespostas'] as int? ?? 1,
       );
       if (!mounted) return;
       _observacoes.clear();

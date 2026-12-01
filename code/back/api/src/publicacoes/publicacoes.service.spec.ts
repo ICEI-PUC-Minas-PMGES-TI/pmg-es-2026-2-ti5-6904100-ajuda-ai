@@ -42,6 +42,7 @@ describe('PublicacoesService', () => {
       descricaoAutor: 'Padrinho do programa',
       categoria: 'Campus',
       isOwn: true,
+      podeEditar: true,
       podeAdministrar: false,
       podeInteragir: true,
     });
@@ -49,13 +50,89 @@ describe('PublicacoesService', () => {
     expect((await service.obter(post.id, coordenador)).podeAdministrar).toBe(
       true,
     );
-    await expect(
-      service.atualizar(post.id, { texto: 'X' }, padrinho),
-    ).rejects.toThrow(ForbiddenException);
-    // O autor exclui o próprio post (DP-21), mas não edita.
+    const editado = await service.atualizar(
+      post.id,
+      { texto: 'Dica revisada' },
+      padrinho,
+    );
+    expect(editado.texto).toBe('Dica revisada');
+    expect(editado.podeAdministrar).toBe(false);
+    expect(tabelas.FeedOutboxEntity.at(-1).evento.tipo).toBe(
+      'feed.post.updated',
+    );
+    // Editar o próprio post não concede administração do feed.
     expect(post.podeExcluir).toBe(true);
     expect((await service.remover(post.id, padrinho)).removido).toBe(true);
   });
+
+  it('edição preserva autoria, ciclo, data, comentários e curtidas; valida só mídias novas', async () => {
+    const { service, tabelas, midias, policy, dados } = criarFeedTeste();
+    const original = await service.criar(
+      { texto: 'Original', imagens: ['imagem-existente'] },
+      padrinho,
+    );
+    await service.comentar(original.id, 'Comentário preservado', aluno);
+    await service.curtir(original.id, 1, aluno);
+    const validar = vi.spyOn(midias, 'validar');
+    const exigirPublicacao = vi.spyOn(policy, 'exigirPublicacao');
+    const editado = await service.atualizar(
+      original.id,
+      { categoria: 'Dicas acadêmicas', imagens: ['imagem-existente', 'nova'] },
+      padrinho,
+    );
+    expect(exigirPublicacao).toHaveBeenCalledWith(padrinho, dados.manager);
+    expect(validar).toHaveBeenCalledWith(['nova'], padrinho.email);
+    expect(editado).toMatchObject({
+      texto: 'Original',
+      autor: original.autor,
+      criadoEm: original.criadoEm,
+      programa: original.programa,
+      categoria: 'Dicas acadêmicas',
+      comentariosTexto: ['Comentário preservado'],
+      curtidas: 1,
+      podeEditar: true,
+      podeAdministrar: false,
+    });
+    expect(tabelas.PublicacaoEntity[0].ownerId).toBe(padrinho.email);
+  });
+
+  it('padrinho não edita post alheio e apadrinhado não ganha edição por autoria', async () => {
+    const { service, tabelas } = criarFeedTeste();
+    const post = await service.criar({ texto: 'De outra pessoa' }, coordenador);
+    const eventos = tabelas.FeedOutboxEntity.length;
+    expect((await service.obter(post.id, padrinho)).podeEditar).toBe(false);
+    await expect(
+      service.atualizar(post.id, { texto: 'Indevido' }, padrinho),
+    ).rejects.toThrow(ForbiddenException);
+    // Mesmo um registro legado atribuído ao apadrinhado não lhe dá publicação.
+    tabelas.PublicacaoEntity[0].ownerId = aluno.email;
+    expect((await service.obter(post.id, aluno)).podeEditar).toBe(false);
+    await expect(
+      service.atualizar(post.id, { texto: 'Indevido' }, aluno),
+    ).rejects.toThrow(ForbiddenException);
+    expect(tabelas.PublicacaoEntity[0].texto).toBe('De outra pessoa');
+    expect(tabelas.FeedOutboxEntity).toHaveLength(eventos);
+  });
+
+  it.each(['vínculo removido', 'papel alterado', 'programa encerrado'])(
+    'autor perde edição após %s, mesmo com JWT de padrinho',
+    async (caso) => {
+      const { service, tabelas } = criarFeedTeste();
+      const post = await service.criar({ texto: 'Original' }, padrinho);
+      if (caso === 'vínculo removido')
+        tabelas.MatchingVinculoEntity[0].ativo = false;
+      else if (caso === 'papel alterado')
+        tabelas.ParticipacaoEntity[0].papel = 'apadrinhado';
+      else tabelas.ProgramaEntity[0].etapaAtual = 'encerramento';
+      await expect(
+        service.atualizar(post.id, { texto: 'Indevido' }, padrinho),
+      ).rejects.toThrow(ForbiddenException);
+      expect(tabelas.PublicacaoEntity[0].texto).toBe('Original');
+      expect(tabelas.FeedOutboxEntity).toHaveLength(1);
+      if (caso !== 'programa encerrado')
+        expect((await service.obter(post.id, padrinho)).podeEditar).toBe(false);
+    },
+  );
 
   it('padrinho não exclui post de outra pessoa; apadrinhado não exclui nem o da coordenação', async () => {
     const { service } = criarFeedTeste();

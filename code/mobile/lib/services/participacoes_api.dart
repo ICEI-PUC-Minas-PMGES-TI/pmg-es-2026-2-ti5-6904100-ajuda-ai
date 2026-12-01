@@ -6,6 +6,7 @@ import '../models/ciclo_participacao.dart';
 import '../models/formulario.dart';
 import '../models/situacao_participacao.dart';
 import 'api_config.dart';
+import 'auth_api.dart';
 
 /// Resposta de `POST /cadastro`: sessão do aluno + inscrição do ciclo.
 class ResultadoCadastro {
@@ -27,6 +28,9 @@ class ParticipacoesApi {
 
   final http.Client _client;
   final String baseUrl;
+
+  Future<void> encerrarSessao(String token) =>
+      AuthApi(client: _client, baseUrl: baseUrl).logout(token);
 
   /// JWT de acesso emitido pela API.
   String? accessToken;
@@ -93,6 +97,18 @@ class ParticipacoesApi {
   }
 
   Future<Map<String, dynamic>> perfil() => _json('/me');
+
+  Future<Map<String, dynamic>> edicaoCandidatura(String programa) =>
+      _json('/cadastro/candidatura?programa=${Uri.encodeComponent(programa)}');
+  Future<Map<String, dynamic>> editarCandidatura(
+    String programa,
+    int versao,
+    Map<String, dynamic> respostas,
+  ) => _json(
+    '/cadastro/candidatura',
+    method: 'PATCH',
+    dados: {'programa': programa, 'versaoBase': versao, 'respostas': respostas},
+  );
 
   Future<Map<String, dynamic>> salvarPerfil(
     Map<String, dynamic> dados, {
