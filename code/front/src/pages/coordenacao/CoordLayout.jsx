@@ -249,7 +249,6 @@ export default function CoordLayout() {
         <div className="coord-content">
           {!SEM_SELETOR.includes(rota) && (
             <div className="coord-cycle-picker">
-              <span>Programa/ciclo</span>
               <div className="program-select" ref={seletorWrapRef}>
                 <button
                   ref={seletorBtnRef}
