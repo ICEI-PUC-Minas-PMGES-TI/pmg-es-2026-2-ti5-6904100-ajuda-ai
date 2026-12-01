@@ -19,6 +19,9 @@ export const categoriasFeed = [
   "Oportunidades",
 ];
 
+/** Valor do select que abre o campo de categoria nova (não é categoria). */
+const OUTRA_CATEGORIA = "__outra__";
+
 export function filtrarPublicacoes(itens, categoria) {
   return categoria
     ? itens.filter((post) => post.categoria === categoria)
@@ -663,22 +666,52 @@ export function FeedView({
           }
         >
           <form id="feed-editor" className="feed-editor" onSubmit={salvar}>
+            {/* Select em vez de <datalist>: com o campo já preenchido, o
+                datalist filtra as sugestões pelo texto e a setinha não
+                mostrava as outras categorias cadastradas. */}
             <label>
               Categoria
-              <input
-                list="feed-categorias"
-                maxLength={80}
-                value={editor.categoria}
-                onChange={(e) =>
-                  setEditor({ ...editor, categoria: e.target.value })
+              <select
+                value={
+                  editor.outraCategoria || !categorias.includes(editor.categoria)
+                    ? OUTRA_CATEGORIA
+                    : editor.categoria
                 }
-              />
-              <datalist id="feed-categorias">
+                onChange={(e) =>
+                  setEditor(
+                    e.target.value === OUTRA_CATEGORIA
+                      ? { ...editor, categoria: "", outraCategoria: true }
+                      : {
+                          ...editor,
+                          categoria: e.target.value,
+                          outraCategoria: false,
+                        },
+                  )
+                }
+              >
                 {categorias.map((valor) => (
-                  <option key={valor} value={valor} />
+                  <option key={valor} value={valor}>
+                    {valor}
+                  </option>
                 ))}
-              </datalist>
+                <option value={OUTRA_CATEGORIA}>Outra categoria…</option>
+              </select>
             </label>
+            {(editor.outraCategoria ||
+              !categorias.includes(editor.categoria)) && (
+              <label>
+                Nova categoria
+                <input
+                  maxLength={80}
+                  placeholder="Ex.: Eventos"
+                  autoFocus
+                  value={editor.categoria}
+                  onChange={(e) =>
+                    setEditor({ ...editor, categoria: e.target.value })
+                  }
+                />
+              </label>
+            )}
             <label>
               Texto
               <textarea
