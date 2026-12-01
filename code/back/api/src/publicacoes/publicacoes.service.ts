@@ -157,12 +157,18 @@ export class PublicacoesService {
     corpo: DadosPublicacao,
     usuario: AccessTokenPayload,
   ) {
-    this.policy.exigirAdministracao(usuario);
     await this.alterar(
       id,
       'feed.post.updated',
       usuario,
       async (manager, item) => {
+        // Revalida a participação depois de travar o ciclo e o post. O JWT e
+        // as permissões exibidas pelo cliente podem estar desatualizados.
+        await this.policy.exigirPublicacao(usuario, manager);
+        if (!this.policy.podeEditarPublicacao(usuario, item.ownerId, true))
+          throw new ForbiddenException(
+            'Você só pode editar suas próprias publicações.',
+          );
         const valores = this.validar({
           texto: corpo.texto ?? item.texto,
           categoria: corpo.categoria ?? item.categoria,
@@ -564,7 +570,11 @@ export class PublicacoesService {
     item: PublicacaoEntity,
     usuario: AccessTokenPayload,
     autores: Map<string, AutorComentarioDto>,
-    permissoes: { podeInteragir: boolean; apadrinhados: Set<string> },
+    permissoes: {
+      podeInteragir: boolean;
+      podePublicar: boolean;
+      apadrinhados: Set<string>;
+    },
   ) {
     const curtidas = item.curtidas ?? [];
     const comentarios = [...(item.comentarios ?? [])].sort(
@@ -636,6 +646,13 @@ export class PublicacoesService {
       comentariosDetalhes: detalhes,
       isOwn: item.ownerId === usuario.email,
       podeExcluir: this.policy.podeExcluirPublicacao(usuario, item.ownerId),
+      podeEditar:
+        this.ehDoCicloAtual(item) &&
+        this.policy.podeEditarPublicacao(
+          usuario,
+          item.ownerId,
+          permissoes.podePublicar,
+        ),
       podeAdministrar: this.policy.podeAdministrar(usuario),
       // Semestre anterior (visto pela coordenação): só leitura.
       cicloAtual: this.ehDoCicloAtual(item),

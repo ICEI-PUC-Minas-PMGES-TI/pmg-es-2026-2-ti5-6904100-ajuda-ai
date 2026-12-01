@@ -40,6 +40,7 @@ export class FeedPolicy {
     const c = await this.permissoes.contexto(usuario, manager);
     return {
       podeInteragir: c.permissoes.podeInteragir,
+      podePublicar: c.permissoes.podePublicar,
       apadrinhados: c.apadrinhados,
     };
   }
@@ -60,9 +61,21 @@ export class FeedPolicy {
     return (await this.permissoes.doUsuario(usuario)).podeInteragir;
   }
 
-  /** Coordenação ou o próprio autor; editar continua só da coordenação. */
+  /** Coordenação ou o próprio autor, com as demais verificações do serviço. */
   podeExcluirPublicacao(usuario: AccessTokenPayload, ownerId: string): boolean {
     return this.podeAdministrar(usuario) || usuario.email === ownerId;
+  }
+
+  /** Edição própria não concede administração de publicações alheias. */
+  podeEditarPublicacao(
+    usuario: AccessTokenPayload,
+    ownerId: string,
+    podePublicar: boolean,
+  ): boolean {
+    return (
+      this.podeAdministrar(usuario) ||
+      (podePublicar && usuario.email === ownerId)
+    );
   }
 
   /** Apadrinhados do padrinho, carregados uma vez por requisição. */

@@ -291,6 +291,38 @@ for (const [perfil, podePublicar, podeAdministrar, podeInteragir] of [
   });
 }
 
+for (const [caso, permissoes, podeEditar] of [
+  ['padrinho autor', { podeAdministrar: false, podeEditar: true, podeExcluir: true }, true],
+  ['post alheio', { podeAdministrar: false, podeEditar: false, podeExcluir: false }, false],
+  ['autor sem vínculo ativo', { isOwn: true, podeAdministrar: false, podeEditar: false, podeExcluir: true }, false],
+  ['permissão de edição explicitamente retirada', { podeAdministrar: true, podeEditar: false }, false],
+  ['post histórico', { podeAdministrar: true, podeEditar: true, cicloAtual: false }, false],
+]) {
+  test(`React oferece edição conforme a permissão do post: ${caso}`, () => {
+    const html = renderToStaticMarkup(createElement(FeedView, {
+      podePublicar: true,
+      itens: [{ ...postBase, ...permissoes }],
+    }));
+    assert.equal(html.includes('>Editar</button>'), podeEditar);
+  });
+}
+
+test('edição web identifica o salvamento e conserva as referências das imagens', () => {
+  const html = renderToStaticMarkup(createElement(FeedView, {
+    editor: {
+      id: 1,
+      texto: 'Dica revisada',
+      categoria: 'Campus',
+      imagens: ['publicacoes/autor/imagem.png'],
+      previews: ['https://storage.test/imagem.png'],
+    },
+  }));
+  assert.ok(html.includes('Editar publicação'));
+  assert.ok(html.includes('Salvar alterações'));
+  assert.ok(html.includes('Dica revisada'));
+  assert.ok(html.includes('https://storage.test/imagem.png'));
+});
+
 test("React filtra comunicados, dicas e categorias já existentes sem misturar posts", () => {
   const itens = [
     postBase,

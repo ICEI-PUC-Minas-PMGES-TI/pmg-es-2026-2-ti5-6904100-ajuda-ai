@@ -63,6 +63,51 @@ describe('Feed HTTP e SSE autenticados', () => {
   const auth = (papel = aluno) =>
     `Bearer ${app.get(JwtService).sign(papel, { expiresIn: '1h' })}`;
 
+  it('padrinho ativo edita somente seu post, inclusive com perfil nenhuma no JWT', async () => {
+    const token = auth({ ...padrinho, perfil: 'nenhuma' });
+    const post = await feed.service.criar({ texto: 'Original' }, padrinho);
+    const alheio = await feed.service.criar(
+      { texto: 'Da coordenação' },
+      coordenador,
+    );
+    const editado = await request(app.getHttpServer())
+      .patch(`/publicacoes/${post.id}`)
+      .set('Authorization', token)
+      .send({ texto: 'Revisado', categoria: 'Campus' })
+      .expect(200);
+    expect(editado.body).toMatchObject({
+      texto: 'Revisado',
+      autor: post.autor,
+      programa: post.programa,
+      podeEditar: true,
+      podeAdministrar: false,
+    });
+    await request(app.getHttpServer())
+      .patch(`/publicacoes/${alheio.id}`)
+      .set('Authorization', token)
+      .send({ texto: 'Indevido' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/publicacoes/${post.id}`)
+      .set('Authorization', auth(aluno))
+      .send({ texto: 'Indevido' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/publicacoes/${post.id}`)
+      .set('Authorization', token)
+      .send({ texto: '   ', imagens: [] })
+      .expect(400);
+    await request(app.getHttpServer())
+      .patch(`/publicacoes/${post.id}`)
+      .set('Authorization', token)
+      .send({ texto: 'Forjado', ownerId: coordenador.email })
+      .expect(400);
+    expect(feed.tabelas.PublicacaoEntity[0].texto).toBe('Revisado');
+    expect(
+      feed.tabelas.FeedOutboxEntity.map((v: any) => v.evento.tipo),
+    ).toEqual(['feed.post.created', 'feed.post.created', 'feed.post.updated']);
+  });
+
   it.each([
     [
       'Ana',
@@ -544,6 +589,11 @@ describe('Feed HTTP e SSE autenticados', () => {
     feed.tabelas.MatchingVinculoEntity[0].padrinhoParticipacaoId = 3;
     // O nome legado continua igual deliberadamente.
     await request(app.getHttpServer())
+      .patch(`/publicacoes/${post.id}`)
+      .set('Authorization', token)
+      .send({ texto: 'Não autorizado' })
+      .expect(403);
+    await request(app.getHttpServer())
       .post('/publicacoes')
       .set('Authorization', token)
       .send({ texto: 'Não autorizado' })
@@ -557,6 +607,7 @@ describe('Feed HTTP e SSE autenticados', () => {
       .set('Authorization', token)
       .expect(200);
     expect(consulta.body.comentariosDetalhes[0].podeExcluir).toBe(false);
+    expect(consulta.body.podeEditar).toBe(false);
     expect(consulta.body.autor).toBe(post.autor);
     await request(app.getHttpServer())
       .delete(`/publicacoes/${post.id}/comentarios/${comentario.id}`)

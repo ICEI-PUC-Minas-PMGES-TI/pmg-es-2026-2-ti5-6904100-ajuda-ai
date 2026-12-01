@@ -111,7 +111,7 @@ export class PublicacoesController {
     );
   }
   @Patch(':id')
-  @UseGuards(FeedAdminGuard)
+  @UseGuards(FeedPublishGuard)
   atualizar(
     @Param('id', ParseIntPipe) id: number,
     @Body() corpo: PublicacaoDto,

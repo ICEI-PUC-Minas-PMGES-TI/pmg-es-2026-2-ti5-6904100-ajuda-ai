@@ -482,7 +482,25 @@ export function FeedView({
                 </button>
               )}
               <span>{post.comentarios} comentário(s)</span>
-              {!post.podeAdministrar && post.podeExcluir && (
+              {(post.podeEditar ?? post.podeAdministrar) &&
+                post.cicloAtual !== false && (
+                  <button
+                    className="mini-btn"
+                    disabled={ocupado}
+                    onClick={() =>
+                      setEditor({
+                        id: post.id,
+                        texto: post.texto,
+                        categoria: post.categoria,
+                        imagens: [...post.midias],
+                        previews: [...post.imagens],
+                      })
+                    }
+                  >
+                    Editar
+                  </button>
+                )}
+              {(post.podeExcluir ?? post.podeAdministrar) && (
                 <button
                   className="mini-btn"
                   disabled={ocupado}
@@ -490,34 +508,6 @@ export function FeedView({
                 >
                   Excluir
                 </button>
-              )}
-              {post.podeAdministrar && (
-                <>
-                  {post.cicloAtual !== false && (
-                    <button
-                      className="mini-btn"
-                      disabled={ocupado}
-                      onClick={() =>
-                        setEditor({
-                          id: post.id,
-                          texto: post.texto,
-                          categoria: post.categoria,
-                          imagens: [...post.midias],
-                          previews: [...post.imagens],
-                        })
-                      }
-                    >
-                      Editar
-                    </button>
-                  )}
-                  <button
-                    className="mini-btn"
-                    disabled={ocupado}
-                    onClick={() => setConfirmar(post.id)}
-                  >
-                    Excluir
-                  </button>
-                </>
               )}
             </div>
             <ul className="feed-comments">
@@ -658,7 +648,7 @@ export function FeedView({
                 ocupado || (!editor.texto.trim() && !editor.imagens.length)
               }
             >
-              {ocupado ? "Salvando…" : "Publicar"}
+              {ocupado ? "Salvando…" : editor.id ? "Salvar alterações" : "Publicar"}
             </button>
           }
         >
