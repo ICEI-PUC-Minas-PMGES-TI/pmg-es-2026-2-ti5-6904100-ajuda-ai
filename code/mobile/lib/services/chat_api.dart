@@ -105,6 +105,13 @@ class ChatApi {
     ) as Map,
   );
 
+  /// Pessoas atuais da conversa, com nome, papel e foto (quando houver).
+  Future<List<Map<String, dynamic>>> participantes(int id) async =>
+      ((await _request('/chats/$id/participantes')) as List? ?? [])
+          .whereType<Map>()
+          .map((p) => Map<String, dynamic>.from(p))
+          .toList();
+
   Future<Map<String, dynamic>> renovarImagem(int id, int mensagemId) async =>
       Map<String, dynamic>.from(
         await _request('/chats/$id/mensagens/$mensagemId/imagem') as Map,

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'services/chat_api.dart';
 import 'services/galeria.dart';
 import 'services/api_config.dart';
+import 'tela_info_conversa.dart';
 import 'theme/colors.dart';
 import 'widgets/avatar_usuario.dart';
 import 'widgets/chat_visual.dart';
@@ -161,73 +162,76 @@ class _TelaConversasState extends State<TelaConversas>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFFF7F5FC),
-    appBar: AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
-      elevation: 0,
-      scrolledUnderElevation: 1,
-      title: const Text(
-        'Conversas',
-        style: TextStyle(
-          color: AppColors.ink,
-          fontWeight: FontWeight.w800,
-          fontSize: 22,
+  Widget build(BuildContext context) => TemaConversa(
+    builder: (context, aparencia, p) => Scaffold(
+      backgroundColor: p.tela,
+      appBar: AppBar(
+        backgroundColor: p.superficie,
+        surfaceTintColor: p.superficie,
+        foregroundColor: p.texto,
+        elevation: 0,
+        scrolledUnderElevation: 1,
+        title: Text(
+          'Conversas',
+          style: TextStyle(
+            color: p.texto,
+            fontWeight: FontWeight.w800,
+            fontSize: 22,
+          ),
         ),
-      ),
-      actions: [
-        IconButton(
-          onPressed: () => mostrarPersonalizacaoChat(context),
-          icon: const Icon(Icons.palette_outlined, color: AppColors.primary),
-          tooltip: 'Personalizar conversas',
-        ),
-        IconButton(
-          onPressed: _valida ? _carregar : null,
-          icon: const Icon(Icons.refresh, color: AppColors.primary),
-          tooltip: 'Atualizar conversas',
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: Column(
-        children: [
-          if (_carregando) const LinearProgressIndicator(minHeight: 2),
-          if (_erro != null)
-            _AvisoChat(
-              icone: Icons.error_outline,
-              texto: _erro!,
-              cor: const Color(0xFFB42318),
-            ),
-          if (!_carregando && _conversas.isEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(32, 48, 32, 0),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.forum_outlined,
-                    size: 56,
-                    color: Color(0xFFB9A6E8),
-                  ),
-                  SizedBox(height: 12),
-                  Text(
-                    'Suas conversas aparecem após a confirmação de um vínculo.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppColors.muted, fontSize: 15),
-                  ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-              itemCount: _conversas.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (_, i) =>
-                  _ItemConversa(chat: _conversas[i], onTap: _abrir),
-            ),
+        actions: [
+          IconButton(
+            onPressed: () => mostrarPersonalizacaoChat(context),
+            icon: Icon(Icons.palette_outlined, color: p.destaque),
+            tooltip: 'Personalizar conversas',
+          ),
+          IconButton(
+            onPressed: _valida ? _carregar : null,
+            icon: Icon(Icons.refresh, color: p.destaque),
+            tooltip: 'Atualizar conversas',
           ),
         ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (_carregando) const LinearProgressIndicator(minHeight: 2),
+            if (_erro != null)
+              _AvisoChat(
+                icone: Icons.error_outline,
+                texto: _erro!,
+                cor: const Color(0xFFB42318),
+              ),
+            if (!_carregando && _conversas.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(32, 48, 32, 0),
+                child: Column(
+                  children: [
+                    const Icon(
+                      Icons.forum_outlined,
+                      size: 56,
+                      color: Color(0xFFB9A6E8),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Suas conversas aparecem após a confirmação de um vínculo.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: p.textoSecundario, fontSize: 15),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                itemCount: _conversas.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, i) =>
+                    _ItemConversa(chat: _conversas[i], onTap: _abrir),
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -257,8 +261,9 @@ class _ItemConversa extends StatelessWidget {
         ultima is Map &&
         ultima['remetenteParticipacaoId'] == c['minhaParticipacaoId'];
     final temImagem = ultima is Map && ultima['temImagem'] == true;
+    final p = PaletaChatTema.of(context);
     return Material(
-      color: Colors.white,
+      color: p.superficie,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -271,13 +276,13 @@ class _ItemConversa extends StatelessWidget {
                   ? Container(
                       width: 52,
                       height: 52,
-                      decoration: const BoxDecoration(
-                        color: AppColors.lavender,
+                      decoration: BoxDecoration(
+                        color: p.etiqueta,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.groups_rounded,
-                        color: AppColors.primary,
+                        color: p.destaque,
                         size: 28,
                       ),
                     )
@@ -298,8 +303,8 @@ class _ItemConversa extends StatelessWidget {
                             titulo,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.ink,
+                            style: TextStyle(
+                              color: p.texto,
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
                             ),
@@ -311,8 +316,8 @@ class _ItemConversa extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12,
                               color: naoLidas > 0
-                                  ? AppColors.primary
-                                  : AppColors.muted,
+                                  ? p.destaque
+                                  : p.textoSecundario,
                               fontWeight: naoLidas > 0
                                   ? FontWeight.w700
                                   : FontWeight.w400,
@@ -324,21 +329,21 @@ class _ItemConversa extends StatelessWidget {
                     Row(
                       children: [
                         if (minha)
-                          const Text(
+                          Text(
                             'Você: ',
                             style: TextStyle(
-                              color: AppColors.primary,
+                              color: p.destaque,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                         if (temImagem)
-                          const Padding(
-                            padding: EdgeInsets.only(right: 4),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
                             child: Icon(
                               Icons.photo_outlined,
                               size: 16,
-                              color: AppColors.muted,
+                              color: p.textoSecundario,
                             ),
                           ),
                         Expanded(
@@ -348,8 +353,8 @@ class _ItemConversa extends StatelessWidget {
                                 : 'Nenhuma mensagem no seu período.',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.muted,
+                            style: TextStyle(
+                              color: p.textoSecundario,
                               fontSize: 14,
                             ),
                           ),
@@ -363,14 +368,14 @@ class _ItemConversa extends StatelessWidget {
                             ),
                             constraints: const BoxConstraints(minWidth: 22),
                             decoration: BoxDecoration(
-                              color: AppColors.primary,
+                              color: p.destaque,
                               borderRadius: BorderRadius.circular(11),
                             ),
                             child: Text(
                               '$naoLidas',
                               textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: p.escuro ? p.tela : Colors.white,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -407,13 +412,13 @@ class _Etiqueta extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
     decoration: BoxDecoration(
-      color: AppColors.lavender,
+      color: PaletaChatTema.of(context).etiqueta,
       borderRadius: BorderRadius.circular(8),
     ),
     child: Text(
       texto,
-      style: const TextStyle(
-        color: AppColors.primary,
+      style: TextStyle(
+        color: PaletaChatTema.of(context).destaque,
         fontSize: 11,
         fontWeight: FontWeight.w600,
       ),
@@ -987,100 +992,120 @@ class _TelaConversaChatState extends State<TelaConversaChat>
               )
               .firstOrNull;
     final podeEnviar = _valida && _acesso['podeEnviar'] == true;
-    return ValueListenableBuilder<AparenciaChat>(
-      valueListenable: PreferenciasChat.aparencia,
-      builder: (context, aparencia, _) => Scaffold(
-        backgroundColor: Colors.white,
+    return TemaConversa(
+      builder: (context, aparencia, p) => Scaffold(
+        backgroundColor: p.superficie,
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: p.superficie,
+          surfaceTintColor: p.superficie,
+          foregroundColor: p.texto,
           elevation: 0,
           scrolledUnderElevation: 1,
           titleSpacing: 0,
-          title: Row(
-            children: [
-              grupo
-                  ? Container(
-                      width: 40,
-                      height: 40,
-                      decoration: const BoxDecoration(
-                        color: AppColors.lavender,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.groups_rounded,
-                        color: AppColors.primary,
-                      ),
-                    )
-                  : AvatarUsuario(
-                      iniciais: iniciaisChat(titulo),
-                      fotoUrl: outro?['fotoUrl'] as String?,
-                      tamanho: 40,
-                    ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      titulo,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.ink,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        if (_acesso['podeEnviar'] == true)
-                          Container(
-                            width: 8,
-                            height: 8,
-                            margin: const EdgeInsets.only(right: 5),
-                            decoration: BoxDecoration(
-                              color: _conectado
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFF59E0B),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        Flexible(
-                          child: Text(
-                            _acesso['podeEnviar'] == true
-                                ? (_conectado
-                                      ? 'Atualização conectada'
-                                      : 'Reconectando à conversa…')
-                                : 'Histórico',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.muted,
-                              fontSize: 12,
-                            ),
-                          ),
+          title: InkWell(
+            onTap: _valida ? _abrirInfo : null,
+            borderRadius: BorderRadius.circular(12),
+            child: Row(
+              children: [
+                grupo
+                    ? Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: p.etiqueta,
+                          shape: BoxShape.circle,
                         ),
-                      ],
-                    ),
-                  ],
+                        child: Icon(Icons.groups_rounded, color: p.destaque),
+                      )
+                    : AvatarUsuario(
+                        iniciais: iniciaisChat(titulo),
+                        fotoUrl: outro?['fotoUrl'] as String?,
+                        tamanho: 40,
+                      ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        titulo,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.texto,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          if (_acesso['podeEnviar'] == true)
+                            Container(
+                              width: 8,
+                              height: 8,
+                              margin: const EdgeInsets.only(right: 5),
+                              decoration: BoxDecoration(
+                                color: _conectado
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFF59E0B),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          Flexible(
+                            child: Text(
+                              _acesso['podeEnviar'] == true
+                                  ? (_conectado
+                                        ? 'Atualização conectada'
+                                        : 'Reconectando à conversa…')
+                                  : 'Histórico',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textoSecundario,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             IconButton(
               onPressed: () => mostrarPersonalizacaoChat(context),
-              icon: const Icon(
-                Icons.palette_outlined,
-                color: AppColors.primary,
-              ),
+              icon: Icon(Icons.palette_outlined, color: p.destaque),
               tooltip: 'Personalizar conversa',
             ),
-            IconButton(
-              onPressed: _valida ? () => _carregar() : null,
-              icon: const Icon(Icons.refresh, color: AppColors.primary),
-              tooltip: 'Atualizar conversa',
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: p.destaque),
+              tooltip: 'Mais opções',
+              color: p.superficie,
+              onSelected: (opcao) {
+                if (opcao == 'info') _abrirInfo();
+                if (opcao == 'atualizar') _carregar();
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'info',
+                  enabled: _valida,
+                  child: Text(
+                    grupo ? 'Participantes e mídias' : 'Dados e mídias',
+                    style: TextStyle(color: p.texto),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'atualizar',
+                  enabled: _valida,
+                  child: Text(
+                    'Atualizar conversa',
+                    style: TextStyle(color: p.texto),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1091,6 +1116,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
               Expanded(
                 child: FundoConversa(
                   fundo: aparencia.fundo,
+                  escuro: p.escuro,
                   child: Column(
                     children: [
                       if (_acesso['podeEnviar'] != true)
@@ -1098,7 +1124,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                           icone: Icons.lock_outline,
                           texto:
                               '${_acesso['motivoBloqueio'] ?? 'Conversa disponível somente para consulta.'}',
-                          cor: AppColors.muted,
+                          cor: p.textoSecundario,
                         ),
                       if (_imagemPendente != null && !_enviando)
                         _AvisoChat(
@@ -1137,20 +1163,22 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                                 ),
                               ),
                             if (!_carregando && _mensagens.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 48),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 48),
                                 child: Column(
                                   children: [
-                                    Icon(
+                                    const Icon(
                                       Icons.waving_hand_outlined,
                                       size: 44,
                                       color: Color(0xFFB9A6E8),
                                     ),
-                                    SizedBox(height: 10),
+                                    const SizedBox(height: 10),
                                     Text(
                                       'Nenhuma mensagem no seu período de participação.',
                                       textAlign: TextAlign.center,
-                                      style: TextStyle(color: AppColors.muted),
+                                      style: TextStyle(
+                                        color: p.textoSecundario,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1177,6 +1205,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                                         _mensagens[i]['remetenteParticipacaoId'],
                                 grupo: grupo,
                                 aparencia: aparencia,
+                                paleta: p,
                               ),
                             ],
                           ],
@@ -1200,9 +1229,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                 ),
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  boxShadow: [
+                decoration: BoxDecoration(
+                  color: p.superficie,
+                  boxShadow: const [
                     BoxShadow(
                       color: Color(0x12000000),
                       blurRadius: 8,
@@ -1218,7 +1247,7 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                           ? _escolherImagem
                           : null,
                       icon: const Icon(Icons.add_photo_alternate_outlined),
-                      color: AppColors.primary,
+                      color: p.destaque,
                       tooltip: _imagemPendente != null
                           ? 'Escolher outra imagem'
                           : 'Enviar imagem',
@@ -1231,14 +1260,18 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                         minLines: 1,
                         maxLines: 5,
                         textCapitalization: TextCapitalization.sentences,
-                        style: TextStyle(fontSize: aparencia.tamanho.fonte),
+                        style: TextStyle(
+                          fontSize: aparencia.tamanho.fonte,
+                          color: p.texto,
+                        ),
                         decoration: InputDecoration(
                           hintText: podeEnviar
                               ? 'Digite uma mensagem'
                               : 'Conversa somente para consulta',
                           counterText: '',
+                          hintStyle: TextStyle(color: p.textoSecundario),
                           filled: true,
-                          fillColor: const Color(0xFFF3F0FA),
+                          fillColor: p.campo,
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16,
@@ -1263,7 +1296,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                       style: IconButton.styleFrom(
                         backgroundColor: aparencia.corMinha,
                         foregroundColor: Colors.white,
-                        disabledBackgroundColor: const Color(0xFFE4DEF2),
+                        disabledBackgroundColor: p.escuro
+                            ? const Color(0xFF2E2742)
+                            : const Color(0xFFE4DEF2),
                         minimumSize: const Size(46, 46),
                       ),
                       icon: _enviando
@@ -1290,6 +1325,22 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     );
   }
 
+  void _abrirInfo() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TelaInfoConversa(
+          api: widget.api,
+          chat: {...widget.chat, ..._acesso},
+          mensagensConhecidas: _mensagens,
+          meusIds:
+              (_acesso['minhasParticipacoesIds'] as List? ??
+                      [_acesso['minhaParticipacaoId']])
+                  .cast<Object?>(),
+        ),
+      ),
+    );
+  }
+
   /// A mensagem i começa um dia diferente da anterior.
   bool _novoDia(int i) {
     final data = dataMensagemChat(_mensagens[i]['criadaEm']);
@@ -1305,13 +1356,14 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     required bool emSequencia,
     required bool grupo,
     required AparenciaChat aparencia,
+    required PaletaChat paleta,
   }) {
     final id = (m['id'] as num).toInt();
-    final corFundo = minha ? aparencia.corMinha : Colors.white;
-    final corTexto = minha ? Colors.white : AppColors.ink;
+    final corFundo = minha ? aparencia.corMinha : paleta.bolhaOutro;
+    final corTexto = minha ? Colors.white : paleta.texto;
     final corMeta = minha
         ? Colors.white.withValues(alpha: 0.8)
-        : AppColors.muted;
+        : paleta.textoSecundario;
     const raio = Radius.circular(18);
     const ponta = Radius.circular(5);
     Widget conteudo;
@@ -1477,14 +1529,14 @@ class _SeparadorDia extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.9),
+          color: PaletaChatTema.of(context).superficie.withValues(alpha: 0.9),
           borderRadius: BorderRadius.circular(12),
           boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 3)],
         ),
         child: Text(
           texto,
-          style: const TextStyle(
-            color: AppColors.muted,
+          style: TextStyle(
+            color: PaletaChatTema.of(context).textoSecundario,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
