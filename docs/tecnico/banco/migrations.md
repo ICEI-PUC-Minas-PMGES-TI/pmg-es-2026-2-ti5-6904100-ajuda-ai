@@ -59,6 +59,10 @@ Migrations não publicam GLBs nem importam conteúdo administrativo.
   A unicidade parcial impede duplicar um par ativo; FKs apontam para programa,
   participações, execução e configuração. O rollback recusa dados sem
   `MIGRATION_DOWN_DESCARTAR_DADOS=true`.
+- `ChatMensagensImagem` (`1796200000000`): adiciona a chave privada da imagem às mensagens de chat.
+- `ChatEventosOutbox` (`1796300000000`): outbox de eventos do chat. Mensagens
+  e recibos criam um evento na mesma transação; a API publica depois do commit.
+  O rollback é recusado enquanto houver eventos não publicados.
 - `VerificacaoAcademicaParticipacoes`: `participacoes.verificacao` (jsonb)
   com a conferência acadêmica da F09 (itens conferidos, resultado,
   observações, responsável, data e histórico). Fica fora de `respostas` para
@@ -101,6 +105,10 @@ Migrations não publicam GLBs nem importam conteúdo administrativo.
   aplica só a anterior). Antes dela, a reivindicação responde 503 e a
   animação não aparece (continua pendente no servidor). Validar com PostgreSQL
   antes de produção (`test/celebracoes.integration.spec.ts`).
+- `ChatImagemUploads` (`1797600000000`): cria as reservas de uploads de imagem
+  do chat, usadas para tornar os retries idempotentes e reconciliar uploads
+  órfãos. O timestamp vem depois das migrations atuais da Sprint-6 para evitar
+  colisões na integração.
 
 `ProgramaRecompensasFk` e `EntregaResgatesEAjustesXp` foram criadas como
 `1793700000000` e `1793600000000`, os mesmos timestamps de

@@ -540,7 +540,7 @@ textarea.extra-input { resize: vertical; line-height: 1.45; }
 .quick-links a:hover, .quick-links button:hover { background: #f8f7fd; }
 .quick-links .icon:first-child { color: #3c3a7a; }
 .quick-links .icon:last-child { color: #5c5a8a; }
-.meanwhile-card { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px; padding: 16px 20px; border: 1px solid #ddd5ff; border-radius: 18px; color: inherit; background: #f4f1ff; text-align: left; cursor: pointer; }
+.meanwhile-card { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px; padding: 16px 20px; border: 1px solid #ddd5ff; border-radius: 18px; color: inherit; background: #f4f1ff; text-align: left; text-decoration: none; cursor: pointer; }
 .meanwhile-card:hover { background: #eee9ff; }
 .meanwhile-icon { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 50%; color: var(--purple); background: #e4dcff; }
 .meanwhile-card small { display: block; color: var(--purple); font-size: .72rem; font-weight: 800; letter-spacing: .8px; }

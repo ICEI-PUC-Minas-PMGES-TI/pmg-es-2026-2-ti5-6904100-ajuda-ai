@@ -1,4 +1,29 @@
 const ordem = { enviada: 0, entregue: 1, lida: 2 };
+
+export function novoIdClienteChat(cripto = globalThis.crypto) {
+  if (typeof cripto?.randomUUID === "function") return cripto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof cripto?.getRandomValues === "function") {
+    cripto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++)
+      bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function mesmosBytesImagemChat(anteriores, atuais) {
+  return (
+    anteriores?.length === atuais.length &&
+    atuais.every((byte, indice) => byte === anteriores[indice])
+  );
+}
+
 export function mesclarMensagens(atuais, novas) {
   const porId = new Map(atuais.map((m) => [m.id, m]));
   for (const nova of novas) {
@@ -70,7 +95,15 @@ export function alvoConversa(conversas, { vinculo, grupo, pessoa } = {}) {
 }
 
 /** O cursor pertence às páginas consultadas; respostas de envio não o avançam. */
-export async function buscarPaginasChat({ mensagens, cursor, anteriores = false, buscar, aplicar, avancarCursor, ativo }) {
+export async function buscarPaginasChat({
+  mensagens,
+  cursor,
+  anteriores = false,
+  buscar,
+  aplicar,
+  avancarCursor,
+  ativo,
+}) {
   const inicial = cursor === undefined;
   const antesDe = anteriores ? mensagens[0]?.id : undefined;
   let depoisDe = anteriores ? undefined : cursor;

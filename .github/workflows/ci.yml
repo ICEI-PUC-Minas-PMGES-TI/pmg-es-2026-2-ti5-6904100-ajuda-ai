@@ -71,8 +71,7 @@ jobs:
         run: docker build --build-arg APP_VERSION=${{ github.sha }} -t ajudaai-api:ci .
 
   api-integracao:
-    # Testes contra PostgreSQL real (PostGIS, mesma imagem do docker-compose).
-    # Cada teste cria e apaga o próprio banco temporário.
+    # PostgreSQL e RabbitMQ reais; testes isolam bancos ou schemas temporários.
     needs: mudancas
     if: needs.mudancas.outputs.api == 'true'
     runs-on: ubuntu-latest
@@ -88,8 +87,20 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U ajudaai -d ajudaai"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4-management
+        env:
+          RABBITMQ_DEFAULT_USER: ajudaai
+          RABBITMQ_DEFAULT_PASS: ajudaai-ci
+        ports: ['5672:5672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     env:
       MAPA_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
+      MATCHING_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
+      MATCHING_TEST_DB_ISOLATED: 'true'
+      CHAT_TEST_RABBITMQ_URL: amqp://ajudaai:ajudaai-ci@localhost:5672
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -100,11 +111,18 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Resgates e XP (F26/F29) e contagem do painel (F10)
         run: npx vitest run test/resgates-xp.integration.spec.ts
+      - name: Vínculos, grupos, mensagens e SSE entre instâncias
+        run: >-
+          npx vitest run test/matching.integration.spec.ts
+          test/matching-migracoes.integration.spec.ts
+          test/matching-http.integration.spec.ts
+          test/chat-rabbit.integration.spec.ts --maxWorkers=2
 
   web:
     needs: mudancas
     if: needs.mudancas.outputs.web == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults: { run: { working-directory: code/front } }
     steps:
       - uses: actions/checkout@v4
@@ -115,10 +133,8 @@ jobs:
           cache-dependency-path: code/front/package-lock.json
       - run: npm ci --no-audit --no-fund
       - name: Testes
-        # 6 testes já falhavam antes da hospedagem (status da candidatura e tipos
-        # de pergunta). Remover continue-on-error quando forem corrigidos.
-        continue-on-error: true
-        run: node --test test/*.test.mjs
+        # Os testes sobem servidores Vite que compartilham a porta HMR padrão.
+        run: node --test --test-concurrency=1 test/*.test.mjs
       - name: Build de produção
         run: npm run build
         env:
@@ -139,6 +155,8 @@ jobs:
       - run: flutter pub get
       - name: Análise estática
         run: flutter analyze
+      - name: Chat e recuperação da conexão em tempo real
+        run: flutter test test/chat_test.dart
       - name: Testes do app
         # 16 testes já falhavam antes da hospedagem (cadastro, coordenação,
         # formulários, perfil). Remover continue-on-error quando corrigidos.

@@ -57,6 +57,27 @@ export class AzureBlobStorageService {
     private readonly prazos: { leituraMinutos: number; uploadMinutos: number },
   ) {}
 
+  disponivel(): boolean {
+    return this.servico !== null && this.credencial !== null;
+  }
+
+  async *listarImagensChatAnteriores(
+    antesDe: Date,
+  ): AsyncGenerator<string, void, void> {
+    if (!Number.isFinite(antesDe.getTime()))
+      throw new BadRequestException('Data limite de limpeza inválida.');
+    const cliente = await this.garantirContainer('chat');
+    try {
+      for await (const blob of cliente.listBlobsFlat({ prefix: 'chats/' })) {
+        if (!blob.name.startsWith('chats/')) continue;
+        const modificada = blob.properties.lastModified;
+        if (modificada && modificada < antesDe) yield blob.name;
+      }
+    } catch (erro) {
+      this.propagar(erro, 'listar imagens antigas do chat');
+    }
+  }
+
   /** Client do container permitido. Não cria o container no Azure. */
   obterContainer(container: ContainerArmazenamento): ContainerClient {
     return this.cliente().getContainerClient(this.exigirContainer(container));

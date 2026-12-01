@@ -1,9 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
+  ServiceUnavailableException,
   type MessageEvent,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
@@ -13,15 +18,23 @@ import {
   EntityManager,
   In,
   IsNull,
-  MoreThan,
+  LessThanOrEqual,
 } from 'typeorm';
 import { Observable } from 'rxjs';
+import { detectarTipoImagem } from '../common/arquivo-imagem.js';
 import { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
+import { parAtualValido } from '../participacoes/vinculos-atuais.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
+import { matchingLiberado } from '../programas/etapas.js';
+import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
+import { MatchingGrupoEntity } from '../matching/entities/grupo.entity.js';
+import { ChatEventsService } from './chat-events.service.js';
 import {
   ChatEntity,
   ChatPeriodoEntity,
   ChatDestinatarioEntity,
+  ChatImagemUploadEntity,
   MensagemChatEntity,
 } from './entities/chat.entity.js';
 import {
@@ -35,10 +48,67 @@ import {
 } from './chat.historico.js';
 
 type Contexto = Awaited<ReturnType<ChatService['contexto']>>;
+type ChatImageStorage = Pick<
+  AzureBlobStorageService,
+  'enviar' | 'existe' | 'sasLeitura'
+>;
+type MensagemChatSerializada = {
+  id: number;
+  chatId: number;
+  remetenteParticipacaoId: number;
+  texto: string;
+  imagemUrl: string | null;
+  temImagem: boolean;
+  remetenteNome: string | null;
+  clientId: string | null;
+  criadaEm: Date;
+  estado: 'enviada' | 'entregue' | 'lida';
+  recibos: { total: number; entregues: number; lidas: number };
+};
+
+const UUID_CLIENTE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function chaveImagemChat(
+  chatId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${clientId}-${hash}.${extensao}`;
+}
+
+function chaveImagemChatLegada(
+  chatId: number,
+  participacaoId: number,
+  clientId: string,
+  hash: string,
+  extensao: string,
+) {
+  return `chat/chats/${chatId}/${participacaoId}/${clientId}-${hash}.${extensao}`;
+}
 
 @Injectable()
 export class ChatService {
-  constructor(@InjectDataSource() private readonly dados: DataSource) {}
+  private readonly logger = new Logger(ChatService.name);
+
+  constructor(
+    @InjectDataSource() private readonly dados: DataSource,
+    @Optional()
+    @Inject(AzureBlobStorageService)
+    private readonly storage?: ChatImageStorage,
+    @Optional()
+    @Inject(ChatEventsService)
+    private readonly eventos?: ChatEventsService,
+  ) {}
+
+  private exigirStorage(): ChatImageStorage {
+    if (!this.storage)
+      throw new ServiceUnavailableException(
+        'Armazenamento de imagens do chat não está disponível.',
+      );
+    return this.storage;
+  }
 
   private async contexto(
     manager: EntityManager,
@@ -118,6 +188,7 @@ export class ChatService {
       podeEnviar,
       motivoBloqueio,
       intervalos,
+      periodosVisiveis: visiveis,
       atuais,
       participantes,
     };
@@ -171,25 +242,239 @@ export class ChatService {
   private async serializar(
     manager: EntityManager,
     mensagens: MensagemChatEntity[],
-  ) {
+  ): Promise<MensagemChatSerializada[]> {
     if (!mensagens.length) return [];
-    const recibos = await manager
-      .getRepository(ChatDestinatarioEntity)
-      .find({ where: { mensagemId: In(mensagens.map((m) => m.id)) } });
+    const estados = await this.estadosRecibos(
+      manager,
+      mensagens.map((m) => m.id),
+    );
     return mensagens.map((m) => {
-      const destinados = recibos.filter((r) => r.mensagemId === m.id);
-      const lidas = destinados.filter((r) => r.lidaEm != null).length;
-      const entregues = destinados.filter((r) => r.entregueEm != null).length;
-      const estado =
-        destinados.length && lidas === destinados.length
-          ? 'lida'
-          : destinados.length && entregues === destinados.length
-            ? 'entregue'
-            : 'enviada';
+      const recibos = estados.get(m.id)!;
+      let imagemUrl: string | null = null;
+      if (m.imagemChave) {
+        try {
+          imagemUrl = this.exigirStorage().sasLeitura(
+            'chat',
+            m.imagemChave.slice('chat/'.length),
+          ).url;
+        } catch (erro) {
+          this.logger.warn(
+            `Não foi possível gerar link da imagem da mensagem ${m.id}: ${
+              erro instanceof Error ? erro.message : String(erro)
+            }`,
+          );
+        }
+      }
       return {
-        ...m,
-        estado,
-        recibos: { total: destinados.length, entregues, lidas },
+        id: m.id,
+        chatId: m.chatId,
+        remetenteParticipacaoId: m.remetenteParticipacaoId,
+        texto: m.texto,
+        imagemUrl,
+        temImagem: Boolean(m.imagemChave),
+        remetenteNome: m.remetenteNome,
+        clientId: m.clientId,
+        criadaEm: m.criadaEm,
+        estado: recibos.estado,
+        recibos: recibos.recibos,
+      };
+    });
+  }
+
+  private async serializarUma(
+    manager: EntityManager,
+    mensagem: MensagemChatEntity,
+  ): Promise<MensagemChatSerializada> {
+    const [serializada] = await this.serializar(manager, [mensagem]);
+    if (!serializada)
+      throw new Error('A mensagem do chat não pôde ser serializada.');
+    return serializada;
+  }
+
+  private async estadosRecibos(
+    manager: EntityManager,
+    mensagens: number[],
+  ): Promise<
+    Map<
+      number,
+      {
+        estado: 'enviada' | 'entregue' | 'lida';
+        recibos: { total: number; entregues: number; lidas: number };
+      }
+    >
+  > {
+    const destinatarios = await manager
+      .getRepository(ChatDestinatarioEntity)
+      .find({ where: { mensagemId: In(mensagens) } });
+    const estados = new Map<
+      number,
+      {
+        estado: 'enviada' | 'entregue' | 'lida';
+        recibos: { total: number; entregues: number; lidas: number };
+      }
+    >();
+    for (const id of mensagens) {
+      const recibos = destinatarios.filter((r) => r.mensagemId === id);
+      const lidas = recibos.filter((r) => r.lidaEm != null).length;
+      const entregues = recibos.filter((r) => r.entregueEm != null).length;
+      estados.set(id, {
+        estado:
+          recibos.length && lidas === recibos.length
+            ? 'lida'
+            : recibos.length && entregues === recibos.length
+              ? 'entregue'
+              : 'enviada',
+        recibos: { total: recibos.length, entregues, lidas },
+      });
+    }
+    return estados;
+  }
+
+  private async serializarRecibos(
+    manager: EntityManager,
+    mensagens: MensagemChatEntity[],
+  ) {
+    const estados = await this.estadosRecibos(
+      manager,
+      mensagens.map((m) => m.id),
+    );
+    return mensagens.map((mensagem) => ({
+      id: mensagem.id,
+      ...estados.get(mensagem.id)!,
+    }));
+  }
+
+  private async verificarAcessoEventos(
+    chatId: number,
+    email: string,
+    participacoesAutorizadas: number[],
+  ) {
+    const inicial = await this.dados
+      .getRepository(ChatEntity)
+      .findOne({ where: { id: chatId } });
+    if (!inicial) throw new NotFoundException('Conversa não encontrada.');
+    return this.dados.transaction(async (manager) => {
+      const programa = await manager
+        .getRepository(ProgramaEntity)
+        .createQueryBuilder('programa')
+        .setLock('pessimistic_read')
+        .where('programa.id = :id', { id: inicial.programaId })
+        .getOne();
+      if (
+        !programa ||
+        !matchingLiberado(programa) ||
+        programa.inscricoesAbertas
+      )
+        throw new NotFoundException('Conversa não encontrada.');
+      const chat = await manager
+        .getRepository(ChatEntity)
+        .findOne({ where: { id: chatId, ativo: true } });
+      if (
+        !chat ||
+        chat.programaId !== programa.id ||
+        !['privado', 'coletivo'].includes(chat.tipo)
+      )
+        throw new NotFoundException('Conversa não encontrada.');
+
+      const usuario = email.trim().toLowerCase();
+      const minhas = await manager
+        .getRepository(ParticipacaoEntity)
+        .find({
+          where: {
+            id: In(participacoesAutorizadas),
+            programa: programa.codigo,
+            usuarioId: usuario,
+            status: 'em_andamento',
+          },
+        });
+      if (!minhas.length)
+        throw new NotFoundException('Conversa não encontrada.');
+      const idsMinhas = minhas.map((participacao) => participacao.id);
+      let vinculos: MatchingVinculoEntity[];
+      let grupo: MatchingGrupoEntity | null = null;
+      const vinculosRepo = manager.getRepository(MatchingVinculoEntity);
+      if (chat.tipo === 'privado' && chat.matchingVinculoId != null) {
+        const vinculo = await vinculosRepo.findOne({
+          where: {
+            id: chat.matchingVinculoId,
+            programaId: programa.id,
+            ativo: true,
+          },
+        });
+        vinculos = vinculo ? [vinculo] : [];
+      } else if (chat.tipo === 'coletivo' && chat.grupoId != null) {
+        grupo = await manager
+          .getRepository(MatchingGrupoEntity)
+          .findOne({ where: { id: chat.grupoId, programaId: programa.id } });
+        vinculos = await vinculosRepo.find({
+          where: [
+            {
+              grupoId: chat.grupoId,
+              programaId: programa.id,
+              ativo: true,
+              padrinhoParticipacaoId: In(idsMinhas),
+            },
+            {
+              grupoId: chat.grupoId,
+              programaId: programa.id,
+              ativo: true,
+              apadrinhadoParticipacaoId: In(idsMinhas),
+            },
+          ],
+        });
+      } else {
+        vinculos = [];
+      }
+      if (chat.tipo === 'coletivo' && !grupo)
+        throw new NotFoundException('Conversa não encontrada.');
+      if (!vinculos.length)
+        throw new NotFoundException('Conversa não encontrada.');
+
+      const idsVinculados = [
+        ...new Set(
+          vinculos.flatMap((vinculo) => [
+            vinculo.padrinhoParticipacaoId,
+            vinculo.apadrinhadoParticipacaoId,
+          ]),
+        ),
+      ];
+      const pessoas = await manager
+        .getRepository(ParticipacaoEntity)
+        .find({
+          where: { id: In(idsVinculados), programa: programa.codigo },
+        });
+      const porId = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa]));
+      const vinculadosValidos = vinculos.filter(
+        (vinculo) =>
+          parAtualValido(
+            vinculo,
+            porId.get(vinculo.padrinhoParticipacaoId),
+            porId.get(vinculo.apadrinhadoParticipacaoId),
+            programa,
+          ) &&
+          (chat.tipo !== 'coletivo' ||
+            grupo?.padrinhoParticipacaoId ===
+              vinculo.padrinhoParticipacaoId),
+      );
+      const idsAtuaisDoUsuario = new Set(
+        vinculadosValidos.flatMap((vinculo) => [
+          vinculo.padrinhoParticipacaoId,
+          vinculo.apadrinhadoParticipacaoId,
+        ]),
+      );
+      const periodos = await manager.getRepository(ChatPeriodoEntity).find({
+        where: {
+          chatId,
+          participacaoId: In(idsMinhas.filter((id) => idsAtuaisDoUsuario.has(id))),
+          ateMensagemId: IsNull(),
+        },
+      });
+      if (!periodos.length)
+        throw new NotFoundException('Conversa não encontrada.');
+      return {
+        revisao: chat.revisao ?? 0,
+        podeEnviar: true,
+        motivoBloqueio: null,
       };
     });
   }
@@ -201,23 +486,29 @@ export class ChatService {
   ) {
     if (mensagens && !mensagens.length) return;
     const repo = manager.getRepository(ChatDestinatarioEntity);
+    const filtros = c.periodosVisiveis.flatMap((periodo) => {
+      const inicio = periodo.aposMensagemId + 1;
+      const fim = periodo.ateMensagemId ?? 2147483647;
+      const ids = mensagens?.filter((id) => id >= inicio && id <= fim);
+      if (mensagens && !ids?.length) return [];
+      return [
+        {
+          chatId: c.chat.id,
+          participacaoId: periodo.participacaoId,
+          mensagemId: mensagens ? In(ids!) : Between(inicio, fim),
+          ...(mensagens
+            ? { lidaEm: IsNull() }
+            : { entregueEm: IsNull() }),
+        },
+      ];
+    });
+    if (!filtros.length) return;
     const recibos = await repo.find({
-      where: {
-        chatId: c.chat.id,
-        participacaoId: In(c.ids),
-        ...(mensagens
-          ? { mensagemId: In(mensagens), lidaEm: IsNull() }
-          : { entregueEm: IsNull() }),
-      },
+      where: filtros,
       order: { id: 'ASC' },
     });
     const alterados: number[] = [];
     for (const recibo of recibos) {
-      if (
-        !mensagemNoHistorico(recibo.mensagemId, c.intervalos) ||
-        (mensagens && !mensagens.includes(recibo.mensagemId))
-      )
-        continue;
       if (!recibo.entregueEm || (mensagens && !recibo.lidaEm)) {
         // Atualizações condicionais preservam uma leitura confirmada por outra sessão.
         const entrega = await repo.update(
@@ -277,7 +568,15 @@ export class ChatService {
         : null;
       await this.registrarRecebimento(manager, c);
       const recibos = await manager.getRepository(ChatDestinatarioEntity).find({
-        where: { chatId, participacaoId: In(c.ids), lidaEm: IsNull() },
+        where: c.periodosVisiveis.map((periodo) => ({
+          chatId,
+          participacaoId: periodo.participacaoId,
+          mensagemId: Between(
+            periodo.aposMensagemId + 1,
+            periodo.ateMensagemId ?? 2147483647,
+          ),
+          lidaEm: IsNull(),
+        })),
       });
       return {
         id: chatId,
@@ -290,7 +589,7 @@ export class ChatService {
         atualizadoEm: ultima?.criadaEm ?? c.chat.criadoEm,
         participantes: this.perfis(c),
         ultimaMensagem: ultima
-          ? (await this.serializar(manager, [ultima]))[0]
+          ? await this.serializarUma(manager, ultima)
           : null,
         naoLidas: new Set(
           recibos
@@ -366,11 +665,16 @@ export class ChatService {
       throw new BadRequestException('Cursor de recibos inválido.');
     return this.comAcesso(chatId, email, false, async (manager, c) => {
       const revisao = c.chat.revisao ?? 0;
-      const alterados = await manager
-        .getRepository(ChatDestinatarioEntity)
-        .find({
-          where: { chatId, revisao: MoreThan(depoisDaRevisao) },
-        });
+      const alterados =
+        depoisDaRevisao < revisao
+          ? await manager.getRepository(ChatDestinatarioEntity).find({
+              where: {
+                chatId,
+                revisao: Between(depoisDaRevisao + 1, revisao),
+                mensagemId: LessThanOrEqual(ateMensagemId),
+              },
+            })
+          : [];
       const ids = [
         ...new Set(
           alterados
@@ -388,7 +692,7 @@ export class ChatService {
             .getRepository(MensagemChatEntity)
             .find({ where: { chatId, id: In(ids) } })
         : [];
-      const estados = await this.serializar(manager, mensagens);
+      const estados = await this.serializarRecibos(manager, mensagens);
       return {
         recibos: estados.map(({ id, estado, recibos }) => ({
           id,
@@ -398,6 +702,35 @@ export class ChatService {
         ...this.acesso(c),
       };
     });
+  }
+
+  async renovarImagem(chatId: number, mensagemId: number, email: string) {
+    if (!Number.isSafeInteger(mensagemId) || mensagemId < 1)
+      throw new BadRequestException('Identificador de mensagem inválido.');
+    const { nome, storage, sas } = await this.comAcesso(
+      chatId,
+      email,
+      false,
+      async (manager, c) => {
+        const mensagem = await manager
+          .getRepository(MensagemChatEntity)
+          .findOne({ where: { id: mensagemId, chatId } });
+        if (
+          !mensagem?.imagemChave ||
+          !mensagemNoHistorico(mensagem.id, c.intervalos)
+        )
+          throw new GoneException('Esta imagem não está mais disponível.');
+        const nome = mensagem.imagemChave.slice('chat/'.length);
+        const storage = this.exigirStorage();
+        return { nome, storage, sas: storage.sasLeitura('chat', nome) };
+      },
+    );
+    const existe = await storage.existe('chat', nome).catch((erro: unknown) => {
+      if (erro instanceof NotFoundException) return false;
+      throw erro;
+    });
+    if (!existe) throw new GoneException('Esta imagem não está mais disponível.');
+    return { imagemUrl: sas.url, expiraEm: sas.expiraEm };
   }
 
   async enviarMensagem(
@@ -414,12 +747,7 @@ export class ChatService {
       throw new BadRequestException(
         'Escreva uma mensagem de até 4000 caracteres.',
       );
-    if (
-      clientId !== undefined &&
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        clientId,
-      )
-    )
+    if (clientId !== undefined && !UUID_CLIENTE.test(clientId))
       throw new BadRequestException('Identificador de mensagem inválido.');
     return this.comAcesso(chatId, email, true, async (manager, c) => {
       const repo = manager.getRepository(MensagemChatEntity);
@@ -430,14 +758,21 @@ export class ChatService {
         if (anterior) {
           if (anterior.texto !== texto.trim())
             throw new ConflictException(
-              'O identificador já foi usado para outra mensagem.',
+              {
+                message: 'O identificador já foi usado para outra mensagem.',
+                motivo: 'chat-idempotency-conflict',
+              },
             );
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
             throw new NotFoundException('Mensagem não encontrada.');
-          return (await this.serializar(manager, [anterior]))[0];
+          return this.serializarUma(manager, anterior);
         }
       }
-      if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
+      if (!c.podeEnviar)
+        throw new ConflictException({
+          message: c.motivoBloqueio!,
+          motivo: 'chat-access-blocked',
+        });
       const mensagem = await repo.save(
         repo.create({
           chatId,
@@ -479,19 +814,328 @@ export class ChatService {
           { mensagemId: mensagem.id },
           { revisao: c.chat.revisao },
         );
-      return (await this.serializar(manager, [mensagem]))[0];
+      return this.serializarUma(manager, mensagem);
     });
   }
 
+  async enviarImagem(
+    chatId: number,
+    email: string,
+    arquivo: Buffer | undefined,
+    clientId?: string,
+  ): Promise<MensagemChatSerializada> {
+    if (!arquivo?.length || arquivo.length > 5 * 1024 * 1024)
+      throw new BadRequestException('Envie uma imagem de até 5 MB.');
+    const tipo = detectarTipoImagem(arquivo);
+    if (!tipo)
+      throw new BadRequestException('Envie uma imagem PNG, JPEG ou WebP.');
+    const extensao =
+      tipo === 'image/png' ? 'png' : tipo === 'image/jpeg' ? 'jpg' : 'webp';
+    if (clientId !== undefined && !UUID_CLIENTE.test(clientId))
+      throw new BadRequestException('Identificador de mensagem inválido.');
+    const idempotencia = clientId ?? randomUUID();
+    const hash = createHash('sha256').update(arquivo).digest('hex');
+    const storage = this.exigirStorage();
+
+    const preparacao = await this.comAcesso(
+      chatId,
+      email,
+      true,
+      async (manager, contexto) => {
+        const repo = manager.getRepository(MensagemChatEntity);
+        const anterior = await repo.findOne({
+          where: {
+            chatId,
+            remetenteParticipacaoId: In(contexto.ids),
+            clientId: idempotencia,
+          },
+        });
+        if (anterior) {
+          const chaveEstavel = chaveImagemChat(
+            chatId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          const chaveAnterior = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== chaveEstavel &&
+            anterior.imagemChave !== chaveAnterior
+          )
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
+          if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
+            throw new GoneException('Esta imagem não está mais disponível.');
+          return {
+            tipo: 'existente' as const,
+            mensagem: await this.serializarUma(manager, anterior),
+          };
+        }
+        if (!contexto.podeEnviar)
+          throw new ConflictException({
+            message: contexto.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
+        return {
+          tipo: 'novo' as const,
+          nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
+        };
+      },
+    );
+    if (preparacao.tipo === 'existente') return preparacao.mensagem;
+
+    const nome = preparacao.nome;
+    const chave = `chat/${nome}`;
+    await this.dados
+      .getRepository(ChatImagemUploadEntity)
+      .upsert({ imagemChave: chave, atualizadoEm: new Date() }, ['imagemChave']);
+    let renovando = false;
+    const renovarReserva = setInterval(() => {
+      if (renovando) return;
+      renovando = true;
+      void this.dados
+        .getRepository(ChatImagemUploadEntity)
+        .update({ imagemChave: chave }, { atualizadoEm: new Date() })
+        .then((resultado) => {
+          if (!resultado.affected)
+            this.logger.warn('A reserva temporária de uma imagem do chat expirou.');
+        })
+        .catch((erro: unknown) => {
+          this.logger.warn(
+            `Não foi possível renovar uma reserva temporária de imagem: ${
+              erro instanceof Error ? erro.message : String(erro)
+            }`,
+          );
+        })
+        .finally(() => {
+          renovando = false;
+        });
+    }, 5 * 60 * 1000);
+    renovarReserva.unref();
+    try {
+      try {
+        await storage.enviar('chat', nome, arquivo, tipo, {
+          cacheControl: 'private, no-store',
+        });
+      } catch (erro) {
+        // A chave inclui o SHA-256 dos bytes: uma tentativa anterior ou
+        // concorrente pode ter salvo o mesmo blob antes de confirmar a mensagem.
+        if (
+          !(erro instanceof ConflictException) ||
+          !(await storage.existe('chat', nome))
+        )
+          throw erro;
+      }
+      return await this.comAcesso(chatId, email, true, async (manager, c) => {
+        const reservas = manager.getRepository(ChatImagemUploadEntity);
+        const reserva = await reservas.findOne({
+          where: { imagemChave: chave },
+          lock: { mode: 'pessimistic_write' },
+        });
+        const repoMensagens = manager.getRepository(MensagemChatEntity);
+        const anterior = await repoMensagens.findOne({
+          where: {
+            chatId,
+            remetenteParticipacaoId: In(c.ids),
+            clientId: idempotencia,
+          },
+        });
+        if (anterior) {
+          const chaveLegada = chaveImagemChatLegada(
+            chatId,
+            anterior.remetenteParticipacaoId,
+            idempotencia,
+            hash,
+            extensao,
+          );
+          if (
+            anterior.imagemChave !== chave &&
+            anterior.imagemChave !== chaveLegada
+          )
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
+          if (!mensagemNoHistorico(anterior.id, c.intervalos))
+            throw new GoneException('Esta imagem não está mais disponível.');
+          if (reserva) await reservas.delete({ imagemChave: chave });
+          return this.serializarUma(manager, anterior);
+        }
+        if (!reserva)
+          throw new ConflictException(
+            'A reserva da imagem expirou. Envie a imagem novamente.',
+          );
+        if (!c.podeEnviar)
+          throw new ConflictException({
+            message: c.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
+        const mensagem = await repoMensagens.save(
+          repoMensagens.create({
+            chatId,
+            remetenteParticipacaoId: c.minhaParticipacaoId,
+            texto: 'Imagem',
+            imagemChave: chave,
+            remetenteNome: (
+              c.atuais.find((p) => p.id === c.minhaParticipacaoId)?.respostas
+                ?.nome || email
+            ).slice(0, 160),
+            clientId: idempotencia,
+            criadaEm: new Date(),
+            estado: 'enviada',
+            entregueEm: null,
+            lidaEm: null,
+          }),
+        );
+        const destinatarios = c.atuais.filter(
+          (p) => p.id !== c.minhaParticipacaoId,
+        );
+        const recibos = manager.getRepository(ChatDestinatarioEntity);
+        if (destinatarios.length)
+          await recibos.save(
+            destinatarios.map((p) =>
+              recibos.create({
+                chatId,
+                mensagemId: mensagem.id,
+                participacaoId: p.id,
+                entregueEm: null,
+                lidaEm: null,
+              }),
+            ),
+          );
+        await manager
+          .getRepository(ChatEntity)
+          .update({ id: chatId }, { atualizadoEm: new Date() });
+        c.chat.revisao = await avancarRevisao(manager, chatId);
+        if (destinatarios.length)
+          await recibos.update(
+            { mensagemId: mensagem.id },
+            { revisao: c.chat.revisao },
+          );
+        const serializada = await this.serializarUma(manager, mensagem);
+        await reservas.delete({ imagemChave: chave });
+        return serializada;
+      });
+    } catch (erro) {
+      let erroFinal = erro;
+      if (this.ehDuplicidadeClientId(erro)) {
+        try {
+          const existente = await this.comAcesso(
+            chatId,
+            email,
+            false,
+            async (manager, contexto) => {
+              const anterior = await manager
+                .getRepository(MensagemChatEntity)
+                .findOne({
+                  where: {
+                    chatId,
+                    remetenteParticipacaoId: In(contexto.ids),
+                    clientId: idempotencia,
+                  },
+                });
+              if (!anterior) return null;
+              const chaveLegada = chaveImagemChatLegada(
+                chatId,
+                anterior.remetenteParticipacaoId,
+                idempotencia,
+                hash,
+                extensao,
+              );
+              if (
+                anterior.imagemChave !== chave &&
+                anterior.imagemChave !== chaveLegada
+              )
+                throw new ConflictException({
+                  message: 'O identificador já foi usado para outra imagem.',
+                  motivo: 'chat-idempotency-conflict',
+                });
+              if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
+                throw new GoneException('Esta imagem não está mais disponível.');
+              await manager
+                .getRepository(ChatImagemUploadEntity)
+                .delete({ imagemChave: chave });
+              return this.serializarUma(manager, anterior);
+            },
+          );
+          if (existente) return existente;
+        } catch (falhaRecuperacao) {
+          erroFinal = falhaRecuperacao;
+        }
+      }
+      this.logger.warn(
+        `Imagem do chat ${chatId} preservada após falha para evitar remover um upload concorrente.`,
+      );
+      throw erroFinal;
+    } finally {
+      clearInterval(renovarReserva);
+    }
+  }
+
+  private ehDuplicidadeClientId(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const causa = erro as {
+      code?: unknown;
+      constraint?: unknown;
+      driverError?: { code?: unknown; constraint?: unknown };
+    };
+    const codigo = causa.driverError?.code ?? causa.code;
+    const constraint = causa.driverError?.constraint ?? causa.constraint;
+    return codigo === '23505' && constraint === 'uq_chat_mensagem_cliente';
+  }
+
+  private ehViolacaoUnica(erro: unknown): boolean {
+    if (!erro || typeof erro !== 'object') return false;
+    const causa = erro as {
+      code?: unknown;
+      driverError?: { code?: unknown };
+    };
+    return (causa.driverError?.code ?? causa.code) === '23505';
+  }
+
   async observarMensagens(chatId: number, email: string, expiraEm: number) {
-    await this.comAcesso(chatId, email, false, async (_m, c) => this.acesso(c));
+    let limite: ReturnType<typeof setTimeout> | undefined;
+    const idsAutorizados = await Promise.race([
+      this.comAcesso(
+        chatId,
+        email,
+        false,
+        async (_manager, contexto) => contexto.ids,
+      ),
+      new Promise<never>((_, rejeitar) => {
+        limite = setTimeout(
+          () =>
+            rejeitar(
+              new ServiceUnavailableException(
+                'A abertura da atualização do chat excedeu o tempo limite.',
+              ),
+            ),
+          10_000,
+        );
+      }),
+    ]).finally(() => {
+      if (limite) clearTimeout(limite);
+    });
     return new Observable<MessageEvent>((assinante) => {
       let ocupado = false,
         terminado = false,
+        repetir = false,
         revisao: number | undefined;
       let ultimoHeartbeat = Date.now();
       const consultar = async () => {
-        if (ocupado || terminado) return;
+        if (terminado) return;
+        if (ocupado) {
+          repetir = true;
+          return;
+        }
         if (Date.now() >= expiraEm) {
           terminado = true;
           assinante.complete();
@@ -499,12 +1143,17 @@ export class ChatService {
         }
         ocupado = true;
         try {
-          const acesso = await this.comAcesso(
+          const acesso = await this.verificarAcessoEventos(
             chatId,
             email,
-            false,
-            async (_m, c) => this.acesso(c),
-          );
+            idsAutorizados,
+          ).catch((erro: unknown) => {
+            if (!(erro instanceof NotFoundException)) throw erro;
+            // A perda do vínculo ativo ainda pode permitir consultar o histórico.
+            return this.comAcesso(chatId, email, false, async (_manager, c) =>
+              this.acesso(c),
+            );
+          });
           if (terminado || Date.now() >= expiraEm) return;
           if (!acesso.podeEnviar) {
             assinante.next({
@@ -544,12 +1193,25 @@ export class ChatService {
           }
         } finally {
           ocupado = false;
+          if (repetir && !terminado) {
+            repetir = false;
+            void consultar();
+          }
         }
       };
+      const assinatura = this.eventos
+        ?.observar(chatId)
+        .subscribe(() => void consultar());
       void consultar();
-      const timer = setInterval(() => {
-        void consultar();
-      }, 2000);
+      let timer: ReturnType<typeof setTimeout>;
+      const agendarConsulta = () => {
+        const intervalo = this.eventos?.conectado() ? 15000 : 2000;
+        timer = setTimeout(() => {
+          void consultar();
+          agendarConsulta();
+        }, intervalo);
+      };
+      agendarConsulta();
       const expirar = setTimeout(
         () => {
           terminado = true;
@@ -559,8 +1221,9 @@ export class ChatService {
       );
       return () => {
         terminado = true;
-        clearInterval(timer);
+        clearTimeout(timer);
         clearTimeout(expirar);
+        assinatura?.unsubscribe();
       };
     });
   }
