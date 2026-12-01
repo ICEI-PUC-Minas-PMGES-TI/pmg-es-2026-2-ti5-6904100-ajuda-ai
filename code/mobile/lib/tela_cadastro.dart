@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'dados_cadastro.dart';
+import 'services/galeria.dart';
 import 'sessao_usuario.dart';
 import 'tela_participacao.dart';
 import 'theme/colors.dart';
@@ -60,11 +60,18 @@ class _CadastroPageState extends State<CadastroPage> {
   }
 
   Future<void> _escolherFoto() async {
-    final resultado = await FilePicker.pickFiles(
-      type: FileType.image,
-      withData: true,
-    );
-    final bytes = resultado?.files.single.bytes;
+    final ImagemEscolhida? imagem;
+    try {
+      imagem = await escolherImagemDaGaleria(limiteBytes: 20 * 1024 * 1024);
+    } catch (erro) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$erro')));
+      }
+      return;
+    }
+    final bytes = imagem?.bytes;
     if (!mounted || bytes == null || bytes.isEmpty) return;
     setState(() => _foto = bytes);
   }
