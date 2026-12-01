@@ -1163,6 +1163,10 @@ html.a11y-sem-animacao *, html.a11y-sem-animacao *::before, html.a11y-sem-animac
   .aluno-body { min-height: calc(100vh - 96px); }
   .account-trigger .account-name { display: none; }
   .aluno-topbar .coord-entry-link { display: none; }
+  /* O sino não fica na borda: preso a ele, o painel vazava pela esquerda.
+     Aqui ele se ancora na barra (sticky) e ocupa a largura da tela. */
+  .aluno-topbar .notif-wrap { position: static; }
+  .aluno-topbar .notif-panel { top: calc(100% + 6px); left: 12px; right: 12px; width: auto; max-height: min(440px, 65vh); }
   .choice-page { padding: 10px 8px 20px; }
   .choice-card { padding: 16px 14px; border-radius: 14px; }
   .choice-top .progress-bars span { width: 28px; }

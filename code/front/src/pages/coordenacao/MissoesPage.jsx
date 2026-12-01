@@ -623,7 +623,7 @@ export function ListaMissoes({
                 </td>
                 <td data-label="Missão" className="col-titulo">
                   <strong title={m.titulo}>{m.titulo}</strong>
-                  {onHistorico && estadoMissao(m) !== 'rascunho' && <button type="button" className="help-inline" onClick={() => onHistorico(m)}>Versões · v{m.versao || 1}</button>}
+                  {onHistorico && estadoMissao(m) !== 'rascunho' && <button type="button" className="missoes-versoes" onClick={() => onHistorico(m)}>Versões · v{m.versao || 1}</button>}
                   <small title={m.descricao}><span className={`missoes-tipo ${m.tipo === 'SEMANAL' ? 'semanal' : ''}`}>{ROTULO_TIPO[m.tipo] ?? m.tipo}</span><span className={`missoes-tipo requisito ${m.requisito ? '' : 'sem'}`}>{rotuloRequisito(m)}</span>{m.publico && m.publico !== 'TODOS' && <span className="missoes-tipo publico">{PUBLICOS[m.publico]}</span>}{codigoAte && <span className="missoes-tipo codigo">Código até {horaCurta(codigoAte)}</span>}{m.descricao}</small>
                 </td>
                 <td data-label="Status"><span className={`missoes-selo ${situacao.chave}`}>{situacao.rotulo}</span></td>
