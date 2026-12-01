@@ -6,6 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { ParticipacoesService } from '../../participacoes/participacoes.service.js';
 import { DataSource, type QueryRunner } from 'typeorm';
 import {
   registrarMovimentacao,
@@ -72,7 +73,9 @@ export interface Resgate {
 function participacaoAtiva(schemaFeed: string, extra = ''): string {
   return (
     `SELECT 1 FROM ${schemaFeed}."participacoes" p ` +
+    `JOIN ${schemaFeed}."programas" pr ON pr."codigo" = p."programa" ` +
     `WHERE p."usuario_id" IN ($2::text, $3) ` +
+    `AND p."programa" = '${ParticipacoesService.programaAtual()}' AND pr."etapa_atual" <> 'encerramento' AND p."termino_em" IS NULL ` +
     `AND (p."papel" = $1 OR ($1 = 'padrinho' AND p."papel" = 'candidato')) ` +
     `AND p."status" IN ('aprovado', 'em_andamento') ${extra}`
   );
@@ -155,6 +158,7 @@ export class LojinhaService {
         `SELECT p."programa" FROM ${s}."participacoes" p ` +
         `JOIN ${s}."programas" pr ON pr."codigo" = p."programa" ` +
         `WHERE p."usuario_id" IN ($2::text, $3) ` +
+        `AND p."programa" = '${ParticipacoesService.programaAtual()}' AND pr."etapa_atual" <> 'encerramento' AND p."termino_em" IS NULL ` +
         `AND (p."papel" = $1 OR ($1 = 'padrinho' AND p."papel" = 'candidato')) ` +
         `AND p."status" IN ('aprovado', 'em_andamento') ` +
         `ORDER BY p."criado_em" DESC, p."id" DESC LIMIT 1` +
@@ -217,6 +221,8 @@ export class LojinhaService {
     await qr.connect();
     await qr.startTransaction();
     try {
+      // Serializa o resgate com o encerramento, antes de travar carteira e estoque.
+      await qr.query(`SELECT "codigo" FROM ${schemaUsuarios(this.db)}."programas" WHERE "codigo" = $1 FOR SHARE`, [ParticipacoesService.programaAtual()]);
       const saldoAtual = await travarCarteira(qr, usuarioId);
       const [anterior] = (await qr.query(
         `${RESGATE} WHERE r."usuario_id" = $1 AND r."chave_idempotencia" = $2`,

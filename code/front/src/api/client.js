@@ -575,8 +575,11 @@ export const api = {
     return requestMapa(`/coordenacao/pucstops/${encodeURIComponent(id)}/ativar`, { method: 'POST' });
   },
 
-  missoesCoordenacao(status) {
-    return request(`/coordenacao/missoes${query({ status })}`);
+  missoesCoordenacao(status, ciclo) {
+    return request(`/coordenacao/missoes${query({ status, ciclo })}`);
+  },
+  versoesMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/versoes`);
   },
   criarMissao(dados) {
     return request('/coordenacao/missoes', { method: 'POST', body: dados });

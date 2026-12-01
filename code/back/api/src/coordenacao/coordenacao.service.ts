@@ -823,6 +823,7 @@ export class CoordenacaoService implements OnModuleInit {
         ROTULOS_STATUS_PROGRAMA[programa.etapaAtual] ?? programa.etapaAtual,
       vigente,
       encerrado: programa.etapaAtual === 'encerramento',
+      encerradoEm: programa.encerradoEm ?? null,
       inscricoesAbertas: programa.inscricoesAbertas,
       podeEncerrarInscricoes:
         programa.etapaAtual === 'inscricoes' && programa.inscricoesAbertas,
@@ -857,6 +858,8 @@ export class CoordenacaoService implements OnModuleInit {
   /** Detalhe completo da candidatura/participação para a tela de análise. */
   async detalharCandidatura(id: number) {
     const item = await this.participacoesService.buscarPorId(id);
+    const ciclo = await this.programasService.buscarPorCodigo(item.programa);
+    const somenteLeitura = ciclo?.etapaAtual === 'encerramento';
     const historico = (
       await this.participacoesService.listarPorUsuario(item.usuarioId)
     )
@@ -883,11 +886,15 @@ export class CoordenacaoService implements OnModuleInit {
     const resumo = this.enriquecerCandidatura(item);
     return {
       ...resumo,
+      somenteLeitura,
+      encerradoEm: ciclo?.encerradoEm ?? null,
       conferencia: {
+        encerrado: somenteLeitura,
         itens: await this.participacoesService.itensDaConferencia(item),
         verificacao: item.verificacao?.atual ?? null,
         anteriores: item.verificacao?.anteriores ?? [],
         podeRegistrar:
+          !somenteLeitura &&
           item.papel !== 'padrinho' &&
           ['pendente', 'em_analise'].includes(item.status),
         /** O que a coordenação procura no sistema da faculdade. */

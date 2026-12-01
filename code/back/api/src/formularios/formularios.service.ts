@@ -439,6 +439,7 @@ export class FormulariosService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!ciclo) throw new BadRequestException('Ciclo não cadastrado.');
+      this.exigirCicloAberto(ciclo);
       return acao(manager, ciclo);
     });
   }
@@ -446,7 +447,7 @@ export class FormulariosService {
   private exigirCicloAberto(ciclo: ProgramaEntity): void {
     if (ciclo.etapaAtual === 'encerramento')
       throw new BadRequestException(
-        'Programa encerrado: não é possível publicar o formulário.',
+        'Programa encerrado: formulário somente para consulta.',
       );
   }
 

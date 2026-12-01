@@ -158,6 +158,11 @@ export interface ConclusaoMissaoDto extends Pick<
 }
 
 export class CriarMissaoDto {
+  @IsOptional()
+  @IsString()
+  @Matches(CICLO, { message: 'ciclo deve ser como 2026/2' })
+  ciclo?: string;
+
   @IsDefined()
   @IsString()
   @MaxLength(TITULO_MISSAO_MAX)
@@ -337,6 +342,8 @@ export class ListarMissoesQuery {
 
 export interface MissaoAdminDto {
   id: string;
+  versao?: number;
+  somenteLeitura?: boolean;
   titulo: string;
   descricao: string;
   instrucoes: string | null;

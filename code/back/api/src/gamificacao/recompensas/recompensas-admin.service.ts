@@ -237,6 +237,7 @@ export class RecompensasAdminService {
     const status: StatusRecompensa = dados.publicar ? 'publicada' : 'rascunho';
 
     const id = await this.dataSource.transaction(async (m) => {
+      if (programa) await this.exigirPrograma(programa, m);
       const [{ id: novo }] = (await m.query(
         `INSERT INTO ${g}."recompensas" ("nome", "descricao", "imagem_url", "custo_xp", "condicoes_retirada", ` +
           `"estoque_ilimitado", "estoque_total", "limite_por_aluno", "publico", "programa_codigo", ` +
@@ -296,6 +297,7 @@ export class RecompensasAdminService {
     if (dados.programaCodigo) await this.exigirPrograma(dados.programaCodigo);
     await this.dataSource.transaction(async (m) => {
       const atual = await this.buscar(m, id, true);
+      if (dados.programaCodigo) await this.exigirPrograma(dados.programaCodigo, m);
       this.exigirEditavel(atual);
       this.exigirMesmoEstado(atual, atualizadoEm);
       const de = valorFinal(dados.disponivelDe, atual.disponivelDe);
@@ -524,6 +526,7 @@ export class RecompensasAdminService {
       id,
     ])) as Linha[];
     if (!linha) throw new NotFoundException('Recompensa não encontrada.');
+    if (travar && linha.programa_codigo) await this.exigirPrograma(linha.programa_codigo, m);
     return paraDto(linha);
   }
 
@@ -569,12 +572,13 @@ export class RecompensasAdminService {
     }
   }
 
-  private async exigirPrograma(codigo: string): Promise<void> {
-    const [linha] = (await this.dataSource.query(
-      `SELECT 1 FROM ${schemaUsuarios(this.dataSource)}."programas" WHERE "codigo" = $1`,
+  private async exigirPrograma(codigo: string, manager?: EntityManager): Promise<void> {
+    const [linha] = (await (manager ?? this.dataSource).query(
+      `SELECT "etapa_atual" FROM ${schemaUsuarios(this.dataSource)}."programas" WHERE "codigo" = $1${manager ? ' FOR SHARE' : ''}`,
       [codigo.trim()],
-    )) as unknown[];
+    )) as Array<{ etapa_atual: string }>;
     if (!linha) throw new BadRequestException('Programa não encontrado.');
+    if (linha.etapa_atual === 'encerramento') throw new ConflictException('Ciclo encerrado: recompensa somente para consulta.');
   }
 
   private async gravarVersao(

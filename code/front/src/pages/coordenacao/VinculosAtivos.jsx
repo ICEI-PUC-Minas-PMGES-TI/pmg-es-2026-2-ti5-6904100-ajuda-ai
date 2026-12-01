@@ -48,7 +48,7 @@ export default function VinculosAtivos({ detalhe, onAlterado }) {
               <strong>{v.nome}</strong>
               <small>{ROTULO_PAPEL[v.papel] || v.papel} · {v.origem === 'matching' ? 'Matching' : `Grupo ${v.grupo}`}</small>
             </span>
-            <button type="button" className="mini-btn danger" disabled={processando} onClick={() => setConfirmando(v)}>
+            <button type="button" className="mini-btn danger" disabled={detalhe.somenteLeitura || processando} onClick={() => setConfirmando(v)}>
               <Icon name="close" size={14} /> Encerrar
             </button>
           </li>
@@ -64,8 +64,8 @@ export default function VinculosAtivos({ detalhe, onAlterado }) {
           onFechar={() => !processando && setConfirmando(null)}
           acoes={(
             <>
-              <button type="button" className="ghost-button" onClick={() => setConfirmando(null)} disabled={processando} data-autofocus>Cancelar</button>
-              <button type="button" className="danger-button" onClick={() => encerrar(confirmando)} disabled={processando}>
+              <button type="button" className="ghost-button" onClick={() => setConfirmando(null)} disabled={detalhe.somenteLeitura || processando} data-autofocus>Cancelar</button>
+              <button type="button" className="danger-button" onClick={() => encerrar(confirmando)} disabled={detalhe.somenteLeitura || processando}>
                 {processando ? 'Encerrando…' : 'Encerrar vínculo'}
               </button>
             </>

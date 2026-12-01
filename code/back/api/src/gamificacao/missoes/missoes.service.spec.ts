@@ -27,6 +27,7 @@ function notificacoesFalsas() {
 }
 
 interface Cenario {
+  programaEncerrado?: boolean;
   tipo?: 'UNICA' | 'SEMANAL';
   xp?: number;
   ativa?: boolean;
@@ -85,6 +86,7 @@ function banco(c: Cenario = {}) {
     },
     release: async () => {},
     query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('"programas"')) return [{ etapa_atual: c.programaEncerrado ? 'encerramento' : 'andamento' }];
       comandos.push([sql, params]);
       if (
         sql.includes('FROM "gamificacao"."missoes" WHERE "id" = $1 FOR SHARE')
@@ -191,6 +193,11 @@ describe('xpPrevisto', () => {
 });
 
 describe('MissoesService.concluir', () => {
+  it('encerramento corta a conclusão antes de movimentar a carteira', async () => {
+    const { service, comandos } = banco({ programaEncerrado: true });
+    await expect(service.concluir(USUARIO, ID, AGORA, LEITURA)).rejects.toThrow(/Ciclo encerrado/);
+    expect(comandos.some(([sql]) => sql.startsWith('INSERT'))).toBe(false);
+  });
   it('subir de nível gera a notificação NIVEL_SUBIU depois do commit', async () => {
     const { service, enviadas, comandos } = banco();
     await service.concluir(USUARIO, ID, AGORA, LEITURA);

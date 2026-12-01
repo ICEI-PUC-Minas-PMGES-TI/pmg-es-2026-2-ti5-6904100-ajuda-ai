@@ -448,77 +448,93 @@ export class ProgramasService implements OnModuleInit {
     codigo: string,
     corpo: Record<string, unknown>,
   ): Promise<ProgramaEntity> {
-    const existente = await this.buscarPorCodigo(codigo);
-    if (!existente) {
-      throw new NotFoundException(`Programa ${codigo} não encontrado.`);
-    }
-    const programa = { ...existente };
+    return this.programas.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(ProgramaEntity);
+      const existente = await repo.findOne({
+        where: { codigo }, lock: { mode: 'pessimistic_write' },
+      });
+      if (!existente) {
+        throw new NotFoundException(`Programa ${codigo} não encontrado.`);
+      }
+      if (existente.etapaAtual === 'encerramento') {
+        if (Object.entries(corpo).every(([chave, valor]) => chave === 'etapaAtual' && valor === 'encerramento')) return existente;
+        throw new BadRequestException('Ciclo encerrado: não é possível reabrir inscrições ou alterar a etapa; requisitos, vagas e datas do histórico não podem ser alterados.');
+      }
+      const programa = { ...existente };
 
-    if (corpo.requisitosPadrinho !== undefined) {
-      // Ciclo encerrado é histórico: seus requisitos não mudam mais.
-      if (programa.etapaAtual === 'encerramento') {
-        throw new BadRequestException(
-          'Ciclo encerrado: os requisitos para padrinho não podem ser alterados.',
+      if (corpo.requisitosPadrinho !== undefined) {
+        programa.requisitosPadrinho = ProgramasService.validarRequisitos(
+          corpo.requisitosPadrinho,
         );
       }
-      programa.requisitosPadrinho = ProgramasService.validarRequisitos(
-        corpo.requisitosPadrinho,
-      );
-    }
-    if (corpo.etapaAtual !== undefined) {
-      if (!ORDEM_ETAPAS.includes(corpo.etapaAtual as EtapaPrograma)) {
-        throw new BadRequestException('Etapa do programa inválida.');
-      }
-      this.validarTransicaoEtapa(
-        programa.etapaAtual,
-        corpo.etapaAtual as EtapaPrograma,
-      );
-      programa.etapaAtual = corpo.etapaAtual as EtapaPrograma;
-      if (programa.etapaAtual !== 'inscricoes') programa.inscricoesAbertas = false;
-    }
-    for (const chave of [
-      'inscricoesAbertas',
-      'formularioPublicado',
-      'matchingPendente',
-    ] as const) {
-      if (typeof corpo[chave] === 'boolean') programa[chave] = corpo[chave];
-    }
-    if (typeof corpo.inscricoesAbertas === 'boolean') {
-      if (corpo.inscricoesAbertas) {
-        if (matchingLiberado(programa) || programa.etapaAtual === 'encerramento') {
-          throw new BadRequestException(
-            'Não é possível reabrir inscrições após a liberação do matching ou o encerramento do ciclo.',
-          );
+      if (corpo.etapaAtual !== undefined) {
+        if (!ORDEM_ETAPAS.includes(corpo.etapaAtual as EtapaPrograma)) {
+          throw new BadRequestException('Etapa do programa inválida.');
         }
-        programa.etapaAtual = 'inscricoes';
-      } else if (programa.etapaAtual === 'inscricoes') {
-        programa.etapaAtual = 'analise';
+        this.validarTransicaoEtapa(
+          programa.etapaAtual,
+          corpo.etapaAtual as EtapaPrograma,
+        );
+        programa.etapaAtual = corpo.etapaAtual as EtapaPrograma;
+        if (programa.etapaAtual !== 'inscricoes') programa.inscricoesAbertas = false;
       }
-    }
-    for (const chave of ['vagasApadrinhados', 'gruposPrevistos'] as const) {
-      if (corpo[chave] !== undefined) {
-        const valor = Number(corpo[chave]);
-        if (!Number.isInteger(valor) || valor < 0 || valor > 10000) {
-          throw new BadRequestException(`Valor inválido para ${chave}.`);
+      for (const chave of [
+        'inscricoesAbertas',
+        'formularioPublicado',
+        'matchingPendente',
+      ] as const) {
+        if (typeof corpo[chave] === 'boolean') programa[chave] = corpo[chave];
+      }
+      if (typeof corpo.inscricoesAbertas === 'boolean') {
+        if (corpo.inscricoesAbertas) {
+          if (matchingLiberado(programa) || programa.etapaAtual === 'encerramento') {
+            throw new BadRequestException(
+              'Não é possível reabrir inscrições após a liberação do matching ou o encerramento do ciclo.',
+            );
+          }
+          programa.etapaAtual = 'inscricoes';
+        } else if (programa.etapaAtual === 'inscricoes') {
+          programa.etapaAtual = 'analise';
+        }
+      }
+      for (const chave of ['vagasApadrinhados', 'gruposPrevistos'] as const) {
+        if (corpo[chave] !== undefined) {
+          const valor = Number(corpo[chave]);
+          if (!Number.isInteger(valor) || valor < 0 || valor > 10000) {
+            throw new BadRequestException(`Valor inválido para ${chave}.`);
+          }
+          programa[chave] = valor;
+        }
+      }
+      for (const chave of Object.keys(DATAS_PROGRAMA) as (keyof typeof DATAS_PROGRAMA)[]) {
+        const valor = corpo[chave];
+        if (valor === undefined) continue;
+        if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+          throw new BadRequestException(
+            `Data inválida em ${chave} (use AAAA-MM-DD).`,
+          );
         }
         programa[chave] = valor;
       }
-    }
-    for (const chave of Object.keys(DATAS_PROGRAMA) as (keyof typeof DATAS_PROGRAMA)[]) {
-      const valor = corpo[chave];
-      if (valor === undefined) continue;
-      if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) {
-        throw new BadRequestException(
-          `Data inválida em ${chave} (use AAAA-MM-DD).`,
-        );
+      if (Object.keys(DATAS_PROGRAMA).some(chave => corpo[chave] !== undefined)) {
+        validarCronograma({ ...programa });
       }
-      programa[chave] = valor;
-    }
-    if (Object.keys(DATAS_PROGRAMA).some(chave => corpo[chave] !== undefined)) {
-      validarCronograma({ ...programa });
-    }
-    return this.programas.save(programa);
+      if (programa.etapaAtual === 'encerramento') {
+        programa.encerradoEm = new Date();
+        programa.inscricoesAbertas = false;
+        programa.matchingPendente = false;
+        const participacoes = manager.getRepository(ParticipacaoEntity);
+        const registros = await participacoes.find({ where: { programa: codigo } });
+        for (const registro of registros) {
+          if (registro.status === 'em_andamento') registro.status = 'concluido';
+          registro.terminoEm ??= programa.encerradoEm;
+        }
+        if (registros.length) await participacoes.save(registros);
+      }
+      return repo.save(programa);
+    });
   }
+
 
   private validarTransicaoEtapa(atual: EtapaPrograma, nova: EtapaPrograma): void {
     if (atual === nova) return;

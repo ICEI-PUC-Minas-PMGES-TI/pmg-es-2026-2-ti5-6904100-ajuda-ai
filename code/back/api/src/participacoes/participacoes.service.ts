@@ -140,12 +140,7 @@ export class ParticipacoesService {
   ): Promise<ParticipacaoEntity> {
     return this.participacoes.manager.transaction(async (manager) => {
       const repo = manager.getRepository(ParticipacaoEntity);
-      const registro = await repo.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!registro)
-        throw new NotFoundException('Participação não encontrada.');
+      const registro = await this.registroEditavel(manager, id);
       if (
         registro.papel === 'padrinho' ||
         !['pendente', 'em_analise'].includes(registro.status)
@@ -180,6 +175,8 @@ export class ParticipacoesService {
         `Ciclo ${codigo} não cadastrado. A coordenação precisa abrir o ciclo em Programas.`,
       );
     }
+    if (existe.etapaAtual === 'encerramento')
+      throw new ConflictException('Ciclo encerrado: novas inscrições não são permitidas.');
   }
 
   /**
@@ -432,12 +429,7 @@ export class ParticipacoesService {
     }
     return this.participacoes.manager.transaction(async (manager) => {
       const repo = manager.getRepository(ParticipacaoEntity);
-      const registro = await repo.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!registro)
-        throw new NotFoundException('Participação não encontrada.');
+      const registro = await this.registroEditavel(manager, id);
       if (
         !['pendente', 'em_analise'].includes(registro.status) ||
         registro.papel === 'padrinho'
@@ -480,12 +472,7 @@ export class ParticipacoesService {
   ): Promise<ParticipacaoEntity> {
     return this.participacoes.manager.transaction(async (manager) => {
       const repo = manager.getRepository(ParticipacaoEntity);
-      const registro = await repo.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!registro)
-        throw new NotFoundException('Participação não encontrada.');
+      const registro = await this.registroEditavel(manager, id);
       if (dados.status) {
         if (
           registro.papel !== 'candidato' ||
@@ -501,6 +488,24 @@ export class ParticipacoesService {
         registro.observacoes = dados.observacoes?.trim().slice(0, 1000) || null;
       return repo.save(registro);
     });
+  }
+
+  /** A decisão e o encerramento usam a mesma trava, sem inverter sua ordem. */
+  private async registroEditavel(manager: EntityManager, id: number) {
+    const repo = manager.getRepository(ParticipacaoEntity);
+    const localizador = await repo.findOne({ where: { id } });
+    if (!localizador) throw new NotFoundException('Participação não encontrada.');
+    // Mesma ordem do matching e do encerramento: programa antes da participação.
+    const ciclo = await manager.getRepository(ProgramaEntity).findOne({
+      where: { codigo: localizador.programa },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!ciclo || ciclo.etapaAtual === 'encerramento')
+      throw new ConflictException('Ciclo encerrado ou indisponível: participação somente para consulta.');
+    const registro = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+    if (!registro || registro.programa !== ciclo.codigo)
+      throw new ConflictException('Participação alterada. Atualize a consulta.');
+    return registro;
   }
 
   /** Todas as escritas de vínculo passam pelo mesmo domínio. */

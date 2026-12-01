@@ -155,7 +155,7 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
   }
 
   Future<void> _salvar() async {
-    if (_salvando) return;
+    if (_salvando || _requisitosBloqueados) return;
     final datas = <String, String>{};
     String? erro;
     for (final entrada in _datas.entries) {
@@ -277,6 +277,13 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
                 codigo: '${widget.programa['codigo']}',
                 novo: widget.novo,
               ),
+              if (_requisitosBloqueados)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'Programa histórico encerrado: dados somente para consulta.',
+                  ),
+                ),
               for (final fase in _fasesCiclo)
                 _CardFase(fase: fase, campo: _campoData),
               _cardRequisitos(),
@@ -292,7 +299,7 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
                 ),
               const SizedBox(height: 16),
               FilledButton(
-                onPressed: _salvando ? null : _salvar,
+                onPressed: _salvando || _requisitosBloqueados ? null : _salvar,
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   minimumSize: const Size.fromHeight(48),
@@ -350,7 +357,7 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
                     TextFormField(
                       key: ValueKey(chave),
                       controller: _datas[chave],
-                      enabled: !_salvando,
+                      enabled: !_salvando && !_requisitosBloqueados,
                       keyboardType: TextInputType.datetime,
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
@@ -369,7 +376,9 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
               ),
               IconButton(
                 tooltip: 'Escolher ${rotulo.toLowerCase()}',
-                onPressed: _salvando ? null : () => _escolherData(chave),
+                onPressed: _salvando || _requisitosBloqueados
+                    ? null
+                    : () => _escolherData(chave),
                 icon: const Icon(
                   Icons.calendar_month,
                   color: AppColors.primary,
@@ -514,7 +523,7 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
           ),
           TextField(
             controller: _vagas,
-            enabled: !_salvando,
+            enabled: !_salvando && !_requisitosBloqueados,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
               labelText: 'Vagas para apadrinhados',
@@ -522,7 +531,7 @@ class _ConfigurarProgramaState extends State<ConfigurarPrograma> {
           ),
           TextField(
             controller: _grupos,
-            enabled: !_salvando,
+            enabled: !_salvando && !_requisitosBloqueados,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'Grupos previstos'),
           ),

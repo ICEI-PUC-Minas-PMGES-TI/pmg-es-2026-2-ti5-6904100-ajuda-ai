@@ -470,7 +470,9 @@ export class CadastroService {
       participacoes,
       programa,
     );
+    const ciclo = participacao ? await this.programasService.buscarPorCodigo(participacao.programa) : null;
     return {
+      somenteLeitura: ciclo?.etapaAtual === 'encerramento',
       ...serializarUsuario(usuario),
       iniciais: iniciaisDe(usuario.nome),
       statusCadastro: participacao

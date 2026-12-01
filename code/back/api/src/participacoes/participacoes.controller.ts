@@ -42,7 +42,8 @@ export class ParticipacoesController {
     const registros = await this.participacoesService.listarPorUsuario(
       this.usuarioId(headerUsuarioId, queryUsuarioId, requisicao),
     );
-    return registros.map(serializarParticipacao);
+    const ciclos = new Map((await this.programasService.listar()).map((p) => [p.codigo, p]));
+    return registros.map((registro) => serializarParticipacao(registro, ciclos.get(registro.programa)));
   }
 
   /**

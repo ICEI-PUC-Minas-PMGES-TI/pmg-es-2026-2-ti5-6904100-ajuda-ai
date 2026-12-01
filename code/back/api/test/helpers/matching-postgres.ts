@@ -1,3 +1,4 @@
+import { EncerramentoHistoricoProgramas1797700000000 } from '../../src/migrations/1797700000000-EncerramentoHistoricoProgramas.js';
 import { OperacaoExecucaoMatching1795300000000 } from '../../src/migrations/1795300000000-OperacaoExecucaoMatching.js';
 import { RevisaoRecibosChat1795400000000 } from '../../src/migrations/1795400000000-RevisaoRecibosChat.js';
 import { ChatImagemUploads1797600000000 } from '../../src/migrations/1797600000000-ChatImagemUploads.js';
@@ -104,6 +105,7 @@ export async function semearCenarioMatching(
 }
 
 export const MIGRACOES_ANTES_MATCHING_NOVO = [
+  EncerramentoHistoricoProgramas1797700000000,
   BaselineFeed1791900000000,
   UsuariosERequisitosPadrinho1791944105933,
   VersoesEEncerramentoFormularios1792400000000,

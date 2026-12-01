@@ -98,6 +98,7 @@ jobs:
           --health-interval 10s --health-timeout 5s --health-retries 10
     env:
       MAPA_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
+      F35_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
       MATCHING_TEST_DB_URL: postgres://ajudaai:ajudaai@localhost:5432/ajudaai
       MATCHING_TEST_DB_ISOLATED: 'true'
       CHAT_TEST_RABBITMQ_URL: amqp://ajudaai:ajudaai-ci@localhost:5672
@@ -111,6 +112,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Resgates e XP (F26/F29) e contagem do painel (F10)
         run: npx vitest run test/resgates-xp.integration.spec.ts
+      - name: Encerramento, histórico e versões (F35)
+        run: npx vitest run test/f35-historico.integration.spec.ts
       - name: Vínculos, grupos, mensagens e SSE entre instâncias
         run: >-
           npx vitest run test/matching.integration.spec.ts

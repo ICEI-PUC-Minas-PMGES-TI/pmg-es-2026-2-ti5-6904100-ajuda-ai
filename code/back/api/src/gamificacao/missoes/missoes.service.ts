@@ -693,6 +693,11 @@ export class MissoesService {
     await qr.startTransaction();
     let tipo: TipoMissao | undefined;
     try {
+      const [programa] = (await qr.query(
+        `SELECT "etapa_atual" FROM ${schemaUsuarios(this.dataSource)}."programas" WHERE "codigo" = $1 FOR SHARE`, [ciclo],
+      )) as Array<{ etapa_atual: string }>;
+      if (!programa || programa.etapa_atual === 'encerramento')
+        throw new UnprocessableEntityException({ statusCode: 422, message: 'Ciclo encerrado: não é possível concluir missões.', motivo: 'ciclo-encerrado' });
       const [missao] = (await qr.query(
         `SELECT "id", "titulo", "tipo", "xp", "ativa", "ciclo", "inicio", "fim", "requisito", "quantidade", "alvo_id", "codigo", ` +
           `("inicio" IS NULL OR "inicio" <= now()) AS iniciou, ("fim" IS NULL OR "fim" > now()) AS aberta, ` +

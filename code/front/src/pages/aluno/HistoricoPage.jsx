@@ -5,9 +5,14 @@ import Icon from '../../components/Icon';
 import { EstadoCarregando, EstadoErro, EstadoVazio } from './partes';
 import { formatarData, ROTULO_PAPEL, ROTULO_STATUS } from './util';
 
-function descrever(item) {
+export function descrever(item) {
   const { papel, status, grupo } = item;
   if (status === 'nao_aprovado') return { titulo: 'Candidatura não aprovada', texto: 'Neste ciclo sua candidatura não foi aprovada.', tom: 'pink' };
+  if (item.programaEncerrado) {
+    if (papel === 'candidato') return { titulo: 'Candidatura a padrinho', texto: status === 'aprovado' ? 'Aprovada neste ciclo, sem efetivação como padrinho.' : 'O ciclo foi encerrado sem decisão sobre esta candidatura.', tom: 'purple' };
+    if (['pendente', 'em_analise'].includes(status)) return { titulo: ROTULO_PAPEL[papel] || papel, texto: 'O ciclo foi encerrado sem decisão sobre esta inscrição.', tom: 'purple' };
+    return { titulo: ROTULO_PAPEL[papel] || papel, texto: 'Sua participação neste ciclo foi encerrada.', tom: 'purple' };
+  }
   if (papel === 'candidato') {
     return { titulo: 'Candidatura a padrinho', texto: status === 'em_analise' ? 'Sua candidatura está em análise pela coordenação.' : 'Sua candidatura foi enviada e aguarda análise.', tom: 'amber' };
   }
@@ -22,7 +27,9 @@ function descrever(item) {
     : { titulo: 'Aprovado — aguardando matching', texto: 'Seu cadastro foi aprovado e o match está em andamento.', tom: 'blue' };
 }
 
-function rotuloPill(item) {
+export function rotuloPill(item) {
+  if (item.programaEncerrado && ['pendente', 'em_analise'].includes(item.status)) return 'Encerrada sem decisão';
+  if (item.programaEncerrado && item.status === 'em_andamento') return 'Concluído';
   if (item.papel === 'candidato' && item.status === 'pendente') return 'Enviada';
   return ROTULO_STATUS[item.status] || item.status;
 }
@@ -103,10 +110,10 @@ export default function HistoricoPage() {
             </div>
 
             <ol className="history-track" aria-label="Linha do tempo dos ciclos">
-              {cronologico.map((item, indice) => {
+              {cronologico.map((item) => {
                 const info = descrever(item);
                 return (
-                  <li key={item.id} className={`${info.tom}${indice === cronologico.length - 1 ? ' atual' : ' concluida'}`}>
+                  <li key={item.id} className={`${info.tom}${item.programaVigente ? ' atual' : ' concluida'}`}>
                     <span className="history-track-dot" aria-hidden="true" />
                     <strong>{item.programa}</strong>
                     <span>{info.titulo}</span>
@@ -123,7 +130,7 @@ export default function HistoricoPage() {
                 <li key={item.id} className={`history-card ${info.tom}`}>
                   <div className="history-card-head">
                     <div>
-                      <small>Programa {item.programa}</small>
+                      <small>Programa {item.programa}{item.programaEncerrado ? ' · histórico · encerrado' : item.programaVigente ? ' · vigente' : item.programaHistorico ? ' · histórico' : ''}</small>
                       <h2>{info.titulo}</h2>
                       <p>{info.texto}</p>
                     </div>
@@ -134,6 +141,7 @@ export default function HistoricoPage() {
                     {item.papel === 'padrinho' && <div><dt>Apadrinhados</dt><dd>{item.apadrinhados}</dd></div>}
                     <div><dt>Grupo</dt><dd>{item.grupo || 'Sem vínculo'}</dd></div>
                     <div><dt>Início</dt><dd>{formatarData(item.inicioEm || item.criadoEm) || '—'}</dd></div>
+                    {item.terminoEm && <div><dt>Término</dt><dd>{formatarData(item.terminoEm)}</dd></div>}
                   </dl>
                 </li>
               );

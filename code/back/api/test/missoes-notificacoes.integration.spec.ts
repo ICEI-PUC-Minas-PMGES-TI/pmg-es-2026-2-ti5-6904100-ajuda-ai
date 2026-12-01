@@ -914,7 +914,7 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
         { inicio: iso(Date.now() + 7 * DIA), fim: iso(Date.now() + 2 * DIA) },
       ],
       ['campo que não existe', { xpBonus: 50 }],
-      ['ciclo escolhido pelo cliente', { ciclo: CICLO_ANTERIOR }],
+      ['ciclo com semestre inválido', { ciclo: '2026/3' }],
       ['sem requisito', { requisito: undefined, codigo: undefined }],
       ['requisito desconhecido', { requisito: 'AUTODECLARACAO' }],
       ['código curto', { codigo: 'AB' }],

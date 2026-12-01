@@ -103,20 +103,21 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
     return <div className="cand-detail"><div className="coord-state" role="status"><div className="coord-spinner" aria-hidden="true" /><p>Carregando detalhes…</p></div></div>;
   }
 
+  const somenteLeitura = detalhe.somenteLeitura === true;
   const r = detalhe.respostas || {};
   const ehApadrinhado = detalhe.papel === 'apadrinhado';
   const aprovada = detalhe.status === 'aprovado'
     || detalhe.papel === 'padrinho'
     || (ehApadrinhado && detalhe.status === 'em_andamento');
   const rejeitada = detalhe.status === 'nao_aprovado';
-  const decidida = aprovada || rejeitada;
+  const decidida = somenteLeitura || aprovada || rejeitada;
   const extras = r.extras || {};
   const meta = [
     detalhe.curso,
     detalhe.periodo ? `${detalhe.periodo}º período` : null,
   ].filter(Boolean).join(' · ');
   const decisao = detalhe.decisao;
-  const podeRevogar = aprovada && !rejeitada;
+  const podeRevogar = !somenteLeitura && aprovada && !rejeitada;
   const temVinculos = (detalhe.vinculos?.length ?? 0) > 0;
   const liberada = conferenciaLiberaAprovacao(detalhe.conferencia);
 
@@ -154,7 +155,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
 
       {((modoApadrinhado || ehApadrinhado) && !detalhe.grupo) || (!decidida && !(modoApadrinhado || ehApadrinhado)) || erroAcao ? (
         <section className="detail-action-bar">
-          {(modoApadrinhado || ehApadrinhado) && !detalhe.grupo ? (
+          {!somenteLeitura && (modoApadrinhado || ehApadrinhado) && !detalhe.grupo ? (
             <DefinirPadrinho
               apadrinhado={detalhe}
               programa={detalhe.programa || programa}
@@ -179,7 +180,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
                 <button
                   type="button"
                   className="decision approve"
-                  disabled={Boolean(acao) || !liberada}
+                  disabled={somenteLeitura || Boolean(acao) || !liberada}
                   onClick={() => executar('aprovar', () => api.aprovarCandidatura(id), `Candidatura de ${detalhe.nome} aprovada.`, { avancar: true })}
                 >
                   <Icon name="check" size={16} /> {acao === 'aprovar' ? 'Aprovando…' : 'Aprovar'}
@@ -187,7 +188,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
                 <button
                   type="button"
                   className="decision reject"
-                  disabled={Boolean(acao)}
+                  disabled={somenteLeitura || Boolean(acao)}
                   onClick={abrirRejeicao}
                 >
                   <Icon name="close" size={16} /> Rejeitar
@@ -200,6 +201,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
       ) : null}
 
       <div className="detail-flow">
+        {somenteLeitura && <p className="field-hint" role="status">Programa histórico encerrado: candidatura somente para consulta.</p>}
         <ConferenciaAcademica
           participacaoId={id}
           conferencia={detalhe.conferencia}
@@ -216,7 +218,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
               <button
                 type="button"
                 className="decision review"
-                disabled={Boolean(acao)}
+                disabled={somenteLeitura || Boolean(acao)}
                 onClick={async () => {
                   setAcao('desvincular');
                   setErroAcao('');
@@ -253,7 +255,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
                 <button
                   type="button"
                   className="decision reject"
-                  disabled={Boolean(acao) || temVinculos}
+                  disabled={somenteLeitura || Boolean(acao) || temVinculos}
                   title={temVinculos ? 'Encerre os vínculos ativos antes de revogar.' : undefined}
                   onClick={() => setConfirmarRevogar(true)}
                 >
@@ -348,7 +350,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
           <h3><Icon name="form" size={17} /> <label htmlFor={obsId}>Observações internas</label></h3>
           <textarea
             id={obsId}
-            className="detail-textarea"
+            className="detail-textarea" readOnly={somenteLeitura}
             rows={3}
             maxLength={1000}
             value={observacoes}
@@ -361,7 +363,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
               type="button"
               className="mini-btn"
               onClick={salvarObservacoes}
-              disabled={salvandoObs || observacoes === (detalhe.observacoes || '')}
+              disabled={somenteLeitura || salvandoObs || observacoes === (detalhe.observacoes || '')}
             >
               <Icon name="save" size={14} /> {salvandoObs ? 'Salvando…' : 'Salvar'}
             </button>
@@ -381,7 +383,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
               <button
                 type="button"
                 className="danger-button"
-                disabled={!justificativa.trim() || Boolean(acao)}
+                disabled={somenteLeitura || !justificativa.trim() || Boolean(acao)}
                 onClick={() => {
                   setConfirmarRejeicao(false);
                   executar(
@@ -414,7 +416,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
               <button
                 type="button"
                 className="danger-button"
-                disabled={!justificativa.trim() || Boolean(acao)}
+                disabled={somenteLeitura || !justificativa.trim() || Boolean(acao)}
                 onClick={() => {
                   setConfirmarRevogar(false);
                   executar('revogar', () => api.revogarAprovacao(id, justificativa.trim()), `Aprovação de ${detalhe.nome} revogada.`);
