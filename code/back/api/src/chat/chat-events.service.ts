@@ -13,7 +13,7 @@ import amqp, {
 } from 'amqp-connection-manager';
 import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import { filter, Observable, Subject } from 'rxjs';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { ChatEventOutboxEntity } from './entities/chat.entity.js';
 
 interface ChatEvent {
@@ -157,22 +157,6 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
     } while (removidos === ChatEventsService.LOTE_LIMPEZA);
   }
 
-  async registrar(
-    manager: EntityManager,
-    chatId: number,
-    revisao: number,
-  ): Promise<void> {
-    const repositorio = manager.getRepository(ChatEventOutboxEntity);
-    await repositorio.save(
-      repositorio.create({
-        id: randomUUID(),
-        chatId,
-        revisao,
-        publicadoEm: null,
-      }),
-    );
-  }
-
   observar(chatId: number): Observable<ChatEvent> {
     return this.eventos.pipe(filter((evento) => evento.chatId === chatId));
   }
@@ -200,7 +184,9 @@ export class ChatEventsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processar(): Promise<void> {
-    for (let i = 0; i < 50 && this.disponivel(); i++) {
+    // Esvazia a fila a cada ciclo (até 500 eventos) para rajadas de recibos
+    // não ficarem para o polling; cada evento continua em sua transação.
+    for (let i = 0; i < 500 && this.disponivel(); i++) {
       const encontrou = await this.dados.transaction(async (manager) => {
         const repositorio = manager.getRepository(ChatEventOutboxEntity);
         const item = await repositorio

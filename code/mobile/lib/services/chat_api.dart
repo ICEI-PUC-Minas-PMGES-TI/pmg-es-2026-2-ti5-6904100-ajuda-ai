@@ -136,6 +136,8 @@ class ChatApi {
     final resposta = await executarRequisicao(
       () async => http.Response.fromStream(await _client.send(request)),
       erroPadrao: 'Não foi possível enviar a imagem',
+      // Até 5 MB em rede móvel: o mesmo prazo de upload usado na web.
+      timeout: const Duration(seconds: 60),
     );
     if (!responseOk(resposta.statusCode)) {
       throw ApiException(

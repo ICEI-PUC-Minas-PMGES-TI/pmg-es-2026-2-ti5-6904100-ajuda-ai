@@ -576,12 +576,20 @@ class _TelaConversaChatState extends State<TelaConversaChat>
     }
   }
 
+  void _descartarImagemPendente() {
+    if (_enviando) return;
+    setState(() {
+      _imagemPendente = null;
+      _imagemClientId = null;
+      _imagemIncerta = false;
+      _erro = null;
+    });
+  }
+
   Future<void> _escolherImagem() async {
     if (_enviando || !_valida || _acesso['podeEnviar'] != true) return;
-    if (_imagemPendente != null) {
-      await _enviarImagem();
-      return;
-    }
+    // Uma imagem pendente pode ser reenviada ou descartada pelo aviso acima
+    // da conversa; escolher outra substitui a pendente por um novo envio.
     final versao = _versaoAcesso;
     FilePickerResult? resultado;
     try {
@@ -659,6 +667,9 @@ class _TelaConversaChatState extends State<TelaConversaChat>
             _imagemClientId = null;
             _imagemIncerta = false;
           }
+          if (erro is ApiException && erro.motivo == 'chat-access-blocked') {
+            _acesso['podeEnviar'] = false;
+          }
         });
         if (erro is ApiException && erro.statusCode == 409) {
           await _carregar();
@@ -718,8 +729,8 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                 ? _escolherImagem
                 : null,
             icon: const Icon(Icons.image_outlined),
-            tooltip: _imagemIncerta
-                ? 'Tentar enviar imagem novamente'
+            tooltip: _imagemPendente != null
+                ? 'Escolher outra imagem'
                 : 'Enviar imagem',
           ),
           IconButton(
@@ -738,6 +749,32 @@ class _TelaConversaChatState extends State<TelaConversaChat>
                 padding: const EdgeInsets.all(12),
                 child: Text(
                   '${_acesso['motivoBloqueio'] ?? 'Conversa disponível somente para consulta.'}',
+                ),
+              ),
+            if (_imagemPendente != null && !_enviando)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      _imagemIncerta
+                          ? 'Envio não confirmado: ${_imagemPendente!.name}. '
+                                'Reenviar não duplica a imagem.'
+                          : 'Imagem não enviada: ${_imagemPendente!.name}',
+                    ),
+                    TextButton(
+                      onPressed: _acesso['podeEnviar'] == true
+                          ? _enviarImagem
+                          : null,
+                      child: const Text('Reenviar imagem'),
+                    ),
+                    TextButton(
+                      onPressed: _descartarImagemPendente,
+                      child: const Text('Descartar imagem'),
+                    ),
+                  ],
                 ),
               ),
             Expanded(

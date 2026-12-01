@@ -59,6 +59,31 @@ describe('limpeza de imagens órfãs do chat', () => {
     ).resolves.toHaveLength(1);
   });
 
+  it('ocupa a chave durante a remoção quando não há reserva e não deixa sobras', async () => {
+    const nome = 'chats/7/sem-reserva.webp';
+    const { c, storage, limpeza } = criarLimpeza([nome]);
+    const ocupadas: number[] = [];
+    vi.mocked(storage.excluir).mockImplementation(async () => {
+      ocupadas.push(
+        (
+          await c.repos.ChatImagemUploadEntity.find({
+            where: { imagemChave: `chat/${nome}` },
+          })
+        ).length,
+      );
+    });
+
+    await limpeza.limparOrfas();
+
+    expect(storage.excluir).toHaveBeenCalledWith('chat', nome);
+    expect(ocupadas).toEqual([1]);
+    await expect(
+      c.repos.ChatImagemUploadEntity.find({
+        where: { imagemChave: `chat/${nome}` },
+      }),
+    ).resolves.toHaveLength(0);
+  });
+
   it('remove blobs antigos sem mensagem nem reserva ativa', async () => {
     const nome = 'chats/7/orfa.webp';
     const { c, storage, limpeza } = criarLimpeza([nome]);

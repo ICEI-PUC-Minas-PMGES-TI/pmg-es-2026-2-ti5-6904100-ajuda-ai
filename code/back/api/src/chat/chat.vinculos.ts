@@ -84,6 +84,19 @@ export async function avancarRevisao(manager: EntityManager, chatId: number) {
   const revisao = (await manager
     .getRepository(ChatEntity)
     .findOne({ where: { id: chatId } }))!.revisao;
+  await registrarEventoChat(manager, chatId, revisao);
+  return revisao;
+}
+
+/**
+ * Único ponto que grava eventos do chat na outbox; roda na transação que
+ * avança a revisão, e o ChatEventsService só publica o que foi confirmado.
+ */
+export async function registrarEventoChat(
+  manager: EntityManager,
+  chatId: number,
+  revisao: number,
+): Promise<void> {
   const outbox = manager.getRepository(ChatEventOutboxEntity);
   await outbox.save(
     outbox.create({
@@ -93,7 +106,6 @@ export async function avancarRevisao(manager: EntityManager, chatId: number) {
       publicadoEm: null,
     }),
   );
-  return revisao;
 }
 
 /** Chamado somente na transação que já detém o lock do ciclo. */

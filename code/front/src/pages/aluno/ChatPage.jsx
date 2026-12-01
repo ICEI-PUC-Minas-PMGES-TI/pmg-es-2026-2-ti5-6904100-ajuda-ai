@@ -472,6 +472,8 @@ function Thread({ chat, email, onVoltar, onAtualizarLista }) {
       if (acessoVigente(versao)) {
         if ([400, 409, 410].includes(error.status))
           idempotenciaImagem.current = null;
+        if (error.motivo === "chat-access-blocked")
+          setAcesso((a) => ({ ...a, podeEnviar: false }));
         bloquear(error);
       }
     } finally {

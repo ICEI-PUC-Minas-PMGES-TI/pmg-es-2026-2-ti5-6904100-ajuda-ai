@@ -868,9 +868,10 @@ export class ChatService {
             anterior.imagemChave !== chaveEstavel &&
             anterior.imagemChave !== chaveAnterior
           )
-            throw new ConflictException(
-              'O identificador já foi usado para outra imagem.',
-            );
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
           if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           return {
@@ -879,7 +880,10 @@ export class ChatService {
           };
         }
         if (!contexto.podeEnviar)
-          throw new ConflictException(contexto.motivoBloqueio!);
+          throw new ConflictException({
+            message: contexto.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
         return {
           tipo: 'novo' as const,
           nome: `chats/${chatId}/${idempotencia}-${hash}.${extensao}`,
@@ -956,9 +960,10 @@ export class ChatService {
             anterior.imagemChave !== chave &&
             anterior.imagemChave !== chaveLegada
           )
-            throw new ConflictException(
-              'O identificador já foi usado para outra imagem.',
-            );
+            throw new ConflictException({
+              message: 'O identificador já foi usado para outra imagem.',
+              motivo: 'chat-idempotency-conflict',
+            });
           if (!mensagemNoHistorico(anterior.id, c.intervalos))
             throw new GoneException('Esta imagem não está mais disponível.');
           if (reserva) await reservas.delete({ imagemChave: chave });
@@ -968,7 +973,11 @@ export class ChatService {
           throw new ConflictException(
             'A reserva da imagem expirou. Envie a imagem novamente.',
           );
-        if (!c.podeEnviar) throw new ConflictException(c.motivoBloqueio!);
+        if (!c.podeEnviar)
+          throw new ConflictException({
+            message: c.motivoBloqueio!,
+            motivo: 'chat-access-blocked',
+          });
         const mensagem = await repoMensagens.save(
           repoMensagens.create({
             chatId,
@@ -1045,9 +1054,10 @@ export class ChatService {
                 anterior.imagemChave !== chave &&
                 anterior.imagemChave !== chaveLegada
               )
-                throw new ConflictException(
-                  'O identificador já foi usado para outra imagem.',
-                );
+                throw new ConflictException({
+                  message: 'O identificador já foi usado para outra imagem.',
+                  motivo: 'chat-idempotency-conflict',
+                });
               if (!mensagemNoHistorico(anterior.id, contexto.intervalos))
                 throw new GoneException('Esta imagem não está mais disponível.');
               await manager

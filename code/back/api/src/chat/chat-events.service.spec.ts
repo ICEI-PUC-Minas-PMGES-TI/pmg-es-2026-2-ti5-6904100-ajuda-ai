@@ -3,6 +3,7 @@ import type { ConsumeMessage, ConfirmChannel } from 'amqplib';
 import type { DataSource, EntityManager } from 'typeorm';
 import { ChatEventOutboxEntity } from './entities/chat.entity.js';
 import { ChatEventsService } from './chat-events.service.js';
+import { registrarEventoChat } from './chat.vinculos.js';
 
 const evento = {
   id: '7e6bf627-54ca-487e-8f02-dbcfbdc79c17',
@@ -63,12 +64,7 @@ describe('ChatEventsService', () => {
         return repositorio;
       }),
     } as unknown as EntityManager;
-    const service = new ChatEventsService(
-      new ConfigService({}),
-      {} as DataSource,
-    );
-
-    await service.registrar(manager, evento.chatId, evento.revisao);
+    await registrarEventoChat(manager, evento.chatId, evento.revisao);
 
     expect(salvo).toEqual([
       expect.objectContaining({

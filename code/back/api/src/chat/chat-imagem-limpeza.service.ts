@@ -87,16 +87,24 @@ export class ChatImagemLimpezaService implements OnModuleInit, OnModuleDestroy {
             lock: { mode: 'pessimistic_write' },
           });
           if (reserva && reserva.atualizadoEm > limite) return false;
+          // Sem reserva não há linha para travar: uma reserva provisória ocupa a
+          // chave até o commit, e um envio concorrente (upsert) espera por ela
+          // em vez de confirmar uma mensagem cujo blob está sendo apagado.
+          if (!reserva)
+            await reservas.save(reservas.create({ imagemChave: chave }));
           const mensagem = await manager
             .getRepository(MensagemChatEntity)
             .findOne({ where: { imagemChave: chave } });
-          if (mensagem) return false;
+          if (mensagem) {
+            if (!reserva) await reservas.delete({ imagemChave: chave });
+            return false;
+          }
           try {
             await this.storage.excluir('chat', blobNames[i]!);
           } catch (erro) {
             if (!(erro instanceof NotFoundException)) throw erro;
           }
-          if (reserva) await reservas.delete({ imagemChave: chave });
+          await reservas.delete({ imagemChave: chave });
           return true;
         });
         if (removida) this.logger.log('Imagem órfã antiga do chat removida.');
