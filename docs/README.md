@@ -61,6 +61,8 @@ _O Ajuda-a propõe o desenvolvimento de uma plataforma voltada à integração e
    8.1. Cenários <br />
    8.2. Avaliação <br />
 
+9. [Implementação de testes — Funcionalidades Desejáveis](9.testes_funcionalidades_desejaveis.md#testes-desejaveis) <br />
+
 [Documento de Arquitetura de Software — versão final](DOCUMENTO_ARQUITETURA_SOFTWARE.md)
 
 [Ferramentas](#ferramentas "Ferramentas")<br />
