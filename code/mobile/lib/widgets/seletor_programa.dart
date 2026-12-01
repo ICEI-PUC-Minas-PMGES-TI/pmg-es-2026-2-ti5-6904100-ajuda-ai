@@ -46,65 +46,75 @@ class SeletorPrograma extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                key: chaveDropdown,
-                value: valor,
-                isExpanded: true,
-                borderRadius: BorderRadius.circular(14),
-                dropdownColor: Colors.white,
-                focusColor: Colors.transparent,
-                elevation: 4,
-                icon: const Icon(Icons.expand_more, color: AppColors.primary),
-                hint: Text(dica),
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  color: AppColors.ink,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-                selectedItemBuilder: (context) => [
-                  for (final p in programas)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(titulo(p), overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                items: [
-                  for (final p in programas)
-                    DropdownMenuItem<String>(
-                      value: p['codigo'] as String,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              titulo(p),
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontWeight: p['codigo'] == valor
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: p['codigo'] == valor
-                                    ? AppColors.primary
-                                    : AppColors.ink,
+            // O item atual do menu recebe o foco ao abrir; sem isto o realce
+            // seria o cinza padrão do tema.
+            child: Theme(
+              data: Theme.of(context).copyWith(
+                focusColor: AppColors.primary.withValues(alpha: 0.08),
+                highlightColor: AppColors.primary.withValues(alpha: 0.08),
+                hoverColor: AppColors.primary.withValues(alpha: 0.05),
+                splashColor: AppColors.primary.withValues(alpha: 0.10),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: chaveDropdown,
+                  value: valor,
+                  isExpanded: true,
+                  borderRadius: BorderRadius.circular(14),
+                  dropdownColor: Colors.white,
+                  focusColor: Colors.transparent,
+                  elevation: 4,
+                  icon: const Icon(Icons.expand_more, color: AppColors.primary),
+                  hint: Text(dica),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    color: AppColors.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  selectedItemBuilder: (context) => [
+                    for (final p in programas)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(titulo(p), overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  items: [
+                    for (final p in programas)
+                      DropdownMenuItem<String>(
+                        value: p['codigo'] as String,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                titulo(p),
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: p['codigo'] == valor
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: p['codigo'] == valor
+                                      ? AppColors.primary
+                                      : AppColors.ink,
+                                ),
                               ),
                             ),
-                          ),
-                          if (p['codigo'] == valor)
-                            const Icon(
-                              Icons.check,
-                              size: 18,
-                              color: AppColors.primary,
-                            ),
-                        ],
+                            if (p['codigo'] == valor)
+                              const Icon(
+                                Icons.check,
+                                size: 18,
+                                color: AppColors.primary,
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-                onChanged: habilitado
-                    ? (codigo) {
-                        if (codigo != null) onSelecionar(codigo);
-                      }
-                    : null,
+                  ],
+                  onChanged: habilitado
+                      ? (codigo) {
+                          if (codigo != null) onSelecionar(codigo);
+                        }
+                      : null,
+                ),
               ),
             ),
           ),

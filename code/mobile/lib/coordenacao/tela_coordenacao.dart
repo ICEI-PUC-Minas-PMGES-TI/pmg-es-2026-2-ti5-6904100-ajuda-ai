@@ -446,33 +446,19 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
               child: Row(
                 children: [
-                  Expanded(
-                    child: _programas.isEmpty
-                        ? const Text(
-                            'Coordenação',
-                            style: TextStyle(
-                              color: AppColors.ink,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          )
-                        : SeletorPrograma(
-                            chaveDropdown: const ValueKey(
-                              'programa-coordenacao',
-                            ),
-                            programas: _programas,
-                            atual: _programa,
-                            dica: 'Selecione o programa/ciclo',
-                            habilitado:
-                                !_carregandoProgramas &&
-                                _erroProgramas == null,
-                            onSelecionar: _selecionarPrograma,
-                          ),
+                  const Expanded(
+                    child: Text(
+                      'Coordenação',
+                      style: TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 6),
                   _BotaoTopo(
                     tooltip: 'Feed do programa',
                     onPressed: () => _abrirDestino('feed', const {}),
@@ -491,6 +477,22 @@ class _TelaCoordenacaoState extends State<TelaCoordenacao> {
                 ],
               ),
             ),
+            // Linha própria: o seletor usa a largura toda e mostra o nome
+            // completo do programa, no campo e no menu.
+            if (_programas.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                child: SeletorPrograma(
+                  chaveDropdown: const ValueKey('programa-coordenacao'),
+                  programas: _programas,
+                  atual: _programa,
+                  dica: 'Selecione o programa/ciclo',
+                  habilitado: !_carregandoProgramas && _erroProgramas == null,
+                  onSelecionar: _selecionarPrograma,
+                ),
+              )
+            else
+              const SizedBox(height: 8),
             if (_avisoPrograma != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
