@@ -61,6 +61,8 @@ _O Ajuda-a propõe o desenvolvimento de uma plataforma voltada à integração e
    8.1. Cenários <br />
    8.2. Avaliação <br />
 
+[Documento de Arquitetura de Software — versão final](DOCUMENTO_ARQUITETURA_SOFTWARE.md)
+
 [Ferramentas](#ferramentas "Ferramentas")<br />
 
 <a name="ferramentas"></a>
