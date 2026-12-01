@@ -995,6 +995,7 @@ export class EncontrosService {
       id: string;
       inicio: Date;
       local: string;
+      programa: string;
     }) => NovaNotificacao,
   ): Promise<void> {
     if (!this.notificacoes || !destinatarios.length) return;
@@ -1002,6 +1003,7 @@ export class EncontrosService {
       id: encontro.id,
       inicio: new Date(encontro.inicio),
       local: encontro.local.nome,
+      programa: encontro.programa,
     });
     await this.notificacoes.criarParaUsuarios(executor, destinatarios, aviso);
   }

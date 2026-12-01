@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { api } from '../../api/client';
 import { textoPreferenciaGenero } from '../../components/PreferenciaGenero';
 import Icon from '../../components/Icon';
+import HistoricoCandidatura from '../../components/HistoricoCandidatura';
 import Modal from '../../components/Modal';
 import { textoResposta } from '../../components/PerguntasAdicionais';
 import { Avatar, badgeClass, dataCurta, DefinirPadrinho, RequisitosDeclarados } from './comum';
@@ -57,12 +58,14 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
   const temExtras = detalhe?.respostas?.extras && Object.keys(detalhe.respostas.extras).length > 0;
   useEffect(() => {
     if (!temExtras) return undefined;
+    const foto = detalhe?.respostas?._servidor?.formulario;
+    if (foto?.perguntas) {setPerguntas(Object.fromEntries(foto.perguntas.map(p=>[p.id,p.enunciado]))); return undefined;}
     let ativo = true;
     api.formularioCoordenacao(tipoFormulario, detalhe.programa)
       .then((f) => { if (ativo) setPerguntas(Object.fromEntries((f.perguntas || []).map((p) => [p.id, p.enunciado]))); })
       .catch(() => {});
     return () => { ativo = false; };
-  }, [temExtras, tipoFormulario, detalhe?.programa]);
+  }, [temExtras, tipoFormulario, detalhe?.programa, detalhe?.respostas?._servidor?.formulario]);
 
   async function executar(nome, fn, mensagem, opcoes = {}) {
     setAcao(nome);
@@ -158,6 +161,7 @@ export default function CandidaturaDetalhe({ id, programa, modoApadrinhado, onFe
 
       <AbasAnalise aba={abaAtiva} onMudar={setAba} conferencia={Boolean(detalhe.conferencia)} />
       <div className="detail-flow">
+        <HistoricoCandidatura respostas={r}/>
         {somenteLeitura && <p className="field-hint" role="status">Programa histórico encerrado: candidatura somente para consulta.</p>}
         <div className="analysis-panel" hidden={abaAtiva !== 'conferencia'}>
         <ConferenciaAcademica

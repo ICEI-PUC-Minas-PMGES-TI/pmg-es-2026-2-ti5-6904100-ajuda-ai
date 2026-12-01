@@ -7,6 +7,7 @@ import {
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -1644,7 +1645,50 @@ export class MatchingService {
     return par;
   }
 
-  async aprovar(id: number, responsavel: string) {
+  async aprovarEmLote(programa: string, ids: number[], responsavel: string) {
+    if (
+      !/^\d{4}\/[12]$/.test(programa) ||
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 50 ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => !Number.isSafeInteger(id) || id < 1)
+    )
+      throw new BadRequestException(
+        'Selecione de 1 a 50 sugestões distintas de um programa.',
+      );
+    const resultados: Array<{
+      id: number;
+      situacao: string;
+      vinculoId?: number;
+      motivo?: string;
+    }> = [];
+    // Uma transação por sugestão: os mesmos locks e a idempotência da ação
+    // individual. A seleção é explícita; nenhum par fora dela é confirmado.
+    for (const id of ids) {
+      try {
+        const aprovado = await this.aprovar(id, responsavel, programa);
+        resultados.push({
+          id,
+          situacao: 'aprovada',
+          vinculoId: aprovado.vinculo.id,
+        });
+      } catch (erro) {
+        const conhecido =
+          erro instanceof HttpException && erro.getStatus() < 500;
+        resultados.push({
+          id,
+          situacao: conhecido ? 'nao_aprovada' : 'indeterminado',
+          motivo: conhecido
+            ? erro.message
+            : 'Não foi possível confirmar o resultado. Atualize e repita a operação para conferir.',
+        });
+      }
+    }
+    return { programa, resultados };
+  }
+
+  async aprovar(id: number, responsavel: string, programaEsperado?: string) {
     const resultado = await this.dados.transaction(async (manager) => {
       const inicial = await manager
         .getRepository(MatchingSugestaoEntity)
@@ -1652,6 +1696,10 @@ export class MatchingService {
       if (!inicial) throw new NotFoundException('Sugestão não encontrada.');
       // A ordem começa sempre pelo ciclo; nenhuma sugestão é bloqueada antes dele.
       const programa = await this.programaPorId(manager, inicial.programaId);
+      if (programaEsperado && programa.codigo !== programaEsperado)
+        throw new BadRequestException(
+          'A sugestão não pertence ao programa selecionado.',
+        );
       const config = await this.configuracaoAtual(manager, programa.id, true);
       const sugestao = await manager
         .getRepository(MatchingSugestaoEntity)

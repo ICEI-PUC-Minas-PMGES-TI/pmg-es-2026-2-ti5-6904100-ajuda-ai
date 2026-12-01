@@ -52,7 +52,12 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
     })),
   };
   const token = (conta = email, escopo = 'acesso') =>
-    assinarSessaoTeste(app, { sub: conta, email: conta, perfil: 'nenhuma', escopo });
+    assinarSessaoTeste(app, {
+      sub: conta,
+      email: conta,
+      perfil: 'nenhuma',
+      escopo,
+    });
   const http = () => request(app.getHttpServer());
   const enviar = (dados: Record<string, unknown> = {}) =>
     http()
@@ -136,6 +141,155 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
     await app?.close();
   });
 
+  const lerEdicao = (conta = email, programa = ciclo) =>
+    http()
+      .get(`/cadastro/candidatura?programa=${encodeURIComponent(programa)}`)
+      .set('Authorization', `Bearer ${token(conta)}`);
+  const editar = (respostas: unknown, versaoBase = 1, programa = ciclo) =>
+    http()
+      .patch('/cadastro/candidatura')
+      .set('Authorization', `Bearer ${token()}`)
+      .send({ programa, versaoBase, respostas });
+
+  it('edita respostas próprias, preserva versão original e invalida a conferência sem vazar notas internas', async () => {
+    await enviar().expect(201);
+    await conferirTudo(service, participacoes[0].id);
+    participacoes[0].status = 'em_analise';
+    const antes = structuredClone(participacoes[0].respostas!);
+    const r = await editar({
+      ...antes,
+      motivacao: 'Quero apoiar projetos.',
+      _servidor: { versaoRespostas: 999, edicoes: [] },
+    }).expect(200);
+    expect(r.body.versao).toBe(2);
+    expect(r.body.registro.status).toBe('pendente');
+    expect(r.body.registro.respostas._servidor.edicoes[0]).toMatchObject({
+      versao: 1,
+      por: email,
+      respostas: { motivacao: antes.motivacao },
+    });
+    expect(r.body.registro.respostas._servidor.formulario).toEqual(
+      antes._servidor?.formulario,
+    );
+    expect(JSON.stringify(r.body)).not.toContain('invalidadaEm');
+    expect(participacoes[0].verificacao?.atual).toBeNull();
+    expect(participacoes[0].verificacao?.anteriores).toHaveLength(1);
+    const itensConferidos = (
+      await service.itensDaConferencia(participacoes[0])
+    ).map((i) => ({ id: i.id, atende: true }));
+    await expect(
+      service.registrarVerificacao(
+        participacoes[0].id,
+        { itens: itensConferidos, versaoRespostas: 1 },
+        'coord',
+      ),
+    ).rejects.toThrow(/respostas.*mudaram/i);
+    await expect(
+      service.registrarVerificacao(
+        participacoes[0].id,
+        { itens: itensConferidos },
+        'coord',
+      ),
+    ).rejects.toThrow(/respostas.*mudaram/i);
+    await expect(
+      service.aprovarCandidatura(participacoes[0].id, 'coord'),
+    ).rejects.toThrow(/conferência/i);
+    await conferirTudo(service, participacoes[0].id);
+    expect(participacoes[0].verificacao?.anteriores.every(Boolean)).toBe(true);
+  });
+
+  it('repetir a mesma edição não cria outra versão; conflito entre edições não sobrescreve a vencedora', async () => {
+    await enviar().expect(201);
+    const r = { ...participacoes[0].respostas!, motivacao: 'Nova motivação.' };
+    await editar(r).expect(200);
+    await editar(r).expect(200);
+    const conflito = await editar({
+      ...r,
+      motivacao: 'Edição concorrente.',
+    }).expect(409);
+    expect(conflito.body.message).toMatch(/Recarregue/);
+    expect(participacoes[0].respostas?._servidor?.edicoes).toHaveLength(1);
+    expect(participacoes[0].respostas?.motivacao).toBe(r.motivacao);
+  });
+
+  it('valida contra o formulário original mesmo após publicação de perguntas diferentes', async () => {
+    await enviar().expect(201);
+    formularios[0].perguntas = [{ ...pergunta, id: 'nova', opcoes: ['Outra'] }];
+    const consulta = await lerEdicao().expect(200);
+    expect(consulta.body.perguntas[0].id).toBe('apoio');
+    await editar({
+      ...participacoes[0].respostas!,
+      extras: { apoio: 'Carreira' },
+    }).expect(200);
+    await editar(
+      { ...participacoes[0].respostas!, extras: { nova: 'Outra' } },
+      2,
+    ).expect(400);
+  });
+
+  it('edição exige identidade, candidatura própria e programa explícito', async () => {
+    await enviar().expect(201);
+    await http().get('/cadastro/candidatura').expect(401);
+    await lerEdicao('outra@pucminas.edu.br').expect(404);
+    await lerEdicao(email, '').expect(400);
+    await http()
+      .patch('/cadastro/candidatura')
+      .set('Authorization', `Bearer ${token('outra@pucminas.edu.br')}`)
+      .send({
+        programa: ciclo,
+        versaoBase: 1,
+        respostas: participacoes[0].respostas,
+      })
+      .expect(404);
+    await editar({ ...participacoes[0].respostas!, periodo: 1 }).expect(400);
+    await editar({ ...participacoes[0].respostas!, areas: [] }).expect(400);
+  });
+
+  it.each(['aprovado', 'nao_aprovado', 'concluido'] as const)(
+    'bloqueia edição de candidatura decidida: %s',
+    async (status) => {
+      await enviar().expect(201);
+      participacoes[0].status = status;
+      expect((await lerEdicao().expect(200)).body.podeEditar).toBe(false);
+      await editar({
+        ...participacoes[0].respostas!,
+        motivacao: 'Tentativa',
+      }).expect(409);
+    },
+  );
+
+  it('bloqueios de programa, formulário e histórico valem na consulta e na gravação', async () => {
+    await enviar().expect(201);
+    programas[0].inscricoesAbertas = false;
+    expect((await lerEdicao().expect(200)).body.podeEditar).toBe(false);
+    await editar(participacoes[0].respostas).expect(409);
+    programas[0].inscricoesAbertas = true;
+    formularios[0].encerradoEm = new Date();
+    await editar(participacoes[0].respostas).expect(409);
+    formularios[0].encerradoEm = null;
+    participacoes[0].terminoEm = new Date();
+    await editar(participacoes[0].respostas).expect(409);
+  });
+
+  it('apadrinhado edita respostas próprias e continua pendente, sem trocar de modalidade', async () => {
+    formularios.push({ ...formularios[0], id: 2, tipo: 'apadrinhado' });
+    await enviar({
+      periodo: 1,
+      tipoParticipacao: 'apadrinhado',
+      respostas: {
+        expectativa: 'Aprender com apoio.',
+        declaraPrimeiroPeriodo: true,
+      },
+    }).expect(201);
+    const r = await editar({
+      ...participacoes[0].respostas!,
+      expectativa: 'Preciso de apoio nas disciplinas.',
+    }).expect(200);
+    expect(r.body.registro.papel).toBe('apadrinhado');
+    expect(r.body.registro.status).toBe('pendente');
+    await editar({ ...participacoes[0].respostas!, periodo: 3 }, 2).expect(400);
+  });
+
   async function completar(conta = email) {
     return http()
       .put('/cadastro/perfil')
@@ -148,14 +302,33 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
     '%s conserva a sessão de origem e não permite sobreviver ao logout',
     async (rota) => {
       const original = token();
-      const resposta = rota === '/cadastro'
-        ? await enviar().set('Authorization', `Bearer ${original}`).expect(201)
-        : await http().put('/cadastro/perfil').set('Authorization', `Bearer ${original}`).send(perfil).expect(200);
+      const resposta =
+        rota === '/cadastro'
+          ? await enviar()
+              .set('Authorization', `Bearer ${original}`)
+              .expect(201)
+          : await http()
+              .put('/cadastro/perfil')
+              .set('Authorization', `Bearer ${original}`)
+              .send(perfil)
+              .expect(200);
       const derivado = resposta.body.accessToken;
-      expect(app.get(JwtService).verify(derivado).sid).toBe(app.get(JwtService).verify(original).sid);
-      await http().post('/auth/logout').set('Authorization', `Bearer ${derivado}`).expect(200);
-      await http().get('/me').set('Authorization', `Bearer ${original}`).expect(401);
-      await http().put('/cadastro/perfil').set('Authorization', `Bearer ${original}`).send(perfil).expect(401);
+      expect(app.get(JwtService).verify(derivado).sid).toBe(
+        app.get(JwtService).verify(original).sid,
+      );
+      await http()
+        .post('/auth/logout')
+        .set('Authorization', `Bearer ${derivado}`)
+        .expect(200);
+      await http()
+        .get('/me')
+        .set('Authorization', `Bearer ${original}`)
+        .expect(401);
+      await http()
+        .put('/cadastro/perfil')
+        .set('Authorization', `Bearer ${original}`)
+        .send(perfil)
+        .expect(401);
       await enviar().set('Authorization', `Bearer ${original}`).expect(401);
     },
   );

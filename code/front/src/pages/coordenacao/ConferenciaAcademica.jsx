@@ -109,6 +109,7 @@ export default function ConferenciaAcademica({ participacaoId, conferencia, onRe
         participacaoId,
         itens.map((i) => ({ id: i.id, atende: marcacoes[i.id] })),
         observacoes.trim(),
+        conferencia.versaoRespostas ?? 1,
       );
       setObservacoes('');
       onRegistrada?.(atualizado);

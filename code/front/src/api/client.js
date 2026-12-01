@@ -274,6 +274,11 @@ export async function streamChatMessages(chatId, email, onEvent, signal, onStatu
 }
 
 export const api = {
+  encontroAluno(id) { return request(`/me/encontros/${encodeURIComponent(id)}`, {aluno:getAlunoSession()?.email || '__sem_sessao__'}); },
+  missoesAluno() { return request('/me/missoes', {aluno:getAlunoSession()?.email || '__sem_sessao__'}); },
+  edicaoCandidatura(programa) { return request(`/cadastro/candidatura?programa=${encodeURIComponent(programa)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' }); },
+  editarCandidatura(programa, versaoBase, respostas) { return request('/cadastro/candidatura', { method: 'PATCH', body: { programa, versaoBase, respostas }, aluno: getAlunoSession()?.email || '__sem_sessao__' }); },
+  aprovarLoteMatching(programa, ids) { return request('/coordenacao/matching/sugestoes/aprovar-lote', { method: 'POST', body: { programa, ids, confirmar: true }, signal: AbortSignal.timeout(120000) }); },
   logout(token) { return request('/auth/logout', { method: 'POST', token }); },
   regrasXp() { return request('/coordenacao/regras-xp'); },
   regraXp(id) { return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`); },
@@ -385,8 +390,8 @@ export const api = {
     return request(`/coordenacao/candidaturas/${id}/revogar`, { method: 'POST', body: { justificativa } });
   },
   /** Conferência acadêmica (F09): itens = [{ id, atende }]. Devolve o detalhe atualizado. */
-  registrarVerificacao(id, itens, observacoes) {
-    return request(`/coordenacao/candidaturas/${id}/verificacao`, { method: 'PUT', body: { itens, observacoes } });
+  registrarVerificacao(id, itens, observacoes, versaoRespostas) {
+    return request(`/coordenacao/candidaturas/${id}/verificacao`, { method: 'PUT', body: { itens, observacoes, versaoRespostas } });
   },
   encerrarVinculo(id, vinculoId) {
     return request(`/coordenacao/candidaturas/${id}/vinculos/${vinculoId}/encerrar`, { method: 'POST' });

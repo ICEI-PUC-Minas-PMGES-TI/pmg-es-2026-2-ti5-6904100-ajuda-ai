@@ -117,6 +117,61 @@ Map<String, dynamic> _programaComAcoes({
 
 void main() {
   testWidgets(
+    'lote exige seleção e confirmação e mostra o resultado por sugestão',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var envios = 0;
+      final api = CoordenacaoApi(
+        accessToken: 'coord',
+        baseUrl: '',
+        client: MockClient((r) async {
+          if (r.url.path == '/coordenacao/matching/sugestoes/aprovar-lote') {
+            envios++;
+            expect(jsonDecode(r.body), {
+              'programa': '2026/2',
+              'ids': [7],
+              'confirmar': true,
+            });
+            return _json({
+              'programa': '2026/2',
+              'resultados': [
+                {'id': 7, 'situacao': 'aprovada', 'vinculoId': 99},
+              ],
+            });
+          }
+          if (r.url.path == '/coordenacao/matching') return _json(_visao);
+          if (r.url.path == '/coordenacao/matching/sugestoes') {
+            return _json(envios == 0 ? [_sugestao] : []);
+          }
+          return _json([]);
+        }),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TelaMatchingCoord(api: api, programa: '2026/2'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Selecionar até 50'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Selecionar até 50'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Aprovar 1 selecionadas'));
+      await tester.pumpAndSettle();
+      expect(envios, 0);
+      await tester.tap(find.text('Confirmar aprovações'));
+      await tester.pumpAndSettle();
+      expect(envios, 1);
+      expect(find.text('Sugestão 7: aprovada'), findsOneWidget);
+      expect(find.text('Vínculo 99 confirmado.'), findsOneWidget);
+    },
+  );
+  testWidgets(
     '409 preserva configuração e exige carregar a versão atual antes de salvar',
     (tester) async {
       tester.view.physicalSize = const Size(412, 1800);
@@ -161,7 +216,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Editar configuração'));
+      await tester.scrollUntilVisible(
+        find.text('Editar configuração'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Editar configuração'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Salvar configuração'));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'configuracoes/tela_config_suporte.dart';
 import 'sessao_usuario.dart';
+import 'tela_editar_candidatura.dart';
 import 'status_participacao.dart';
 import 'widgets/app_bottom_navigation.dart';
 import 'widgets/navegacao_app.dart';
@@ -188,6 +189,14 @@ class _StatusCandidaturaPageState extends State<StatusCandidaturaPage> {
                   ),
                   Text(_sessao.status.titulo),
                   Text('Ciclo: ${_sessao.programaAtual}'),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const EditarCandidaturaPage(),
+                      ),
+                    ),
+                    child: const Text('Respostas e alterações'),
+                  ),
                   TextButton(
                     onPressed: () => Navigator.of(context).pushReplacement(
                       MaterialPageRoute<void>(

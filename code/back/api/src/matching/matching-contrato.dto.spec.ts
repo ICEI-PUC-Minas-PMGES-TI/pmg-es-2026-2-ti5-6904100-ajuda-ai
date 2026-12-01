@@ -4,6 +4,7 @@ import { CriterioMatchingDto } from './dto/matching.dto.js';
 import { ParticipacoesService } from '../participacoes/participacoes.service.js';
 import type { Repository } from 'typeorm';
 import type { ParticipacaoEntity } from '../participacoes/entities/participacao.entity.js';
+import type { RespostasCadastro } from '../participacoes/entities/participacao.entity.js';
 import type { ProgramaEntity } from '../programas/entities/programa.entity.js';
 
 describe('Entrada e persistência dos critérios', () => {
@@ -71,7 +72,7 @@ describe('Entrada e persistência dos critérios', () => {
       _servidor: { decisao: { resultado: 'aprovado' } },
     };
     const anterior = structuredClone(entrada);
-    const resposta = limpar(entrada);
+    const resposta = limpar(entrada as unknown as RespostasCadastro);
     expect(resposta.preferenciaGenero).toEqual(preferenciaGenero);
     expect(resposta.genero).toBe('Masculino');
     expect(resposta.bolsistaProuni).toBe(false);

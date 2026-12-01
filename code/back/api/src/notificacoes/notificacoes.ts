@@ -55,12 +55,13 @@ export function notificacaoMissaoNova(missao: {
   id: string;
   titulo: string;
   xp: number;
+  ciclo?: string;
 }): NovaNotificacao {
   return {
     tipo: 'MISSAO_NOVA',
     titulo: 'Nova missão disponível',
     mensagem: `${missao.titulo} · ${missao.xp} XP`,
-    link: '/missoes',
+    link: linkDoCiclo(`/missoes/${missao.id}`, missao.ciclo),
     chave: `${CHAVE_MISSAO_NOVA}${missao.id}`,
   };
 }
@@ -80,7 +81,7 @@ export function notificacaoNivel(xpAcumulado: number): NovaNotificacao {
 
 export function notificacaoResgate(
   desfecho: 'entregue' | 'cancelado',
-  resgate: { id: string; nome: string },
+  resgate: { id: string; nome: string; programa?: string },
 ): NovaNotificacao {
   const entregue = desfecho === 'entregue';
   return {
@@ -89,7 +90,7 @@ export function notificacaoResgate(
     mensagem: entregue
       ? `Seu resgate de ${resgate.nome} foi entregue.`
       : `Seu resgate de ${resgate.nome} foi cancelado e as moedas voltaram para a sua carteira.`,
-    link: `/lojinha/resgates/${resgate.id}`,
+    link: linkDoCiclo(`/lojinha/resgates/${resgate.id}`, resgate.programa),
     chave: `resgate-${desfecho}:${resgate.id}`,
   };
 }
@@ -117,8 +118,10 @@ export function notificacaoConquista(conquista: {
   };
 }
 
-function linkDoCiclo(caminho: string, programa: string): string {
-  return `${caminho}?ciclo=${encodeURIComponent(programa)}`;
+function linkDoCiclo(caminho: string, programa?: string): string {
+  return programa
+    ? `${caminho}?ciclo=${encodeURIComponent(programa)}`
+    : caminho;
 }
 
 export function notificacaoCandidatura(
@@ -218,6 +221,7 @@ export interface EncontroParaAviso {
   id: string;
   inicio: Date;
   local: string;
+  programa?: string;
 }
 
 export function notificacaoConviteEncontro(
@@ -227,7 +231,7 @@ export function notificacaoConviteEncontro(
     tipo: 'CONVITE_ENCONTRO',
     titulo: 'Convite para um encontro',
     mensagem: `Seu padrinho marcou um encontro em ${encontro.local}, ${quandoDoEncontro(encontro.inicio)}. Responda se você vai.`,
-    link: `/encontros/${encontro.id}`,
+    link: linkDoCiclo(`/encontros/${encontro.id}`, encontro.programa),
     chave: `encontro-convite:${encontro.id}`,
   };
 }
@@ -244,7 +248,7 @@ export function notificacaoEncontroAlterado(
     tipo: 'ENCONTRO_ALTERADO',
     titulo: 'Encontro remarcado',
     mensagem: `O encontro${antes} passou para ${encontro.local}, ${quandoDoEncontro(encontro.inicio)}. Confirme de novo se você vai.`,
-    link: `/encontros/${encontro.id}`,
+    link: linkDoCiclo(`/encontros/${encontro.id}`, encontro.programa),
     chave: `encontro-alterado:${encontro.id}:${alteradoEm}`,
   };
 }
@@ -257,7 +261,7 @@ export function notificacaoEncontroEditado(
     tipo: 'ENCONTRO_ALTERADO',
     titulo: 'Encontro atualizado',
     mensagem: `Seu padrinho mudou a descrição do encontro de ${quandoDoEncontro(encontro.inicio)} em ${encontro.local}. Abra para ver o que mudou.`,
-    link: `/encontros/${encontro.id}`,
+    link: linkDoCiclo(`/encontros/${encontro.id}`, encontro.programa),
     chave: `encontro-editado:${encontro.id}:${alteradoEm}`,
   };
 }
@@ -269,7 +273,7 @@ export function notificacaoEncontroCancelado(
     tipo: 'ENCONTRO_CANCELADO',
     titulo: 'Encontro cancelado',
     mensagem: `O encontro de ${quandoDoEncontro(encontro.inicio)} em ${encontro.local} foi cancelado.`,
-    link: `/encontros/${encontro.id}`,
+    link: linkDoCiclo(`/encontros/${encontro.id}`, encontro.programa),
     chave: `encontro-cancelado:${encontro.id}`,
   };
 }

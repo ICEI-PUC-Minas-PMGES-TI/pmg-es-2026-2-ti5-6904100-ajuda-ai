@@ -134,7 +134,11 @@ class TelaComprovante extends StatelessWidget {
     final situacao = situacaoDoResgate(resgate);
     final entregueEm = _data(resgate['entregueEm']);
     final canceladoEm = _data(resgate['canceladoEm']);
-    final (IconData icone, Color corIcone, Color fundoIcone) = switch (situacao) {
+    final (
+      IconData icone,
+      Color corIcone,
+      Color fundoIcone,
+    ) = switch (situacao) {
       'cancelado' => (
         Icons.close_rounded,
         CoresLojinha.perigo,
@@ -145,18 +149,20 @@ class TelaComprovante extends StatelessWidget {
         AppAccents.success,
         AppAccents.successBg,
       ),
-      _ => recemFeito
-          ? (Icons.check_rounded, AppAccents.success, AppAccents.successBg)
-          : (
-              Icons.schedule_rounded,
-              AppAccents.iconeLaranja,
-              AppAccents.tileLaranja,
-            ),
+      _ =>
+        recemFeito
+            ? (Icons.check_rounded, AppAccents.success, AppAccents.successBg)
+            : (
+                Icons.schedule_rounded,
+                AppAccents.iconeLaranja,
+                AppAccents.tileLaranja,
+              ),
     };
     final titulo = switch (situacao) {
       'cancelado' => 'Resgate cancelado',
       'entregue' => 'Recompensa entregue',
-      _ => recemFeito ? 'Resgate realizado com sucesso!' : 'Aguardando retirada',
+      _ =>
+        recemFeito ? 'Resgate realizado com sucesso!' : 'Aguardando retirada',
     };
     final subtitulo = switch (situacao) {
       'cancelado' =>
@@ -166,15 +172,21 @@ class TelaComprovante extends StatelessWidget {
       'entregue' =>
         'Você retirou esta recompensa'
             '${entregueEm == null ? '' : ' em ${formatarDataHora(entregueEm)}'}.',
-      _ => recemFeito
-          ? 'Seu resgate foi registrado. Veja os detalhes abaixo.'
-          : 'Apresente o código na coordenação para retirar.',
+      _ =>
+        recemFeito
+            ? 'Seu resgate foi registrado. Veja os detalhes abaixo.'
+            : 'Apresente o código na coordenação para retirar.',
     };
     return EstruturaLojinha(
       titulo: 'Comprovante',
       corpo: ListView(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
         children: [
+          Text(
+            resgate['programa'] != null
+                ? 'Programa ${resgate['programa']}'
+                : 'Programa não identificado no registro legado.',
+          ),
           Center(
             child: Container(
               width: 64,
@@ -212,10 +224,7 @@ class TelaComprovante extends StatelessWidget {
             const SizedBox(height: 12),
             CartaoLojinha(
               cor: CoresLojinha.perigoFundo,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Text(
                 'Motivo: ${resgate['motivoCancelamento']}',
                 style: const TextStyle(

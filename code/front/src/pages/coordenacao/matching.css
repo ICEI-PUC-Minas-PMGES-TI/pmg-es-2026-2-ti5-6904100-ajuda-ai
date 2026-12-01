@@ -9,6 +9,7 @@
   line-height: 1.5;
 }
 .matching-page .matching-run-actions { gap: 10px; }
+.matching-page .matching-row > input[type="checkbox"] { appearance: auto; width: 18px; height: 18px; min-height: 18px; grid-column: 1 / -1; accent-color: #6b4aba; }
 .matching-page .matching-run-actions > a, .matching-page .matching-run-actions > button { min-height: 44px; border-radius: 10px; font-size: .8rem; }
 .matching-page .primary-button:disabled { background: #e5e0f2; color: #756b90; box-shadow: none; opacity: 1; cursor: not-allowed; }
 .matching-nav { display: flex; gap: 24px; border-bottom: 1px solid var(--border); overflow-x: auto; }

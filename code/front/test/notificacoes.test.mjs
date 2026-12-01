@@ -64,18 +64,18 @@ test('tempo relativo e rotas da web', () => {
   assert.equal(n.tempoRelativo(new Date(2026, 10, 17, 23).toISOString(), new Date(2026, 10, 18, 8)), 'ontem');
   assert.equal(n.tempoRelativo(new Date(2026, 10, 16, 20).toISOString(), new Date(2026, 10, 18, 8)), '16/11');
   assert.equal(n.rotaDaNotificacao('/perfil'), '/aluno/perfil');
-  assert.equal(n.rotaDaNotificacao('/missoes'), null);
-  assert.equal(n.destinoNoApp('/missoes'), 'Abra no app Ajuda-aí para ver a missão.');
-  assert.equal(n.destinoNoApp('/lojinha/resgates/8c1f3a2e-4b5d-4e6f-9a7b-1c2d3e4f5a6b'), 'Abra no app Ajuda-aí para ver o resgate.');
+  assert.equal(n.rotaDaNotificacao('/missoes'), '/aluno/missoes');
+  assert.equal(n.destinoNoApp('/missoes'), 'A execução da missão ocorre no app Ajuda-aí.');
+  assert.equal(n.destinoNoApp('/lojinha/resgates/8c1f3a2e-4b5d-4e6f-9a7b-1c2d3e4f5a6b'), null);
   assert.equal(n.destinoNoApp('/perfil'), null);
   assert.equal(n.destinoNoApp(null), null);
   assert.equal(n.ICONE_NOTIFICACAO.MISSAO_NOVA, 'trophy');
 });
 
 test('decisão da candidatura e vínculo abrem a página certa do portal', () => {
-  assert.equal(n.rotaDaNotificacao('/candidatura?ciclo=2026%2F2'), '/aluno/candidatura');
-  assert.equal(n.rotaDaNotificacao('/dupla?ciclo=2026%2F2'), '/aluno/padrinho');
-  assert.equal(n.rotaDaNotificacao('/candidatura'), '/aluno/candidatura');
+  assert.equal(n.rotaDaNotificacao('/candidatura?ciclo=2026%2F2'), '/aluno/candidatura?ciclo=2026%2F2');
+  assert.equal(n.rotaDaNotificacao('/dupla?ciclo=2026%2F2'), '/aluno/padrinho?ciclo=2026%2F2');
+  assert.equal(n.rotaDaNotificacao('/candidatura'), '/aluno/historico');
   assert.equal(n.destinoNoApp('/candidatura?ciclo=2026%2F2'), null);
   assert.equal(n.destinoNoApp('/dupla?ciclo=2026%2F2'), null);
   for (const tipo of ['CANDIDATURA_APROVADA', 'CANDIDATURA_NAO_APROVADA', 'VINCULO_CONFIRMADO']) {
@@ -88,10 +88,17 @@ test('aviso de outro semestre troca o ciclo do portal antes de abrir', () => {
   assert.equal(n.cicloParaAbrir('/candidatura?ciclo=2026%2F1', '2026/2', programas), '2026/1');
   assert.equal(n.cicloParaAbrir('/dupla?ciclo=2026%2F1', '2026/2', programas), '2026/1');
   assert.equal(n.cicloParaAbrir('/candidatura?ciclo=2026%2F2', '2026/2', programas), null);
-  assert.equal(n.cicloParaAbrir('/candidatura?ciclo=2025%2F2', '2026/2', programas), null);
+  assert.throws(() => n.cicloParaAbrir('/candidatura?ciclo=2025%2F2', '2026/2', programas), /não está disponível/);
   assert.equal(n.cicloParaAbrir('/candidatura', '2026/2', programas), null);
   assert.equal(n.cicloParaAbrir('/perfil', '2026/2', programas), null);
   assert.equal(n.cicloParaAbrir(null, '2026/2', programas), null);
+});
+
+test('registro de missão, encontro e resgate tem destino explícito; links inválidos não navegam',()=>{
+  for(const [origem,destino] of [['missoes','missoes'],['encontros','encontros'],['lojinha/resgates','resgates']]) {
+    assert.equal(n.rotaDaNotificacao(`/${origem}/${ID}?ciclo=2026%2F1`),`/aluno/${destino}/${ID}?ciclo=2026%2F1`);
+  }
+  for(const link of ['https://externo.test/perfil','//externo.test/perfil','javascript:alert(1)','/encontros/outro','/candidatura?ciclo=invalido','/perfil?ciclo=2026%2F1&ciclo=2026%2F2','/\\externo.test/perfil',null]) assert.equal(n.rotaDaNotificacao(link),null,link);
 });
 
 test('paginação: antes na URL e ateId no corpo do marcar todas', async () => {

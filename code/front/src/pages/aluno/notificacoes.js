@@ -15,29 +15,40 @@ const ROTAS_WEB = {
   '/candidatura': '/aluno/candidatura',
   '/dupla': '/aluno/padrinho',
   '/conquistas': '/aluno/conquistas',
+  '/missoes': '/aluno/missoes',
 };
 
-function partesDoLink(link) {
-  if (!link) return { caminho: null, ciclo: null };
-  const url = new URL(link, 'https://ajuda-ai.local');
-  return { caminho: url.pathname, ciclo: url.searchParams.get('ciclo') };
+export function partesDoLink(link) {
+  const vazio = {caminho:null, ciclo:null};
+  if (typeof link !== 'string' || !link.startsWith('/') || link.startsWith('//') || /[\\\s]/.test(link)) return vazio;
+  try {
+    const url = new URL(link, 'https://ajuda-ai.local');
+    const ciclos = url.searchParams.getAll('ciclo');
+    if (url.origin !== 'https://ajuda-ai.local' || url.hash || ciclos.length > 1 || (ciclos.length && !/^\d{4}\/[12]$/.test(ciclos[0]))) return vazio;
+    return {caminho:url.pathname, ciclo:ciclos[0] || null};
+  } catch { return vazio; }
 }
 
 export function rotaDaNotificacao(link) {
-  const { caminho } = partesDoLink(link);
-  return (caminho && ROTAS_WEB[caminho]) || null;
+  const { caminho, ciclo } = partesDoLink(link);
+  if (!caminho) return null;
+  if (!ciclo && ['/candidatura','/dupla'].includes(caminho)) return '/aluno/historico';
+  const registro = /^\/(encontros|missoes|lojinha\/resgates)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(caminho);
+  const rota = ROTAS_WEB[caminho] || (registro && `/aluno/${registro[1]==='lojinha/resgates'?'resgates':registro[1]}/${registro[2]}`);
+  return rota ? `${rota}${ciclo?`?ciclo=${encodeURIComponent(ciclo)}`:''}` : null;
 }
 
 export function cicloParaAbrir(link, cicloAtual, programas = []) {
   const { ciclo } = partesDoLink(link);
-  if (!ciclo || ciclo === cicloAtual) return null;
-  return programas.some((p) => p.codigo === ciclo) ? ciclo : null;
+  if (!ciclo) return null;
+  if (!programas.some((p) => p.codigo === ciclo)) throw new Error('O programa desta notificação não está disponível para sua conta. Consulte seu histórico.');
+  return ciclo === cicloAtual ? null : ciclo;
 }
 
 export function destinoNoApp(link) {
   const { caminho } = partesDoLink(link);
-  if (caminho === '/missoes') return 'Abra no app Ajuda-aí para ver a missão.';
-  if (caminho?.startsWith('/lojinha/')) return 'Abra no app Ajuda-aí para ver o resgate.';
+  if (caminho === '/missoes' || caminho?.startsWith('/missoes/')) return 'A execução da missão ocorre no app Ajuda-aí.';
+  if (caminho?.startsWith('/encontros/')) return 'Responda ao convite e confirme presença no app Ajuda-aí.';
   return null;
 }
 

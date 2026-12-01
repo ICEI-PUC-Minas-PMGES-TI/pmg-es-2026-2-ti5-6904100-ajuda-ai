@@ -46,12 +46,13 @@ function gravarVistos(ids) {
 
 export default function AlunoLayout() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [sessao, setSessao] = useState(() => getAlunoSession());
   const [perfil, setPerfil] = useState({nome: '', interesses: []});
   const [fotoUrl, setFotoUrl] = useState(null);
   const [situacao, setSituacao] = useState(null);
   const [programas, setProgramas] = useState([]);
-  const [codigo, setCodigo] = useState(programaAluno);
+  const [codigo, setCodigo] = useState(() => new URLSearchParams(location.search).get('ciclo') ?? programaAluno);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
   const [erroAtualizacao, setErroAtualizacao] = useState('');
@@ -64,6 +65,8 @@ export default function AlunoLayout() {
   const consultaAtual = useRef(0);
   const confirmada = useRef(false);
   const emVoo = useRef(null);
+  const cicloUrl = new URLSearchParams(location.search).get('ciclo');
+  useEffect(() => { if (cicloUrl != null && cicloUrl !== codigo) trocarCiclo(cicloUrl); }, [cicloUrl, codigo]);
   const [controleFoto] = useState(() => criarControleFotoPerfil(setFotoUrl));
   const atualizarFoto = useCallback((foto) => {
     controleFoto.atualizar(foto);
@@ -109,6 +112,7 @@ export default function AlunoLayout() {
       setErro('');
     } catch (e) {
       if (!vigente()) return;
+      if (e.programas) setProgramas(e.programas);
       if (silencioso && confirmada.current) setErroAtualizacao(e.message);
       else setErro(e.message);
       if ([401, 403].includes(e.status)) {
@@ -171,7 +175,7 @@ export default function AlunoLayout() {
     setSaindo(true); setErroLogout('');
     try {
       await encerrarSessaoAluno();
-      setSessao(getAlunoSession()); setContaAberta(false);
+      setSessao(getAlunoSession());
     } catch (e) { setErroLogout(`Não foi possível sair. ${e.message}`); }
     finally { setSaindo(false); }
   }
@@ -227,7 +231,7 @@ export default function AlunoLayout() {
       onMenu={() => setMenuAberto(v => !v)}
       ciclo={codigo}
       programas={programas}
-      onCiclo={trocarCiclo}
+      onCiclo={novo => { trocarCiclo(novo); if (cicloUrl != null) navigate({pathname:location.pathname,search:`?ciclo=${encodeURIComponent(novo)}`},{replace:true}); }}
       cicloDesabilitado={carregando}
     />
     <div className="aluno-body"><aside className="aluno-sidebar"><AlunoNav itens={nav}/><SidebarArt/></aside>
@@ -236,7 +240,7 @@ export default function AlunoLayout() {
       {erroLogout && <p role="alert">{erroLogout} <button type="button" disabled={saindo} onClick={sair}>Tentar sair novamente</button></p>}
       {erroAtualizacao && <p role="alert">Não foi possível atualizar sua participação: {erroAtualizacao} <button type="button" onClick={() => recarregar({silencioso: true})}>Tentar novamente</button></p>}
       {erro ? <div className="aluno-state error" role="alert"><p>{erro}</p><button type="button" className="outline-button" onClick={recarregar}>Tentar novamente</button></div>
-        : carregando ? <p className="aluno-loading" role="status">Carregando perfil e situação…</p> : <Outlet context={contexto}/>}
+          : carregando || (cicloUrl != null && cicloUrl !== codigo) ? <p className="aluno-loading" role="status">Carregando perfil e situação…</p> : <Outlet context={contexto}/>}
     </main></div>
     <CelebracaoAutomatica email={email} />
   </div>;
@@ -325,6 +329,7 @@ function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu
   const [vistos, setVistos] = useState(() => lerVistos());
   const [notificacoes, setNotificacoes] = useState(NOTIFICACOES_VAZIAS);
   const [erroNotificacoes, setErroNotificacoes] = useState(false);
+  const [erroDestino, setErroDestino] = useState('');
   const navigate = useNavigate();
   const prefs = lerPreferencias();
   const painelId = useId();
@@ -369,6 +374,8 @@ function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu
   }, [pronto, email, carregarNotificacoes]);
 
   async function abrirNotificacao(n) {
+    const token = getAlunoSession()?.accessToken;
+    setErroDestino('');
     if (!n.lida) {
       setNotificacoes((atual) => marcarLidaLocal(atual, n.id));
       try {
@@ -378,13 +385,15 @@ function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu
         carregarNotificacoes();
       }
     }
-    const rota = rotaDaNotificacao(n.link);
-    if (rota) {
+    if (getAlunoSession()?.accessToken !== token) return;
+    try {
+      const rota = rotaDaNotificacao(n.link);
+      if (!rota) {setErroDestino('Este aviso não tem um registro disponível. Consulte seu histórico ou a coordenação.'); return;}
       const outroCiclo = cicloParaAbrir(n.link, ciclo, programas);
       if (outroCiclo) onCiclo?.(outroCiclo);
       setAberto(false);
       navigate(rota);
-    }
+    } catch(e) {setErroDestino(e.message);}
   }
 
   const [carregandoMais, setCarregandoMais] = useState(false);
@@ -554,6 +563,7 @@ function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu
                   ? <button type="button" className="notif-marcar" onClick={marcarTodas}>Marcar todas como lidas</button>
                   : <span>{notificacoes.itens.length + avisos.length} no total</span>}
               </div>
+              {erroDestino && <p className="notif-empty" role="alert">{erroDestino}</p>}
               {erroNotificacoes && notificacoes.itens.length === 0 && (
                 <p className="notif-empty">Não foi possível carregar as notificações agora.</p>
               )}

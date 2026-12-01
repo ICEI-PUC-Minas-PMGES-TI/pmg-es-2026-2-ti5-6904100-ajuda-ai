@@ -54,6 +54,7 @@ export default function PerfilAlunoPage() {
       <PageHeader titulo="Meu perfil" subtitulo="Seu progresso, participação e principais informações.">
         <Link to="/aluno/configuracoes" className="icon-link" aria-label="Configurações"><Icon name="settings" size={22} /></Link>
       </PageHeader>
+      {situacao?.registro && <Link to="/aluno/candidatura/editar">Respostas e alterações da candidatura</Link>}
 
       <div className="profile-overview">
         <section className="profile-identity" aria-label="Seus dados">

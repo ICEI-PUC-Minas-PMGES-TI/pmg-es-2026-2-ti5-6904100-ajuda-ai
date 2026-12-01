@@ -53,6 +53,7 @@ export interface Confirmado {
 
 export interface Resgate {
   id: string;
+  programa?: string | null;
   codigo: string;
   recompensaId: string;
   versao: number;
@@ -106,6 +107,7 @@ const COLUNAS =
 
 const RESGATE =
   `SELECT r."id", r."codigo", r."recompensa_id" AS "recompensaId", r."versao", r."nome", r."descricao", ` +
+  `r."programa_codigo" AS "programa", ` +
   `r."custo_xp" AS "custoXp", r."condicoes_retirada" AS "condicoesRetirada", ` +
   `r."criado_em" AS "criadoEm", m."saldo_apos" AS "saldoApos", v."imagem_url" AS "imagemUrl", ` +
   `${COLUNAS_SITUACAO} ` +
@@ -320,6 +322,7 @@ export class LojinhaService {
       await qr.commitTransaction();
       return {
         ...resgate,
+        programa,
         situacao: 'aguardando_entrega',
         entregueEm: null,
         canceladoEm: null,

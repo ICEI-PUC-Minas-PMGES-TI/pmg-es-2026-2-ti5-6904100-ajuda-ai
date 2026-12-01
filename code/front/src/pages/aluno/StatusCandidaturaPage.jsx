@@ -147,6 +147,7 @@ export default function StatusCandidaturaPage() {
   return (
     <div className={`aluno-page status-page${avanco ? ' timeline-avanco' : ''}`}>
       <header className="status-intro">
+        <Link to="/aluno/candidatura/editar">Respostas e alterações da candidatura</Link>
         <img src="/images/perfilcheck.png" alt="" className="status-intro-art" />
         <div className="status-intro-copy">
           <h1>{ehApadrinhado ? 'Que bom ter você aqui!' : 'Obrigado por se candidatar!'}</h1>

@@ -33,6 +33,7 @@ import { serializarUsuario } from '../usuarios/usuarios.service.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
 import { CadastroService } from './cadastro.service.js';
 import { CadastroDto } from './dto/cadastro.dto.js';
+import { EditarCandidaturaDto } from './dto/editar-candidatura.dto.js';
 
 /** Cadastro do aluno (público) e consulta do próprio cadastro. */
 @Controller('cadastro')
@@ -42,6 +43,26 @@ export class CadastroController {
     private readonly authService: AuthService,
     private readonly usuariosService: UsuariosService,
   ) {}
+
+  @Get('candidatura')
+  @UseGuards(JwtAuthGuard)
+  edicao(
+    @Req() req: AuthenticatedRequest,
+    @Query('programa') programa: string,
+  ) {
+    return this.cadastroService.consultarEdicao(req.user.email, programa);
+  }
+
+  @Patch('candidatura')
+  @UseGuards(JwtAuthGuard)
+  editar(@Req() req: AuthenticatedRequest, @Body() dto: EditarCandidaturaDto) {
+    return this.cadastroService.editarCandidatura(
+      req.user.email,
+      dto.programa,
+      dto.versaoBase,
+      dto.respostas,
+    );
+  }
 
   /**
    * Cria a solicitação de cadastro (status PENDENTE) e devolve a sessão do

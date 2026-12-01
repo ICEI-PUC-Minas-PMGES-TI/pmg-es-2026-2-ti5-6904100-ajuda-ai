@@ -27,6 +27,7 @@ import {
 } from './dto/criterio-catalogo.dto.js';
 import {
   LiberarMatchingDto,
+  AprovarLoteMatchingDto,
   RecusarSugestaoDto,
   ReconsiderarParDto,
   SalvarConfiguracaoMatchingDto,
@@ -194,6 +195,14 @@ export class MatchingController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.matching.aprovar(id, req.user.email);
+  }
+
+  @Post('sugestoes/aprovar-lote')
+  aprovarLote(
+    @Body() dto: AprovarLoteMatchingDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.matching.aprovarEmLote(dto.programa, dto.ids, req.user.email);
   }
 
   @Post('sugestao/:id/recusar')

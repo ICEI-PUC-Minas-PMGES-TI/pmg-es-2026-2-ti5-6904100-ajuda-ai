@@ -1,4 +1,6 @@
 import { validarPreferenciaGenero } from '../participacoes/preferencia-genero.js';
+import { isDeepStrictEqual } from 'node:util';
+import { MatchingVinculoEntity } from '../matching/entities/matching.entity.js';
 import { FormulariosService } from '../formularios/formularios.service.js';
 import { FormularioEntity } from '../formularios/entities/formulario.entity.js';
 import { ProgramaEntity } from '../programas/entities/programa.entity.js';
@@ -6,6 +8,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service.js';
@@ -226,9 +229,63 @@ export class CadastroService {
   }
 
   /**
-   * Submete inscrição imutável após validar ciclo, formulário e requisitos.
-   * Cria o perfil se necessário por compatibilidade com POST /cadastro.
+   * Campos obrigatórios de cada modalidade, comuns ao envio e à edição.
    */
+  private validarConteudo(d: DadosValidados): void {
+    if (d.tipoParticipacao === 'padrinho') {
+      const respostas = d.respostas;
+      if (
+        typeof respostas.motivacao !== 'string' ||
+        !respostas.motivacao.trim() ||
+        respostas.motivacao.length > 500 ||
+        !Array.isArray(respostas.areas) ||
+        !respostas.areas.length ||
+        respostas.areas.some((v) => typeof v !== 'string' || !v.trim()) ||
+        !Array.isArray(respostas.disponibilidade) ||
+        !respostas.disponibilidade.length ||
+        respostas.disponibilidade.some(
+          (v) => typeof v !== 'string' || !v.trim(),
+        ) ||
+        typeof respostas.genero !== 'string' ||
+        !respostas.genero.trim() ||
+        typeof respostas.bolsistaProuni !== 'boolean' ||
+        typeof respostas.deOutraCidade !== 'boolean'
+      ) {
+        throw new BadRequestException(
+          'Preencha motivação, áreas de apoio, disponibilidade, gênero, ProUni e cidade.',
+        );
+      }
+    } else {
+      const respostas = d.respostas;
+      if (respostas.declaraPrimeiroPeriodo !== true) {
+        throw new BadRequestException(
+          'Declare que você está no 1º período para se candidatar como apadrinhado.',
+        );
+      }
+      if (
+        typeof respostas.expectativa !== 'string' ||
+        !respostas.expectativa.trim() ||
+        respostas.expectativa.length > 500 ||
+        !Array.isArray(respostas.areas) ||
+        !respostas.areas.length ||
+        respostas.areas.some((v) => typeof v !== 'string' || !v.trim()) ||
+        !Array.isArray(respostas.disponibilidade) ||
+        !respostas.disponibilidade.length ||
+        respostas.disponibilidade.some(
+          (v) => typeof v !== 'string' || !v.trim(),
+        ) ||
+        typeof respostas.genero !== 'string' ||
+        !respostas.genero.trim() ||
+        typeof respostas.bolsistaProuni !== 'boolean' ||
+        typeof respostas.deOutraCidade !== 'boolean'
+      ) {
+        throw new BadRequestException(
+          'Preencha expectativa, áreas de apoio, disponibilidade, gênero, ProUni e cidade.',
+        );
+      }
+    }
+  }
+
   async registrar(
     dados: DadosCadastro,
   ): Promise<{ usuario: UsuarioEntity; participacao: ParticipacaoEntity }> {
@@ -250,7 +307,7 @@ export class CadastroService {
       );
       if (await participacoes.registroPrincipal(d.email, ciclo.codigo)) {
         throw new ConflictException(
-          'Já existe inscrição neste ciclo. Respostas submetidas não podem ser editadas.',
+          'Já existe inscrição neste ciclo. Consulte a candidatura para alterar as respostas enquanto permitido.',
         );
       }
       const formularios = new FormulariosService(
@@ -266,58 +323,7 @@ export class CadastroService {
         d.tipoParticipacao === 'padrinho'
           ? await this.avaliarRequisitosPadrinho(ciclo.codigo, d.respostas)
           : undefined;
-      if (d.tipoParticipacao === 'padrinho') {
-        const respostas = d.respostas;
-        if (
-          typeof respostas.motivacao !== 'string' ||
-          !respostas.motivacao.trim() ||
-          respostas.motivacao.length > 500 ||
-          !Array.isArray(respostas.areas) ||
-          !respostas.areas.length ||
-          respostas.areas.some((v) => typeof v !== 'string' || !v.trim()) ||
-          !Array.isArray(respostas.disponibilidade) ||
-          !respostas.disponibilidade.length ||
-          respostas.disponibilidade.some(
-            (v) => typeof v !== 'string' || !v.trim(),
-          ) ||
-          typeof respostas.genero !== 'string' ||
-          !respostas.genero.trim() ||
-          typeof respostas.bolsistaProuni !== 'boolean' ||
-          typeof respostas.deOutraCidade !== 'boolean'
-        ) {
-          throw new BadRequestException(
-            'Preencha motivação, áreas de apoio, disponibilidade, gênero, ProUni e cidade.',
-          );
-        }
-      } else {
-        const respostas = d.respostas;
-        if (respostas.declaraPrimeiroPeriodo !== true) {
-          throw new BadRequestException(
-            'Declare que você está no 1º período para se candidatar como apadrinhado.',
-          );
-        }
-        if (
-          typeof respostas.expectativa !== 'string' ||
-          !respostas.expectativa.trim() ||
-          respostas.expectativa.length > 500 ||
-          !Array.isArray(respostas.areas) ||
-          !respostas.areas.length ||
-          respostas.areas.some((v) => typeof v !== 'string' || !v.trim()) ||
-          !Array.isArray(respostas.disponibilidade) ||
-          !respostas.disponibilidade.length ||
-          respostas.disponibilidade.some(
-            (v) => typeof v !== 'string' || !v.trim(),
-          ) ||
-          typeof respostas.genero !== 'string' ||
-          !respostas.genero.trim() ||
-          typeof respostas.bolsistaProuni !== 'boolean' ||
-          typeof respostas.deOutraCidade !== 'boolean'
-        ) {
-          throw new BadRequestException(
-            'Preencha expectativa, áreas de apoio, disponibilidade, gênero, ProUni e cidade.',
-          );
-        }
-      }
+      this.validarConteudo(d);
       const usuarios = manager.getRepository(UsuarioEntity);
       let usuario = await usuarios.findOne({ where: { email: d.email } });
       // A candidatura é uma fotografia; não atualiza um perfil já persistido.
@@ -373,6 +379,210 @@ export class CadastroService {
       sessaoId,
     );
     return { ...sessao, participacao: serializarParticipacao(participacao) };
+  }
+
+  private motivoBloqueioEdicao(
+    item: ParticipacaoEntity,
+    ciclo: ProgramaEntity,
+  ): string | null {
+    if (
+      item.terminoEm ||
+      ciclo.etapaAtual === 'encerramento' ||
+      ciclo.codigo < ParticipacoesService.programaAtual()
+    )
+      return 'Candidatura histórica: disponível somente para consulta.';
+    if (!['pendente', 'em_analise'].includes(item.status))
+      return 'Somente candidaturas pendentes ou em análise podem ser editadas.';
+    try {
+      this.programasService.validarInscricoes(ciclo);
+    } catch {
+      return 'As inscrições deste programa estão fechadas para alterações.';
+    }
+    return null;
+  }
+
+  async consultarEdicao(email: string, programa: string) {
+    if (!/^\d{4}\/[12]$/.test(programa ?? ''))
+      throw new BadRequestException('Selecione o programa da candidatura.');
+    const ciclo = await this.programasService.buscarPorCodigo(programa);
+    const item = await this.participacoesService.registroPrincipal(
+      email,
+      programa,
+    );
+    if (!ciclo || !item)
+      throw new NotFoundException('Candidatura não encontrada neste programa.');
+    let motivo = this.motivoBloqueioEdicao(item, ciclo);
+    const foto = item.respostas?._servidor?.formulario;
+    if (foto?.id) {
+      const formulario = await this.usuariosService.transacao(
+        async (manager) =>
+          await manager
+            .getRepository(FormularioEntity)
+            .findOne({ where: { id: foto.id! } }),
+      );
+      if (!formulario || formulario.encerradoEm)
+        motivo =
+          'O formulário foi encerrado ou está indisponível para alterações.';
+    }
+    return {
+      registro: serializarParticipacao(item, ciclo),
+      tipo: item.papel === 'apadrinhado' ? 'apadrinhado' : 'padrinho',
+      versao: item.respostas?._servidor?.versaoRespostas ?? 1,
+      podeEditar: !motivo,
+      motivoBloqueio: motivo,
+      perguntas: foto?.perguntas ?? [],
+      requisitos:
+        item.papel === 'apadrinhado' ? [] : (ciclo.requisitosPadrinho ?? []),
+    };
+  }
+
+  async editarCandidatura(
+    email: string,
+    programa: string,
+    versaoBase: number,
+    respostas: RespostasCadastro,
+  ) {
+    if (
+      !/^\d{4}\/[12]$/.test(programa ?? '') ||
+      !Number.isSafeInteger(versaoBase) ||
+      versaoBase < 1 ||
+      !respostas ||
+      typeof respostas !== 'object' ||
+      Array.isArray(respostas)
+    )
+      throw new BadRequestException(
+        'Programa, versão e respostas são obrigatórios.',
+      );
+    await this.usuariosService.transacao(async (manager) => {
+      const programas = manager.getRepository(ProgramaEntity);
+      const ciclo = await programas.findOne({
+        where: { codigo: programa },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!ciclo) throw new NotFoundException('Programa não encontrado.');
+      const participacoes = new ParticipacoesService(
+        manager.getRepository(ParticipacaoEntity),
+        programas,
+      );
+      const principal = await participacoes.registroPrincipal(email, programa);
+      if (!principal)
+        throw new NotFoundException(
+          'Candidatura não encontrada neste programa.',
+        );
+      const repo = manager.getRepository(ParticipacaoEntity);
+      const item = await repo.findOne({
+        where: { id: principal.id, usuarioId: email, programa },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!item) throw new NotFoundException('Candidatura não encontrada.');
+      const motivo = this.motivoBloqueioEdicao(item, ciclo);
+      if (motivo) throw new ConflictException(motivo);
+      const vinculos = await manager
+        .getRepository(MatchingVinculoEntity)
+        .count({
+          where: [
+            { padrinhoParticipacaoId: item.id, ativo: true },
+            { apadrinhadoParticipacaoId: item.id, ativo: true },
+          ],
+        });
+      if (vinculos)
+        throw new ConflictException(
+          'Candidatura com vínculo ativo não pode ser editada.',
+        );
+      const antes = item.respostas ?? {};
+      const meta = antes._servidor ?? {};
+      const foto = meta.formulario;
+      if (foto?.id) {
+        const formulario = await manager
+          .getRepository(FormularioEntity)
+          .findOne({ where: { id: foto.id } });
+        if (!formulario || formulario.encerradoEm)
+          throw new ConflictException(
+            'Formulário indisponível para alterações.',
+          );
+      }
+      const tipo = item.papel === 'apadrinhado' ? 'apadrinhado' : 'padrinho';
+      const d = CadastroService.validar({
+        email,
+        programa,
+        tipoParticipacao: tipo,
+        nome: String(respostas.nome ?? antes.nome ?? ''),
+        curso: String(respostas.curso ?? antes.curso ?? ''),
+        periodo: Number(respostas.periodo ?? antes.periodo),
+        turno: respostas.turno ?? antes.turno,
+        interesses: respostas.interesses ?? antes.interesses,
+        respostas,
+      });
+      validarPreferenciaGenero(d.respostas.preferenciaGenero);
+      this.validarConteudo(d);
+      const formularios = new FormulariosService(
+        manager.getRepository(FormularioEntity),
+        new ProgramasService(programas),
+      );
+      formularios.validarRespostasDaVersao(
+        foto?.perguntas ?? [],
+        d.respostas.extras,
+      );
+      const requisitos =
+        tipo === 'padrinho'
+          ? await this.avaliarRequisitosPadrinho(programa, d.respostas)
+          : undefined;
+      const novas = participacoes.limparRespostas({
+        ...d.respostas,
+        nome: d.nome,
+        curso: d.curso,
+        periodo: d.periodo,
+        turno: d.turno ?? undefined,
+        interesses: d.interesses,
+        requisitos,
+      });
+      delete novas._servidor;
+      const originais = structuredClone(antes);
+      delete originais._servidor;
+      // JSON é a representação persistida; undefined não gera uma revisão falsa.
+      if (
+        isDeepStrictEqual(
+          JSON.parse(JSON.stringify(novas)),
+          JSON.parse(JSON.stringify(originais)),
+        )
+      )
+        return;
+      const versao = meta.versaoRespostas ?? 1;
+      if (versaoBase !== versao)
+        throw new ConflictException(
+          'A candidatura mudou. Recarregue antes de salvar suas alterações.',
+        );
+      const em = new Date().toISOString();
+      item.respostas = {
+        ...novas,
+        _servidor: {
+          ...meta,
+          versaoRespostas: versao + 1,
+          edicoes: [
+            ...(meta.edicoes ?? []),
+            {
+              versao,
+              em,
+              por: email,
+              respostas: structuredClone(originais),
+              formulario: foto,
+            },
+          ],
+        },
+      };
+      if (item.verificacao)
+        item.verificacao = {
+          atual: null,
+          invalidadaEm: em,
+          anteriores: [
+            ...(item.verificacao.atual ? [item.verificacao.atual] : []),
+            ...(item.verificacao.anteriores ?? []),
+          ],
+        };
+      item.status = 'pendente';
+      await repo.save(item);
+    });
+    return this.consultarEdicao(email, programa);
   }
 
   /** Estado do cadastro do próprio aluno (GET /cadastro/me). */

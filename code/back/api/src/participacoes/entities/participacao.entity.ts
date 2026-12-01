@@ -33,6 +33,14 @@ export interface RequisitoRespondido {
  * antigos (e a semente demo) podem não ter respostas.
  */
 export interface MetadadosCandidatura {
+  versaoRespostas?: number;
+  edicoes?: Array<{
+    versao: number;
+    em: string;
+    por: string;
+    respostas: Omit<RespostasCadastro, '_servidor'>;
+    formulario?: MetadadosCandidatura['formulario'];
+  }>;
   /**
    * Foto do formulário respondido: perguntas exatas e versão. Ausente em
    * envios antigos e quando não havia formulário publicado.

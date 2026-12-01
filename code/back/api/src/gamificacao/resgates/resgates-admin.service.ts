@@ -144,6 +144,7 @@ export class ResgatesAdminService {
       notificacaoResgate(desfecho, {
         id: resgate.id,
         nome: resgate.recompensa.nome,
+        programa: resgate.programa.codigo ?? undefined,
       }),
     );
   }

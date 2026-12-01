@@ -17,6 +17,7 @@ import 'tela_login.dart';
 import 'tela_padrinho_definido.dart';
 import 'tela_qa_gamificacao.dart';
 import 'tela_status_candidatura.dart';
+import 'tela_editar_candidatura.dart';
 import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
 import 'widgets/navegacao_app.dart';
@@ -638,6 +639,12 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   List<ItemAcessoRapido> _acessosRapidos(StatusParticipacao status) => [
+    if (_sessao.registro != null)
+      ItemAcessoRapido(
+        Icons.edit_note,
+        'Respostas da candidatura',
+        () => _abrir(const EditarCandidaturaPage()),
+      ),
     if (status == StatusParticipacao.apadrinhadoAtivo)
       ItemAcessoRapido(
         Icons.person_search_outlined,

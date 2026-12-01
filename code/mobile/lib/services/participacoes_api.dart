@@ -98,6 +98,18 @@ class ParticipacoesApi {
 
   Future<Map<String, dynamic>> perfil() => _json('/me');
 
+  Future<Map<String, dynamic>> edicaoCandidatura(String programa) =>
+      _json('/cadastro/candidatura?programa=${Uri.encodeComponent(programa)}');
+  Future<Map<String, dynamic>> editarCandidatura(
+    String programa,
+    int versao,
+    Map<String, dynamic> respostas,
+  ) => _json(
+    '/cadastro/candidatura',
+    method: 'PATCH',
+    dados: {'programa': programa, 'versaoBase': versao, 'respostas': respostas},
+  );
+
   Future<Map<String, dynamic>> salvarPerfil(
     Map<String, dynamic> dados, {
     String? onboarding,

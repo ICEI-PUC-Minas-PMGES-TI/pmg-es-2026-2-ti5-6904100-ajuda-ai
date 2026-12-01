@@ -60,8 +60,7 @@ function banco(
       return linhas
         .filter(
           (l) =>
-            l.usuario_id === params[0] &&
-            l.chave.startsWith(String(params[1])),
+            l.usuario_id === params[0] && l.chave.startsWith(String(params[1])),
         )
         .map((l) => ({ chave: l.chave }));
     }
@@ -131,6 +130,18 @@ function registro(parcial: Partial<Registro>): Registro {
 }
 
 describe('NotificacoesService', () => {
+  it('recupera a missão individual de aviso legado sem expor sua chave interna', async () => {
+    const { service } = banco([
+      registro({
+        tipo: 'MISSAO_NOVA',
+        link: '/missoes',
+        chave: `missao-nova:${MISSAO}`,
+      }),
+    ]);
+    const r = await service.listar(7);
+    expect(r.itens[0].link).toBe(`/missoes/${MISSAO}`);
+    expect(r.itens[0]).not.toHaveProperty('chave');
+  });
   it('lista só as do próprio usuário, com a contagem de não lidas', async () => {
     const { service } = banco([
       registro({}),
@@ -371,7 +382,9 @@ describe('textos das notificações', () => {
       link: '/dupla?ciclo=2026%2F2',
       chave: 'vinculo:2026/2:21',
     });
-    expect(notificacaoVinculo('2026/2', 'apadrinhado', 35, false)).toMatchObject({
+    expect(
+      notificacaoVinculo('2026/2', 'apadrinhado', 35, false),
+    ).toMatchObject({
       titulo: 'Você tem um novo padrinho!',
       mensagem:
         'A coordenação mudou quem vai te acompanhar neste semestre. Conheça e mande a primeira mensagem.',
