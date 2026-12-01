@@ -244,8 +244,10 @@ textarea.extra-input { resize: vertical; line-height: 1.45; }
 .account-trigger .account-avatar { color: var(--purple); font-size: 11px; font-weight: 700; }
 .account-trigger .account-name { font-size: 13px; font-weight: 500; }
 .account-dropdown { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; min-width: 230px; display: grid; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: #fff; box-shadow: 0 16px 36px rgba(23, 18, 94, .16); }
-.account-dropdown a { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 9px; color: var(--ink); font-size: .88rem; font-weight: 500; text-decoration: none; }
-.account-dropdown a:hover { background: var(--lavender); }
+.account-dropdown a, .account-dropdown button { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 9px; color: var(--ink); font-size: .88rem; font-weight: 500; text-decoration: none; }
+.account-dropdown button { width: 100%; border: 0; background: transparent; text-align: left; font-family: inherit; cursor: pointer; }
+.account-dropdown a:hover, .account-dropdown button:hover { background: var(--lavender); }
+.account-dropdown button:disabled { opacity: .6; cursor: wait; }
 .account-dropdown .icon { color: var(--purple); }
 .account-email { padding: 6px 10px 10px; border-bottom: 1px solid #f0eef8; margin-bottom: 4px; color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
 

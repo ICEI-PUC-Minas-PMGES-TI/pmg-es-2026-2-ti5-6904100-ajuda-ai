@@ -73,7 +73,11 @@ export class PublicacoesController {
     const exp = (req.user as typeof req.user & { exp?: number }).exp;
     return this.stream.observarAutorizado(
       exp ? exp * 1000 : Date.now() + 3600_000,
-      () => this.policy.resumo(req.user),
+      async () => {
+        const permissoes = await this.policy.resumo(req.user);
+        await req.revalidarSessao();
+        return permissoes;
+      },
       programa,
     );
   }

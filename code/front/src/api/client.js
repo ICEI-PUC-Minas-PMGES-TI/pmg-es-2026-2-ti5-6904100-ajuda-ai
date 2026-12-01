@@ -99,6 +99,42 @@ export function clearAlunoSession() {
   }
 }
 
+function sessaoAlunoParaEncerrar() {
+  try { return alunoEmMemoria || JSON.parse(lerStorage(ALUNO_TOKEN_KEY) || 'null'); }
+  catch { return null; }
+}
+
+async function confirmarEncerramento(token) {
+  if (!token) return;
+  try {
+    const resposta = await api.logout(token);
+    if (resposta?.encerrada !== true) throw new Error('O servidor não confirmou o encerramento da sessão.');
+  }
+  catch (erro) {
+    // Token expirado/inválido já não dá acesso. Falha de rede/servidor não
+    // confirma revogação: conservamos a sessão para permitir nova tentativa.
+    if (erro.status !== 401) throw erro;
+  }
+}
+
+export async function encerrarSessaoAluno() {
+  const sessao = sessaoAlunoParaEncerrar();
+  const armazenamento = lerStorage(ALUNO_TOKEN_KEY);
+  const token = sessao?.accessToken || sessao?.onboardingToken;
+  await confirmarEncerramento(token);
+  const atual = sessaoAlunoParaEncerrar();
+  if ((atual?.accessToken || atual?.onboardingToken) === token) {
+    if (lerStorage(ALUNO_TOKEN_KEY) === armazenamento) clearAlunoSession();
+    else { alunoEmMemoria = null; programaAluno = ''; }
+  }
+}
+
+export async function encerrarSessaoCoordenacao() {
+  const token = getStoredToken();
+  await confirmarEncerramento(token);
+  if (getStoredToken() === token) clearSession();
+}
+
 /** Aluno exige seu próprio JWT; consultas não usam identidade livre por e-mail. */
 async function request(path, { method = 'GET', body, token, aluno, anonimo = false, signal, cabecalhos } = {}) {
   const headers = { Accept: 'application/json', ...cabecalhos };
@@ -238,6 +274,7 @@ export async function streamChatMessages(chatId, email, onEvent, signal, onStatu
 }
 
 export const api = {
+  logout(token) { return request('/auth/logout', { method: 'POST', token }); },
   regrasXp() { return request('/coordenacao/regras-xp'); },
   regraXp(id) { return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`); },
   criarRegraXp(body) { return request('/coordenacao/regras-xp', { method: 'POST', body }); },

@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /**
  * Eventos, restaurantes e cardápios contra PostgreSQL/PostGIS
  * REAL, com a versão `pucmaps-12` ativa. Pulado sem MAPA_TEST_DB_URL (mesmo
@@ -179,7 +180,7 @@ describe.skipIf(!URL_TESTE)(
       );
       await importarSnapshot(ds, mapa, { ativar: true });
       const modulo = await Test.createTestingModule({
-        imports: [JwtModule.register({ secret: SEGREDO })],
+        imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
         controllers: [
           EventosController,
           RestaurantesController,

@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { JwtModule, JwtService } from '@nestjs/jwt';
@@ -49,7 +50,7 @@ describe('exclusão segura de programas', () => {
     Object.assign(repos.ProgramaEntity.manager, { query });
     service = new ProgramasService(repos.ProgramaEntity);
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: 'segredo-apenas-testes' })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: 'segredo-apenas-testes', signOptions: { expiresIn: '1h' } })],
       controllers: [CoordenacaoController],
       providers: [
         {

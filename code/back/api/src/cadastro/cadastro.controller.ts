@@ -63,6 +63,7 @@ export class CadastroController {
     return this.cadastroService.cadastrar(
       { ...corpo, email: identidade.email },
       identidade.expiraEm,
+      identidade.sessaoId,
     );
   }
 
@@ -81,7 +82,11 @@ export class CadastroController {
       true,
     );
     // Com token de acesso, a sessão devolvida termina junto com ele (SEG-006).
-    return this.authService.emitirSessao(usuario, identidade.expiraEm);
+    return this.authService.emitirSessao(
+      usuario,
+      identidade.expiraEm,
+      identidade.sessaoId,
+    );
   }
 
   @Get('me')

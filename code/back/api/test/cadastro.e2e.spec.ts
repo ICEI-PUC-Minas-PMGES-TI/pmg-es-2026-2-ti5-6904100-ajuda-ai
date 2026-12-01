@@ -1,3 +1,4 @@
+import { assinarSessaoTeste } from './helpers/assinar-sessao-teste.js';
 import { moduloMatchingMemoria } from './helpers/modulo-matching-memoria.js';
 import { ParticipacoesService } from '../src/participacoes/participacoes.service.js';
 import { conferirTudo } from './helpers/conferencia-academica.js';
@@ -7,7 +8,6 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
-import { JwtService } from '@nestjs/jwt';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { CadastroModule } from '../src/cadastro/cadastro.module.js';
 import { CadastroService } from '../src/cadastro/cadastro.service.js';
@@ -121,7 +121,7 @@ describe('Cadastro (e2e)', () => {
   const postCadastro = <T extends { email: string; nome?: string }>(
     corpo: T,
   ) => {
-    const token = app.get(JwtService).sign({
+    const token = assinarSessaoTeste(app, {
       sub: corpo.email,
       email: corpo.email,
       nome: corpo.nome ?? 'Aluno',
@@ -134,7 +134,7 @@ describe('Cadastro (e2e)', () => {
   };
 
   const tokenAcesso = (email: string) =>
-    app.get(JwtService).sign({
+    assinarSessaoTeste(app, {
       sub: email,
       email,
       perfil: 'apadrinhado',
@@ -425,7 +425,7 @@ describe('Cadastro (e2e)', () => {
   it('cadastro sem token ou com e-mail diferente do token é recusado', async () => {
     await http().post('/cadastro').send(base).expect(401);
 
-    const token = app.get(JwtService).sign({
+    const token = assinarSessaoTeste(app, {
       sub: 'subject-microsoft',
       email: 'gabriel@pucminas.edu.br',
       nome: 'Gabriel',

@@ -439,6 +439,13 @@ void main() {
           201,
         );
       }
+      if (request.url.path == '/auth/logout') {
+        expect(
+          request.headers['authorization'],
+          anyOf('Bearer jwt-renata', 'Bearer jwt-antigo'),
+        );
+        return http.Response('{"encerrada":true}', 200);
+      }
       expect(request.headers['authorization'], isNot('Bearer jwt-antigo'));
       return http.Response('{}', 200);
     });

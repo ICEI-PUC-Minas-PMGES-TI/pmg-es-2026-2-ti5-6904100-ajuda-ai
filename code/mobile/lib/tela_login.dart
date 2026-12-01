@@ -16,19 +16,67 @@ import 'theme/colors.dart';
 import 'usuarios_demo.dart';
 import 'widgets/campus_photo.dart';
 
-/// Encerra qualquer sessão (demo ou Microsoft) e deixa o login como única rota.
-void encerrarSessao(
+final _saidasEmAndamento = <String, Future<bool>>{};
+
+/// Só anuncia saída depois de confirmar a revogação (ou receber 401).
+Future<bool> encerrarSessao(
   BuildContext context, {
   http.Client? client,
   String? baseUrl,
-}) {
-  SessaoUsuario.atual.limpar();
-  Navigator.of(context).pushAndRemoveUntil(
-    MaterialPageRoute<void>(
-      builder: (_) => LoginPage(client: client, baseUrl: baseUrl),
-    ),
-    (_) => false,
-  );
+  String? accessToken,
+}) async {
+  final sessao = SessaoUsuario.atual;
+  final tokenLocal = sessao.accessToken ?? sessao.onboardingToken;
+  final token = accessToken ?? tokenLocal;
+  final chave = token ?? 'sem-sessao';
+  final pendente = _saidasEmAndamento[chave];
+  if (pendente != null) return pendente;
+  Future<bool> executar() async {
+    try {
+      for (final atual in {?token, ?tokenLocal}) {
+        if (client != null || baseUrl != null) {
+          await AuthApi(
+            client: client,
+            baseUrl: baseUrl ?? sessao.participacoesApi.baseUrl,
+          ).logout(atual);
+        } else {
+          await sessao.participacoesApi.encerrarSessao(atual);
+        }
+      }
+      // Uma resposta atrasada da conta anterior não apaga um novo login.
+      if ((sessao.accessToken ?? sessao.onboardingToken) != tokenLocal) {
+        return true;
+      }
+      sessao.limpar();
+      if (!context.mounted) return true;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => LoginPage(client: client, baseUrl: baseUrl),
+        ),
+        (_) => false,
+      );
+      return true;
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Não foi possível encerrar a sessão no servidor. Verifique a conexão e tente novamente.',
+            ),
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  final operacao = executar();
+  _saidasEmAndamento[chave] = operacao;
+  try {
+    return await operacao;
+  } finally {
+    _saidasEmAndamento.remove(chave);
+  }
 }
 
 class LoginPage extends StatefulWidget {
@@ -61,6 +109,16 @@ class _LoginPageState extends State<LoginPage> {
   // Chave de demonstração digitada (homologação). Só em memória; nunca embutida no app.
   final _chaveDemo = TextEditingController();
 
+  Future<void> _encerrarAnterior(AuthApi api) async {
+    final sessao = SessaoUsuario.atual;
+    final token = sessao.accessToken ?? sessao.onboardingToken;
+    if (token != null) await api.logout(token);
+    if ((sessao.accessToken ?? sessao.onboardingToken) != token) {
+      throw Exception('A conta mudou durante o acesso. Tente novamente.');
+    }
+    sessao.limpar();
+  }
+
   @override
   void dispose() {
     _chaveDemo.dispose();
@@ -75,6 +133,7 @@ class _LoginPageState extends State<LoginPage> {
       final idToken = await obter();
       final api = AuthApi(client: widget.client, baseUrl: widget.baseUrl);
       final resultado = await api.loginMicrosoft(idToken);
+      await _encerrarAnterior(api);
       {
         SessaoUsuario.atual.configurarApi(
           ParticipacoesApi(client: widget.client, baseUrl: api.baseUrl),
@@ -336,7 +395,7 @@ class _LoginPageState extends State<LoginPage> {
       if (avisoMostrado && mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
       }
-      SessaoUsuario.atual.limpar();
+      await _encerrarAnterior(api);
       {
         SessaoUsuario.atual.configurarApi(
           ParticipacoesApi(client: widget.client, baseUrl: api.baseUrl),

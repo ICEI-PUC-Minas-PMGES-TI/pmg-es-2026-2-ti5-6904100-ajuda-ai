@@ -12,6 +12,8 @@ import { JwtOpcionalGuard } from './jwt-opcional.guard.js';
 import { MicrosoftTokenVerifier } from './microsoft-token.verifier.js';
 import { AuthService } from './auth.service.js';
 import { RolesGuard } from './roles.guard.js';
+import { SessoesService } from './sessoes.service.js';
+import { SessaoEntity } from './entities/sessao.entity.js';
 
 function obterSegredoJwt(configuracao: ConfigService): string {
   const { segredo, aviso } = avaliarSegredoJwt(
@@ -24,7 +26,7 @@ function obterSegredoJwt(configuracao: ConfigService): string {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ParticipacaoEntity]),
+    TypeOrmModule.forFeature([ParticipacaoEntity, SessaoEntity]),
     ConfigModule,
     UsuariosModule,
     JwtModule.registerAsync({
@@ -39,6 +41,7 @@ function obterSegredoJwt(configuracao: ConfigService): string {
   controllers: [AuthController],
   providers: [
     AuthService,
+    SessoesService,
     JwtAuthGuard,
     JwtOpcionalGuard,
     RolesGuard,
@@ -49,6 +52,7 @@ function obterSegredoJwt(configuracao: ConfigService): string {
     JwtModule,
     UsuariosModule,
     AuthService,
+    SessoesService,
     JwtAuthGuard,
     JwtOpcionalGuard,
     RolesGuard,

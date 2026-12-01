@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import {
   BadRequestException,
   INestApplication,
@@ -31,7 +32,7 @@ describe('Feed HTTP e SSE autenticados', () => {
     feed = criarFeedTeste();
     const modulo = await Test.createTestingModule({
       imports: [
-        JwtModule.register({ secret: 'segredo-exclusivo-testes-feed' }),
+        SessoesTesteModule, JwtModule.register({ secret: 'segredo-exclusivo-testes-feed' }),
       ],
       controllers: [PublicacoesController],
       providers: [

@@ -365,9 +365,13 @@ export class CadastroService {
   }
 
   /** POST /cadastro: registra e já devolve a sessão do aluno. */
-  async cadastrar(dados: DadosCadastro, expiraAte?: number) {
+  async cadastrar(dados: DadosCadastro, expiraAte?: number, sessaoId?: string) {
     const { usuario, participacao } = await this.registrar(dados);
-    const sessao = await this.authService.emitirSessao(usuario, expiraAte);
+    const sessao = await this.authService.emitirSessao(
+      usuario,
+      expiraAte,
+      sessaoId,
+    );
     return { ...sessao, participacao: serializarParticipacao(participacao) };
   }
 
@@ -530,7 +534,9 @@ export class CadastroService {
       participacoes,
       programa,
     );
-    const ciclo = participacao ? await this.programasService.buscarPorCodigo(participacao.programa) : null;
+    const ciclo = participacao
+      ? await this.programasService.buscarPorCodigo(participacao.programa)
+      : null;
     return {
       somenteLeitura: ciclo?.etapaAtual === 'encerramento',
       ...serializarUsuario(usuario),

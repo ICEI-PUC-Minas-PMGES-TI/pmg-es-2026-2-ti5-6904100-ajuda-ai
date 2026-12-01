@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /**
  * Celebração de nível (migration CelebracoesNivel + GET/POST /me/xp) contra
  * PostgreSQL/PostGIS REAL e descartável. Pulado sem MAPA_TEST_DB_URL; mesmo
@@ -249,7 +250,7 @@ describe.skipIf(!URL_TESTE)('Celebração de nível com PostgreSQL real', () => 
     await importarSnapshot(ds, mapa, { ativar: true });
 
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: SEGREDO })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
       controllers: [PucStopsController, XpController, PucStopsAdminController],
       providers: [
         PucStopsService,

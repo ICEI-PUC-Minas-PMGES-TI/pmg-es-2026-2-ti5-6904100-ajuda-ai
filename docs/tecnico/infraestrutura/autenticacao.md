@@ -18,7 +18,7 @@
 | **Domínio** | `AUTH_ALLOWED_DOMAIN` | ⚠ Era um domínio só (`pucminas.edu.br`). Contas de aluno da PUC Minas costumam ser **`@sga.pucminas.edu.br`**: se for o caso, todo aluno real era recusado. **Nesta branch aceita lista** (`pucminas.edu.br,sga.pucminas.edu.br`), com domínio exato. **Confirmar com uma conta real** |
 | **Primeiro acesso** | Conta institucional sem cadastro recebe um token de **onboarding** (15 min, só serve para o cadastro) | ✔ |
 | **Sessão** | JWT HS256 de 1 h (`escopo: acesso`), sem refresh | ⚠ Depois de 1 h é preciso entrar de novo. A web do aluno trata 401; a coordenação na web e o app não (UXW-003, UXM-004) |
-| **Logout** | Só no cliente (apaga o token); não há revogação no servidor | ⚠ Um token copiado vale até expirar (≤ 1 h) |
+| **Logout** | Revogação persistida de sessão (`sid`) por `POST /auth/logout`; web e app aguardam confirmação | Implementado em 01/12/2026. Tokens derivados compartilham a revogação; SSE revalida a cada 2 s. Requer a migration de sessões e novo login para tokens anteriores. Ver [sessões](sessoes.md). |
 | **Papéis** | Aluno: `tipoParticipacao` do banco. Coordenação: e-mail | Corrigido nesta branch: `COORDENADORES_EMAILS`, sem a coordenadora fictícia em produção |
 
 ### Situação dos achados de segurança
@@ -27,7 +27,7 @@
 |---|---|---|
 | **SEG-001** (demo emite token de coordenação sem senha, com banco compartilhado) | Aberto no código. A exposição ativa nesta máquina foi **contida em 21/11**: `HOST=127.0.0.1` no `.env` local e a API só escuta em loopback. Outros integrantes com `HOST=0.0.0.0` continuam expostos até o merge ou até ajustarem o `.env` | **Corrigido**: (1) demo desligado em produção pelo código; (2) com banco remoto ou API exposta, exige chave ou operador e, sem eles, **desliga sozinho**; (3) limite de tentativas; (4) a API não sobe com o segredo JWT de exemplo se o banco não for local; (5) `.env.example` com `HOST=127.0.0.1` |
 | **SEG-002** (coordenação fixa no código; papel não revalidado) | Aberto | **Parcial**: lista por ambiente; produção sem a coordenadora fictícia; e-mails demo bloqueados no login Microsoft em ambiente publicado. **Falta**: tabela de coordenadores e revalidação a cada requisição (remover alguém ainda leva até 1 h) e autoria das ações |
-| **SEG-006** (sessão renovável indefinidamente) | Aberto: `PUT /cadastro/perfil` aceita token de acesso e devolve uma sessão nova | **Corrigido, sem mudar os clientes**: o token precisa ter `escopo`. Com token de **acesso**, a sessão devolvida por `PUT /cadastro/perfil` e `POST /cadastro` **expira no mesmo instante** do token apresentado, sem renovação. Só o token de onboarding (vindo do login Microsoft) abre sessão nova de 1 h. Testes em `auth-ambientes.spec.ts`. Continua sem revogação imediata (logout no servidor): o risco fica limitado a ≤ 1 h |
+| **SEG-006** (sessão renovável indefinidamente) | Aberto: `PUT /cadastro/perfil` aceita token de acesso e devolve uma sessão nova | **Corrigido**: tokens exigem escopo e sessão ativa no banco. Cadastro conserva a família `sid` e o teto de expiração; logout revoga todos os tokens dessa família, inclusive onboarding. Testes em `auth-ambientes.spec.ts` e `auth-logout.e2e.spec.ts`. Ver [sessões](sessoes.md). |
 | **SEG-011** (detalhes do login Microsoft) | Aberto | **Parcial**: JWKS em cache e lista de domínios. **Falta**: `nonce` no backend (baixo) e decidir se funcionários do tenant podem se cadastrar como alunos |
 
 ## 2. Contas demo: estratégia segura

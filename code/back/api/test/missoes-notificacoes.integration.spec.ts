@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /// <reference types="vite/client" />
 import { VinculosService } from '../src/matching/vinculos.service.js';
 /**
@@ -664,7 +665,7 @@ describe.skipIf(!URL_TESTE)('Missões e notificações com banco real', () => {
     geo = await schemaPostgis((sql, p) => ds.query(sql, p));
 
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: SEGREDO })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
       controllers: [
         MissoesController,
         MissoesAdminController,

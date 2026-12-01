@@ -21,6 +21,7 @@ import {
 } from '../usuarios/usuarios.service.js';
 import type { AccessTokenPayload } from './authenticated-request.js';
 import { MicrosoftTokenVerifier } from './microsoft-token.verifier.js';
+import { SessoesService } from './sessoes.service.js';
 
 export interface LoginResponse {
   situacao: 'autenticado';
@@ -46,6 +47,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly microsoftTokenVerifier: MicrosoftTokenVerifier,
     private readonly usuariosService: UsuariosService,
+    private readonly sessoes: SessoesService,
   ) {}
 
   async autenticarComMicrosoft(
@@ -55,7 +57,9 @@ export class AuthService {
     const email = identidade.email.trim().toLowerCase();
     // Lista separada por vírgula (ex.: "pucminas.edu.br,sga.pucminas.edu.br"):
     // domínio exato depois do @, sem aceitar subdomínio por acaso.
-    const dominiosPermitidos = (process.env.AUTH_ALLOWED_DOMAIN ?? 'pucminas.edu.br')
+    const dominiosPermitidos = (
+      process.env.AUTH_ALLOWED_DOMAIN ?? 'pucminas.edu.br'
+    )
       .split(',')
       .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
       .filter(Boolean);
@@ -91,12 +95,14 @@ export class AuthService {
     if (usuario) return this.emitirSessao(usuario);
 
     const nome = identidade.name?.trim() || email.split('@')[0];
+    const sessao = await this.sessoes.criar(email);
     const onboardingToken = await this.jwtService.signAsync(
       {
         sub: identidade.subject,
         email,
         nome,
         escopo: 'onboarding',
+        sid: sessao.id,
       },
       { expiresIn: ONBOARDING_SEGUNDOS },
     );
@@ -113,47 +119,53 @@ export class AuthService {
    * E-mail comprovado por um JWT de onboarding ou por uma sessão normal.
    * O corpo do cadastro não escolhe essa conta.
    */
-  async identidadeDoCadastro(
-    autorizacao?: string,
-  ): Promise<{
+  async identidadeDoCadastro(autorizacao?: string): Promise<{
     email: string;
     nome?: string;
     /**
      * SEG-006: com token de ACESSO, a sessão devolvida pelo cadastro não pode
      * durar além dele (senão um token roubado se renovaria para sempre).
-     * Só o onboarding — que vem do login Microsoft — abre sessão nova.
+     * O onboarding inicia o acesso na mesma família criada pelo login Microsoft.
      */
     expiraEm?: number;
+    sessaoId: string;
   }> {
+    const payload = await this.verificarToken(autorizacao);
+    await this.sessoes.validar(payload);
+    return {
+      email: payload.email.trim().toLowerCase(),
+      nome: payload.nome,
+      expiraEm: payload.escopo === 'acesso' ? payload.exp : undefined,
+      sessaoId: payload.sid!,
+    };
+  }
+
+  async encerrarSessao(autorizacao?: string) {
+    const payload = await this.verificarToken(autorizacao);
+    return this.sessoes.encerrar(payload);
+  }
+
+  private async verificarToken(
+    autorizacao?: string,
+  ): Promise<AccessTokenPayload> {
     const token = autorizacao?.startsWith('Bearer ')
       ? autorizacao.slice('Bearer '.length).trim()
       : '';
-    if (!token) {
-      throw new UnauthorizedException(
-        'Conclua o login Microsoft antes de enviar o cadastro.',
-      );
-    }
+    if (!token)
+      throw new UnauthorizedException('Token de acesso não informado.');
+    let payload: AccessTokenPayload;
     try {
-      const payload =
-        await this.jwtService.verifyAsync<AccessTokenPayload>(token);
-      const email = payload.email?.trim().toLowerCase();
-      if (!email) {
-        throw new UnauthorizedException('Token de cadastro sem e-mail.');
-      }
-      // Escopo obrigatório: tokens antigos sem escopo não servem mais.
-      if (payload.escopo !== 'onboarding' && payload.escopo !== 'acesso') {
-        throw new UnauthorizedException('Token de cadastro inválido.');
-      }
-      const exp = (payload as { exp?: number }).exp;
-      return {
-        email,
-        nome: payload.nome,
-        expiraEm: payload.escopo === 'acesso' ? exp : undefined,
-      };
-    } catch (erro) {
-      if (erro instanceof UnauthorizedException) throw erro;
-      throw new UnauthorizedException('Token de cadastro inválido ou expirado.');
+      payload = await this.jwtService.verifyAsync<AccessTokenPayload>(token);
+    } catch {
+      throw new UnauthorizedException('Token inválido ou expirado.');
     }
+    if (
+      (payload.escopo !== 'acesso' && payload.escopo !== 'onboarding') ||
+      !Number.isFinite(payload.exp) ||
+      typeof payload.email !== 'string'
+    )
+      throw new UnauthorizedException('Token inválido.');
+    return payload;
   }
 
   /**
@@ -178,7 +190,10 @@ export class AuthService {
           : 'Login demo desabilitado.',
       );
     }
-    if (regra.modo === 'protegido' && !(await this.portaDemoAberta(regra, acesso))) {
+    if (
+      regra.modo === 'protegido' &&
+      !(await this.portaDemoAberta(regra, acesso))
+    ) {
       throw new UnauthorizedException(
         'Login demo restrito: informe a chave de demonstração ou entre como operador.',
       );
@@ -209,6 +224,7 @@ export class AuthService {
     usuario: UsuarioEntity,
     /** Teto (epoch em segundos): a nova sessão não passa deste instante (SEG-006). */
     expiraAte?: number,
+    sessaoId?: string,
   ): Promise<LoginResponse> {
     return this.assinar(
       {
@@ -218,6 +234,7 @@ export class AuthService {
       },
       serializarUsuario(usuario),
       expiraAte,
+      sessaoId,
     );
   }
 
@@ -226,7 +243,11 @@ export class AuthService {
     regra: Extract<ModoLoginDemo, { modo: 'protegido' }>,
     acesso: { chave?: string; autorizacao?: string },
   ): Promise<boolean> {
-    if (regra.chave && acesso.chave && chavesIguais(acesso.chave.trim(), regra.chave)) {
+    if (
+      regra.chave &&
+      acesso.chave &&
+      chavesIguais(acesso.chave.trim(), regra.chave)
+    ) {
       return true;
     }
     const token = acesso.autorizacao?.startsWith('Bearer ')
@@ -234,9 +255,14 @@ export class AuthService {
       : '';
     if (!token || !regra.operadores.length) return false;
     try {
-      const payload = await this.jwtService.verifyAsync<AccessTokenPayload>(token);
+      const payload = await this.verificarToken(`Bearer ${token}`);
+      await this.sessoes.validar(payload);
       const email = payload.email?.trim().toLowerCase();
-      return payload.escopo === 'acesso' && !!email && regra.operadores.includes(email);
+      return (
+        payload.escopo === 'acesso' &&
+        !!email &&
+        regra.operadores.includes(email)
+      );
     } catch {
       return false;
     }
@@ -262,13 +288,20 @@ export class AuthService {
     identidade: Pick<Usuario, 'id' | 'email' | 'perfil'>,
     usuario: Usuario | UsuarioSerializado,
     expiraAte?: number,
+    sessaoId?: string,
   ): Promise<LoginResponse> {
-    const SESSAO_SEGUNDOS = 3600;
-    const restante =
-      expiraAte === undefined
-        ? SESSAO_SEGUNDOS
-        : Math.min(SESSAO_SEGUNDOS, Math.floor(expiraAte - Date.now() / 1000));
-    if (restante <= 0) {
+    // Cadastro e atualização de perfil conservam a família. Assim um token
+    // copiado não abre uma sessão independente para sobreviver ao logout.
+    const sessao = sessaoId
+      ? await this.sessoes.validar({ sid: sessaoId, email: identidade.email })
+      : await this.sessoes.criar(identidade.email);
+    const prazo = Math.min(
+      sessao.expiraEm.getTime() / 1000,
+      expiraAte ?? Infinity,
+    );
+    const agora = Math.floor(Date.now() / 1000);
+    const restante = Math.floor(prazo - agora);
+    if (!Number.isFinite(restante) || restante <= 0) {
       throw new UnauthorizedException('Sessão expirada. Entre novamente.');
     }
     const accessToken = await this.jwtService.signAsync(
@@ -277,6 +310,8 @@ export class AuthService {
         email: identidade.email,
         perfil: identidade.perfil,
         escopo: 'acesso',
+        sid: sessao.id,
+        iat: agora,
       },
       { expiresIn: restante },
     );

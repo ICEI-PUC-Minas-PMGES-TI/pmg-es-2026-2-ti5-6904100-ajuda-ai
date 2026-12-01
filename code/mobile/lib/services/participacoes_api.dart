@@ -6,6 +6,7 @@ import '../models/ciclo_participacao.dart';
 import '../models/formulario.dart';
 import '../models/situacao_participacao.dart';
 import 'api_config.dart';
+import 'auth_api.dart';
 
 /// Resposta de `POST /cadastro`: sessão do aluno + inscrição do ciclo.
 class ResultadoCadastro {
@@ -27,6 +28,9 @@ class ParticipacoesApi {
 
   final http.Client _client;
   final String baseUrl;
+
+  Future<void> encerrarSessao(String token) =>
+      AuthApi(client: _client, baseUrl: baseUrl).logout(token);
 
   /// JWT de acesso emitido pela API.
   String? accessToken;

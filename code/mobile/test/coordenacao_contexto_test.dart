@@ -58,6 +58,11 @@ class BackendCoord {
   late final client = MockClient((r) async {
     chamadas.add(r);
     final path = r.url.path;
+    if (path == '/auth/logout') {
+      expect(r.method, 'POST');
+      expect(r.headers['authorization'], 'Bearer jwt-renata');
+      return json({'encerrada': true});
+    }
     if (path == '/auth/login-demo') {
       return json({
         'accessToken': renata.accessToken,

@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 /**
  * Entrega/cancelamento de resgates (F29) e saldo/ajustes de XP (F26) contra
  * PostgreSQL REAL. Pulado sem MAPA_TEST_DB_URL; mesmo procedimento de
@@ -243,7 +244,7 @@ describe.skipIf(!URL_TESTE)(
       );
 
       const modulo = await Test.createTestingModule({
-        imports: [JwtModule.register({ secret: SEGREDO })],
+        imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
         controllers: [
           RecompensasAdminController,
           LojinhaController,

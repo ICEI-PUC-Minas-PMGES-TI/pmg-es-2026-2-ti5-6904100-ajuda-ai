@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import { moduloMatchingMemoria } from './helpers/modulo-matching-memoria.js';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -347,7 +348,7 @@ describe('coordenação: rotas de etapa e permissão', () => {
     );
     vi.spyOn(coordenacao, 'onModuleInit').mockResolvedValue(undefined);
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: 'segredo-apenas-testes' })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: 'segredo-apenas-testes', signOptions: { expiresIn: '1h' } })],
       controllers: [CoordenacaoController],
       providers: [
         { provide: CoordenacaoService, useValue: coordenacao },

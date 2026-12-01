@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import {
   api,
-  clearSession,
+  encerrarSessaoCoordenacao,
   getStoredToken,
   getStoredUser,
   persistSession,
-  clearAlunoSession,
 } from '../api/client';
 
 const AuthContext = createContext(null);
@@ -14,6 +13,8 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => getStoredToken());
   const [usuario, setUsuario] = useState(() => getStoredUser());
   const [carregando, setCarregando] = useState(false);
+  const [saindo, setSaindo] = useState(false);
+  const [erroLogout, setErroLogout] = useState('');
 
   const aceitarSessao = useCallback((sessao) => {
     persistSession(sessao); setToken(sessao.accessToken); setUsuario(sessao.usuario);
@@ -32,11 +33,17 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const logout = useCallback(() => {
-    clearSession();
-    clearAlunoSession();
-    setToken(null);
-    setUsuario(null);
+  const logout = useCallback(async () => {
+    setSaindo(true);
+    setErroLogout('');
+    try {
+      await encerrarSessaoCoordenacao();
+      if (!getStoredToken()) { setToken(null); setUsuario(null); }
+      return true;
+    } catch (erro) {
+      setErroLogout(`Não foi possível encerrar a sessão. ${erro.message}`);
+      return false;
+    } finally { setSaindo(false); }
   }, []);
 
   const value = useMemo(
@@ -44,13 +51,15 @@ export function AuthProvider({ children }) {
       token,
       usuario,
       carregando,
+      saindo,
+      erroLogout,
       autenticado: Boolean(token && usuario),
       ehCoordenador: usuario?.perfil === 'coordenador',
       loginDemo,
       aceitarSessao,
       logout,
     }),
-    [token, usuario, carregando, loginDemo, logout, aceitarSessao],
+    [token, usuario, carregando, saindo, erroLogout, loginDemo, logout, aceitarSessao],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

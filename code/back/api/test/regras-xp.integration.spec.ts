@@ -1,3 +1,4 @@
+import { SessoesTesteModule } from './helpers/sessoes-teste.module.js';
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -65,7 +66,7 @@ describe.skipIf(!URL_TESTE)('Regras de XP com banco real', () => {
     await dados.runMigrations({ transaction: 'all' });
 
     const modulo = await Test.createTestingModule({
-      imports: [JwtModule.register({ secret: SEGREDO })],
+      imports: [SessoesTesteModule, JwtModule.register({ secret: SEGREDO })],
       controllers: [RegrasXpController],
       providers: [
         RegrasXpService,

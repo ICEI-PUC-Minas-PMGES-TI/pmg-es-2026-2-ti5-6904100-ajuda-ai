@@ -1,3 +1,4 @@
+import { assinarSessaoTeste } from './helpers/assinar-sessao-teste.js';
 import { moduloMatchingMemoria } from './helpers/modulo-matching-memoria.js';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -51,9 +52,7 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
     })),
   };
   const token = (conta = email, escopo = 'acesso') =>
-    app
-      .get(JwtService)
-      .sign({ sub: conta, email: conta, perfil: 'nenhuma', escopo });
+    assinarSessaoTeste(app, { sub: conta, email: conta, perfil: 'nenhuma', escopo });
   const http = () => request(app.getHttpServer());
   const enviar = (dados: Record<string, unknown> = {}) =>
     http()
@@ -144,6 +143,22 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
       .send(perfil)
       .expect(200);
   }
+
+  it.each(['/cadastro', '/cadastro/perfil'])(
+    '%s conserva a sessão de origem e não permite sobreviver ao logout',
+    async (rota) => {
+      const original = token();
+      const resposta = rota === '/cadastro'
+        ? await enviar().set('Authorization', `Bearer ${original}`).expect(201)
+        : await http().put('/cadastro/perfil').set('Authorization', `Bearer ${original}`).send(perfil).expect(200);
+      const derivado = resposta.body.accessToken;
+      expect(app.get(JwtService).verify(derivado).sid).toBe(app.get(JwtService).verify(original).sid);
+      await http().post('/auth/logout').set('Authorization', `Bearer ${derivado}`).expect(200);
+      await http().get('/me').set('Authorization', `Bearer ${original}`).expect(401);
+      await http().put('/cadastro/perfil').set('Authorization', `Bearer ${original}`).send(perfil).expect(401);
+      await enviar().set('Authorization', `Bearer ${original}`).expect(401);
+    },
+  );
 
   it('consulta autenticada de ciclos expõe janela efetiva sem alterar regras', async () => {
     await http().get('/participacoes/programas').expect(401);
@@ -553,7 +568,7 @@ describe('F02/F07: contratos, isolamento de ciclos e matching', () => {
         grupo: 'inventado',
       }),
     ).rejects.toThrow(/matching/);
-    const coordenadorToken = app.get(JwtService).sign({
+    const coordenadorToken = assinarSessaoTeste(app, {
       sub: 'coord',
       email: 'renata@pucminas.edu.br',
       perfil: 'coordenador',

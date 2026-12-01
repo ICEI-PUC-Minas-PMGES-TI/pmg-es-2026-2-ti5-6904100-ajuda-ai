@@ -69,6 +69,7 @@ class ApiFalsa {
   late final MockClient client = MockClient((requisicao) async {
     requisicoes.add(requisicao);
     final caminho = requisicao.url.path;
+    if (caminho == '/auth/logout') return _json({'encerrada': true});
     if (caminho == '/me' || caminho == '/cadastro/perfil') {
       final sessao = SessaoUsuario.atual;
       final p =

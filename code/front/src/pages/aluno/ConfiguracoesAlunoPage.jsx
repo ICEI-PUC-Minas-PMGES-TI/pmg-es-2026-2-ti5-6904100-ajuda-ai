@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { lerPreferencias, limparPreferencias, limparSessaoAluno, salvarPreferencias } from '../../auth/sessaoAluno';
-import {clearAlunoSession} from '../../api/client';
+import {encerrarSessaoAluno} from '../../api/client';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
 import Toggle from '../../components/Toggle';
@@ -51,6 +51,7 @@ export default function ConfiguracoesAlunoPage() {
   const { email, situacao } = useOutletContext();
   const [prefs, setPrefs] = useState(() => lerPreferencias());
   const [confirmarLimpeza, setConfirmarLimpeza] = useState(false);
+  const [saindo, setSaindo] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const mostrarToast = useToast();
@@ -67,8 +68,11 @@ export default function ConfiguracoesAlunoPage() {
     salvarPreferencias(novas);
   }
 
-  function limparTudo() {
-    clearAlunoSession();
+  async function limparTudo() {
+    setSaindo(true);
+    try { await encerrarSessaoAluno(); }
+    catch (e) { mostrarToast(`Não foi possível encerrar a sessão. ${e.message}`, 'error'); return; }
+    finally { setSaindo(false); }
     limparSessaoAluno();
     limparPreferencias();
     try {
@@ -172,7 +176,7 @@ export default function ConfiguracoesAlunoPage() {
           acoes={(
             <>
               <button type="button" className="ghost-button" onClick={() => setConfirmarLimpeza(false)} data-autofocus>Cancelar</button>
-              <button type="button" className="danger-button" onClick={limparTudo}>Limpar dados</button>
+              <button type="button" className="danger-button" onClick={limparTudo} disabled={saindo}>Limpar dados</button>
             </>
           )}
         />

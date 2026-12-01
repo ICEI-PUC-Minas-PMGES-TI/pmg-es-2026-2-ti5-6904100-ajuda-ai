@@ -49,6 +49,38 @@ class AuthApi {
 
   String get baseUrl => _baseUrlOverride ?? _baseUrlResolvida ?? apiBaseUrl;
 
+  Future<void> logout(String accessToken) async {
+    final resposta = await _client
+        .post(
+          Uri.parse('$baseUrl/auth/logout'),
+          headers: {
+            'accept': 'application/json',
+            'authorization': 'Bearer $accessToken',
+          },
+        )
+        .timeout(const Duration(seconds: 15));
+    // Uma sessão já expirada/inválida não pode mais ser utilizada.
+    if (resposta.statusCode == 401) return;
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      throw ApiException(
+        mensagemErroApi(resposta, 'Não foi possível encerrar a sessão'),
+        statusCode: resposta.statusCode,
+      );
+    }
+    try {
+      final corpo = jsonDecode(resposta.body);
+      if (corpo is! Map || corpo['encerrada'] != true) {
+        throw const ApiException(
+          'O servidor não confirmou o encerramento da sessão.',
+        );
+      }
+    } on FormatException {
+      throw const ApiException(
+        'O servidor não confirmou o encerramento da sessão.',
+      );
+    }
+  }
+
   Future<ResultadoLoginMicrosoft> loginMicrosoft(String idToken) async {
     final resposta = await _client
         .post(

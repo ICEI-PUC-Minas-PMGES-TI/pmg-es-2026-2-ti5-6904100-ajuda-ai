@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { api, getAlunoSession, clearAlunoSession, programaAluno, selecionarProgramaAluno } from '../../api/client';
+import { api, getAlunoSession, clearAlunoSession, encerrarSessaoAluno, programaAluno, selecionarProgramaAluno } from '../../api/client';
 import {resolverAluno} from '../../auth/resolverAluno';
 import { consultarContextoAluno } from '../../auth/contextoAluno';
 import {
@@ -55,6 +55,8 @@ export default function AlunoLayout() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
   const [erroAtualizacao, setErroAtualizacao] = useState('');
+  const [saindo, setSaindo] = useState(false);
+  const [erroLogout, setErroLogout] = useState('');
   const [podeLerFeed, setPodeLerFeed] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
   // Painel de QA da gamificação: só aparece se o SERVIDOR liberar esta conta.
@@ -164,6 +166,15 @@ export default function AlunoLayout() {
     return () => { ativo = false; };
   }, [email, temToken, sessao?.onboardingToken, controleFoto]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
+  async function sair() {
+    if (saindo) return;
+    setSaindo(true); setErroLogout('');
+    try {
+      await encerrarSessaoAluno();
+      setSessao(getAlunoSession()); setContaAberta(false);
+    } catch (e) { setErroLogout(`Não foi possível sair. ${e.message}`); }
+    finally { setSaindo(false); }
+  }
   const resolucao = resolverAluno(perfil, situacao, programas.find(p => p.codigo === codigo));
   if (!sessao) return <Navigate to="/login" replace />;
   if (sessao.onboardingToken) return <Navigate to="/" replace />;
@@ -222,6 +233,7 @@ export default function AlunoLayout() {
     <div className="aluno-body"><aside className="aluno-sidebar"><AlunoNav itens={nav}/><SidebarArt/></aside>
     {menuAberto && <AlunoDrawer itens={nav} onFechar={() => setMenuAberto(false)}/>}
     <main className="aluno-content" id="conteudo">
+      {erroLogout && <p role="alert">{erroLogout} <button type="button" disabled={saindo} onClick={sair}>Tentar sair novamente</button></p>}
       {erroAtualizacao && <p role="alert">Não foi possível atualizar sua participação: {erroAtualizacao} <button type="button" onClick={() => recarregar({silencioso: true})}>Tentar novamente</button></p>}
       {erro ? <div className="aluno-state error" role="alert"><p>{erro}</p><button type="button" className="outline-button" onClick={recarregar}>Tentar novamente</button></div>
         : carregando ? <p className="aluno-loading" role="status">Carregando perfil e situação…</p> : <Outlet context={contexto}/>}
@@ -605,7 +617,7 @@ function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu
               <span className="account-email">{email}</span>
               <Link to="/aluno/perfil" onClick={() => setContaAberta(false)}><Icon name="person" size={16} /> Meu perfil</Link>
               <Link to="/aluno/configuracoes" onClick={() => setContaAberta(false)}><Icon name="settings" size={16} /> Configurações</Link>
-              <Link to="/login" onClick={() => {clearAlunoSession(); setContaAberta(false);}}><Icon name="logout" size={16} /> Sair da conta</Link>
+              <button type="button" disabled={saindo} onClick={sair}><Icon name="logout" size={16} /> {saindo ? 'Saindo…' : 'Sair da conta'}</button>
             </div>
           )}
         </div>

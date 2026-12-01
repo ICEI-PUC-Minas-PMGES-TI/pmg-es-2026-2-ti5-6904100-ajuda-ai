@@ -6,6 +6,8 @@ import type { MicrosoftTokenVerifier } from '../src/auth/microsoft-token.verifie
 import { UsuarioEntity } from '../src/usuarios/entities/usuario.entity.js';
 import { UsuariosService } from '../src/usuarios/usuarios.service.js';
 import { repositorioEmMemoria } from './helpers/repositorio-memoria.js';
+import { SessoesService } from '../src/auth/sessoes.service.js';
+import { SessaoEntity } from '../src/auth/entities/sessao.entity.js';
 
 describe('AuthService', () => {
   const verificar = vi.fn();
@@ -14,11 +16,13 @@ describe('AuthService', () => {
     verificar,
   } as unknown as MicrosoftTokenVerifier;
   let service: AuthService;
+  let sessoes: SessoesService;
 
   beforeEach(async () => {
     const usuarios = new UsuariosService(repositorioEmMemoria<UsuarioEntity>());
     await usuarios.onModuleInit(); // semeia os alunos demo
-    service = new AuthService(jwtService, microsoftTokenVerifier, usuarios);
+    sessoes = new SessoesService(repositorioEmMemoria<SessaoEntity>([]));
+    service = new AuthService(jwtService, microsoftTokenVerifier, usuarios, sessoes);
   });
 
   afterEach(() => {
@@ -104,12 +108,14 @@ describe('AuthService', () => {
   });
 
   it('cadastro usa o e-mail do token e recusa outro e-mail', async () => {
+    const sessao = await sessoes.criar('gabriel@pucminas.edu.br');
     const token = await jwtService.signAsync({
       sub: 's',
       email: 'gabriel@pucminas.edu.br',
       nome: 'Gabriel',
+      sid: sessao.id,
       escopo: 'onboarding',
-    });
+    }, { expiresIn: '15m' });
     await expect(
       service.identidadeDoCadastro(`Bearer ${token}`),
     ).resolves.toMatchObject({ email: 'gabriel@pucminas.edu.br' });

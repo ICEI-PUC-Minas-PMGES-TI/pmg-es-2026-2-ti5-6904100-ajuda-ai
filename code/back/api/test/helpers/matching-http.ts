@@ -37,6 +37,7 @@ import { JwtAuthGuard } from '../../src/auth/jwt-auth.guard.js';
 import { AzureBlobStorageService } from '../../src/storage/azure-blob-storage.service.js';
 import type { AuthenticatedRequest } from '../../src/auth/authenticated-request.js';
 import { servicosMatching } from './matching-postgres.js';
+import { SessoesTesteModule } from './sessoes-teste.module.js';
 
 /** API real com identidades de teste locais; não usa Entra ID nem Azure Storage. */
 export async function apiMatchingIsolada(
@@ -102,6 +103,7 @@ export async function apiMatchingIsolada(
   }
   const modulo = await Test.createTestingModule({
     imports: [
+      SessoesTesteModule,
       JwtModule.register({ secret: 'segredo-exclusivo-homologacao-matching' }),
     ],
     controllers: [
