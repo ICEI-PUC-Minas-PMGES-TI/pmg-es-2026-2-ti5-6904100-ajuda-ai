@@ -7,6 +7,8 @@ import 'package:ajuda_ai/tela_login.dart';
 import 'package:ajuda_ai/tela_padrinho_definido.dart';
 import 'package:ajuda_ai/tela_participacao.dart';
 import 'package:ajuda_ai/tela_perfil.dart';
+import 'package:ajuda_ai/widgets/app_bottom_navigation.dart';
+import 'package:ajuda_ai/widgets/navegacao_app.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -124,6 +126,37 @@ void main() {
     expect(api.perfilSalvo?['nome'], 'Fernanda Soares');
   });
 
+  testWidgets('remover foto atualiza a sessão ao confirmar o perfil', (
+    tester,
+  ) async {
+    api.fotoUrl = 'https://storage.test/foto-atual';
+    SessaoUsuario.atual.fotoUrl = api.fotoUrl;
+    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Editar perfil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remover foto'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirmar'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Confirmar'));
+    await tester.pumpAndSettle();
+
+    expect(SessaoUsuario.atual.fotoUrl, isNull);
+    expect(
+      api.requisicoes.any(
+        (requisicao) =>
+            requisicao.method == 'DELETE' &&
+            requisicao.url.path == '/me/foto',
+      ),
+      isTrue,
+    );
+  });
+
   testWidgets('sair da conta retorna para o login', (tester) async {
     SessaoUsuario.atual.definir(
       dadosCadastro: const DadosCadastro(
@@ -216,20 +249,54 @@ void main() {
     expect(find.text('Thiago Moreira'), findsOneWidget);
   });
 
-  testWidgets('aguardando padrinho mostra o card e o aviso do mapa', (
-    tester,
-  ) async {
+  testWidgets('perfil preserva todos os padrinhos do ciclo', (tester) async {
+    final dados = situacaoApadrinhadoAtivo();
+    dados['padrinhos'] = [
+      {...dados['padrinho'] as Map, 'vinculoId': 11, 'grupoId': 21},
+      {
+        ...dados['padrinho'] as Map,
+        'nome': 'Pedro Santos',
+        'email': 'pedro@pucminas.edu.br',
+        'vinculoId': 12,
+        'grupoId': 22,
+      },
+    ];
+    api.situacao = dados;
+    SessaoUsuario.atual.definir(
+      dadosCadastro: _camila,
+      escolha: Participacao.apadrinhado,
+    );
+    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Padrinhos: Thiago Moreira, Pedro Santos'),
+      findsOneWidget,
+    );
+    expect(find.text('Padrinhos'), findsOneWidget);
+    expect(SessaoUsuario.atual.situacao?.padrinhosAtuais, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('atalho de mapa abre a tela integrada ao app', (tester) async {
     api.situacao = {'situacao': 'apadrinhado_aguardando', 'registro': null};
     SessaoUsuario.atual.definir(
       dadosCadastro: _camila,
       escolha: Participacao.apadrinhado,
     );
 
-    await tester.pumpWidget(const MaterialApp(home: ProfilePage()));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          inicial: AppDestination.perfil,
+          construtorDePagina: (destino) => destino == AppDestination.perfil
+              ? const ProfilePage()
+              : const Text('Mapa conectado'),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.pumpAndSettle();
 
-    expect(find.text('Aguardando padrinho'), findsOneWidget);
     expect(find.text('Minha jornada'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -238,8 +305,8 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.tap(find.text('Explorar mapa'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.textContaining('app Mapa da PUC'), findsOneWidget);
+    expect(find.text('Mapa conectado'), findsOneWidget);
   });
 }

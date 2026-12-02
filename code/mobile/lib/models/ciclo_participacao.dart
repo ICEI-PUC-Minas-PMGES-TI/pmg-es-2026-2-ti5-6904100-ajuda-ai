@@ -76,6 +76,9 @@ class CicloParticipacao {
     this.apadrinhados = 0,
     this.inicioEm,
     this.terminoEm,
+    this.programaEncerrado = false,
+    this.programaVigente = false,
+    this.programaHistorico = false,
   });
 
   final int? id;
@@ -86,6 +89,15 @@ class CicloParticipacao {
   final int apadrinhados;
   final DateTime? inicioEm;
   final DateTime? terminoEm;
+  final bool programaEncerrado;
+  final bool programaVigente;
+  final bool programaHistorico;
+
+  String get rotuloSituacao =>
+      programaEncerrado &&
+          (status == StatusCiclo.pendente || status == StatusCiclo.emAnalise)
+      ? 'Encerrada sem decisão'
+      : status.rotulo;
 
   String get titulo => switch (papel) {
     PapelCiclo.padrinho when status == StatusCiclo.emAndamento => 'Padrinho',
@@ -93,18 +105,29 @@ class CicloParticipacao {
     _ => papel.rotulo,
   };
 
-  String get descricao => switch (status) {
-    StatusCiclo.pendente => 'Candidatura recebida, aguardando análise.',
-    StatusCiclo.aprovado =>
-      'Candidatura aprovada, aguardando definição do grupo.',
-    StatusCiclo.emAnalise =>
-      'Sua candidatura está sendo analisada pela coordenação.',
-    StatusCiclo.emAndamento =>
-      'Participação em andamento no programa Ajuda Aí.',
-    StatusCiclo.concluido => 'Participação concluída neste ciclo.',
-    StatusCiclo.naoAprovado =>
-      'Candidatura não aprovada neste ciclo do programa.',
-  };
+  String get descricao {
+    if (programaEncerrado && status != StatusCiclo.naoAprovado) {
+      if (status == StatusCiclo.pendente || status == StatusCiclo.emAnalise) {
+        return 'O ciclo foi encerrado sem decisão sobre esta inscrição.';
+      }
+      if (papel == PapelCiclo.candidato) {
+        return 'Candidatura aprovada neste ciclo, sem efetivação como padrinho.';
+      }
+      return 'Sua participação neste ciclo foi encerrada.';
+    }
+    return switch (status) {
+      StatusCiclo.pendente => 'Candidatura recebida, aguardando análise.',
+      StatusCiclo.aprovado =>
+        'Candidatura aprovada, aguardando definição do grupo.',
+      StatusCiclo.emAnalise =>
+        'Sua candidatura está sendo analisada pela coordenação.',
+      StatusCiclo.emAndamento =>
+        'Participação em andamento no programa Ajuda Aí.',
+      StatusCiclo.concluido => 'Participação concluída neste ciclo.',
+      StatusCiclo.naoAprovado =>
+        'Candidatura não aprovada neste ciclo do programa.',
+    };
+  }
 
   List<(String, String)> get detalhes {
     final itens = <(String, String)>[];
@@ -117,7 +140,8 @@ class CicloParticipacao {
     if (inicioEm != null) {
       itens.add(('Início', _formatarMesAno(inicioEm!)));
     }
-    if (terminoEm != null && status == StatusCiclo.concluido) {
+    if (terminoEm != null &&
+        (programaEncerrado || status == StatusCiclo.concluido)) {
       itens.add(('Término', _formatarMesAno(terminoEm!)));
     }
     return itens;
@@ -128,7 +152,14 @@ class CicloParticipacao {
       id: json['id'] is int ? json['id'] as int : int.tryParse('${json['id']}'),
       semestre: '${json['programa'] ?? ''}',
       papel: PapelCiclo.fromApi('${json['papel'] ?? ''}'),
-      status: StatusCiclo.fromApi('${json['status'] ?? ''}'),
+      status: StatusCiclo.fromApi(
+        json['programaEncerrado'] == true && json['status'] == 'em_andamento'
+            ? 'concluido'
+            : '${json['status'] ?? ''}',
+      ),
+      programaEncerrado: json['programaEncerrado'] == true,
+      programaVigente: json['programaVigente'] == true,
+      programaHistorico: json['programaHistorico'] == true,
       grupo: json['grupo'] as String?,
       apadrinhados: json['apadrinhados'] is int
           ? json['apadrinhados'] as int

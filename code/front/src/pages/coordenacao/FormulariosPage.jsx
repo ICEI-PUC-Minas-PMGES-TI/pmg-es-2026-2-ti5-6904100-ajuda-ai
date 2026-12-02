@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
@@ -12,7 +12,8 @@ import PerguntasAdicionais, {
 } from '../../components/PerguntasAdicionais';
 import Toggle from '../../components/Toggle';
 import { useToast } from '../../components/Toast';
-import { OPERADORES_CONDICAO, operadorPrecisaValor, rotuloCondicao } from '../../formularios/visibilidade';
+import { OPERADORES_CONDICAO, operadorPrecisaValor, perguntasVisiveis, rotuloCondicao } from '../../formularios/visibilidade';
+import './formularios.css';
 
 const ABAS = [
   { tipo: 'apadrinhado', rotulo: 'Apadrinhados' },
@@ -65,6 +66,15 @@ function paraEdicao(formulario) {
       alternativas: p.alternativas ? p.alternativas.map((a) => ({ ...a })) : [],
     })),
   };
+}
+
+/** A prévia fica vinculada ao conteúdo e ao ciclo visíveis ao abrir. */
+export function criarPreviaFormulario({ tipo, programa, formulario, rascunho, editavel, sujo }) {
+  return structuredClone({
+    tipo, programa, status: formulario.status, versao: formulario.versao,
+    publicado: rascunho.publicado, editavel, sujo,
+    perguntas: rascunho.perguntas,
+  });
 }
 
 function serializarCondicao(condicao) {
@@ -155,8 +165,9 @@ export default function FormulariosPage() {
   const [erro, setErro] = useState('');
   const [erroSalvar, setErroSalvar] = useState('');
   const [salvando, setSalvando] = useState(false);
-  const [previa, setPrevia] = useState(false);
-  const [respostasPrevia, setRespostasPrevia] = useState({});
+  const [previa, setPrevia] = useState(null);
+  const [contextoCarregado, setContextoCarregado] = useState('');
+  const requisicaoFormulario = useRef(0);
   const [descartar, setDescartar] = useState(null);
   const [resumo, setResumo] = useState([]);
   const [confirmarExclusao, setConfirmarExclusao] = useState(false);
@@ -194,6 +205,7 @@ export default function FormulariosPage() {
   }, [atualizarResumo]);
 
   const carregar = useCallback(async () => {
+    const requisicao = ++requisicaoFormulario.current;
     setCarregando(true);
     setErro('');
     setErroSalvar('');
@@ -201,7 +213,9 @@ export default function FormulariosPage() {
     setRascunho(null);
     try {
       const dados = await api.formularioCoordenacao(tipo, programaParam || undefined);
+      if (requisicao !== requisicaoFormulario.current) return;
       setFormulario(dados);
+      setContextoCarregado(chaveRascunho(tipo, programaParam));
       const chave = chaveRascunho(tipo, dados.programa || programaParam);
       const preservado = rascunhoFormularioCache.get(chave);
       if (preservado) {
@@ -211,14 +225,16 @@ export default function FormulariosPage() {
         setRascunho(paraEdicao(dados));
       }
     } catch (error) {
-      setErro(error.message || 'Não foi possível carregar o formulário.');
+      if (requisicao === requisicaoFormulario.current) setErro(error.message || 'Não foi possível carregar o formulário.');
     } finally {
-      setCarregando(false);
+      if (requisicao === requisicaoFormulario.current) setCarregando(false);
     }
   }, [tipo, programaParam]);
 
   useEffect(() => {
+    setPrevia(null);
     carregar();
+    return () => { requisicaoFormulario.current += 1; };
   }, [carregar]);
 
   const sujo = useMemo(() => formulario && rascunho && serializar(rascunho) !== serializar(paraEdicao(formulario)), [formulario, rascunho]);
@@ -226,6 +242,11 @@ export default function FormulariosPage() {
   const metaPrograma = programas.find((p) => p.codigo === programaAtual);
   // Sem meta ainda (lista carregando): não trava a UI. Com meta: só o vigente edita.
   const editavel = !metaPrograma || (Boolean(metaPrograma.vigente) && !metaPrograma.encerrado);
+
+  function abrirPrevia() {
+    if (carregando || !rascunho || contextoCarregado !== chaveRascunho(tipo, programaParam)) return;
+    setPrevia(criarPreviaFormulario({ tipo, programa: programaAtual, formulario, rascunho, editavel, sujo: Boolean(sujo) }));
+  }
 
   function trocar(chave, valor) {
     const aplicar = () => {
@@ -413,46 +434,30 @@ export default function FormulariosPage() {
   const status = formulario?.status || 'rascunho';
 
   return (
-    <section className="forms-page">
+    <section className="forms-page forms-studio">
       <header className="dash-header">
         <div>
-          <span className="eyebrow"><Icon name="clipboard" size={15} /> FORMULÁRIOS</span>
-          <h1>Gerenciador de Formulários: {aba.rotulo}</h1>
-          <p>Configure as perguntas adicionais que aparecem no cadastro dos {aba.rotulo.toLowerCase()} do programa.</p>
+          <span className="eyebrow"><Icon name="clipboard" size={15} /> INSCRIÇÕES DO PROGRAMA</span>
+          <h1>Formulários</h1>
+          <p>Boas perguntas são o começo de boas conexões. Prepare o cadastro de cada público.</p>
         </div>
+        {rascunho && <div className="studio-header-actions">
+          <Link className="mini-btn" to={`/coordenacao/formularios/respostas?tipo=${tipo}&programa=${encodeURIComponent(programaAtual)}`}><Icon name="chart" size={16} /> Consultar respostas</Link>
+          <button type="button" className="mini-btn" disabled={carregando || contextoCarregado !== chaveRascunho(tipo, programaParam)} onClick={abrirPrevia}><Icon name="eye" size={16} /> Ver prévia</button>
+        </div>}
       </header>
 
       <div className="forms-tabs" role="tablist" aria-label="Tipo de formulário">
-        {ABAS.map((a) => (
+        {ABAS.map((a) => {
+          const situacao = resumo.find((f) => f.tipo === a.tipo);
+          return (
           <button key={a.tipo} type="button" role="tab" aria-selected={a.tipo === tipo} className={`forms-tab${a.tipo === tipo ? ' active' : ''}`} onClick={() => a.tipo !== tipo && trocar('tipo', a.tipo)}>
-            {a.rotulo}
-            {resumo.find((f) => f.tipo === a.tipo) && <small className="forms-tab-status">{rotuloSituacao(resumo.find((f) => f.tipo === a.tipo))}</small>}
+            <span className="studio-audience-icon"><Icon name={a.tipo === 'apadrinhado' ? 'users' : 'school'} size={22} /></span>
+            <span className="studio-audience-copy"><strong>{a.rotulo}</strong><span>{a.tipo === 'apadrinhado' ? 'Conheça quem vai receber apoio' : 'Conheça quem vai acolher'}</span></span>
+            <span className="studio-audience-meta">{situacao && <small className={`forms-tab-status ${situacao.status}`}>{rotuloSituacao(situacao)}</small>}<Icon name="chevron" size={16} /></span>
           </button>
-        ))}
-      </div>
-
-      <div className="forms-toolbar">
-        <span className={`publish-badge${status === 'publicado' ? ' on' : ''}${status === 'encerrado' ? ' closed' : ''}`}>
-          <span className="dot" aria-hidden="true" />
-          {status === 'publicado' && 'Formulário publicado'}
-          {status === 'encerrado' && 'Formulário encerrado'}
-          {status === 'rascunho' && (formulario?.salvo === false ? 'Rascunho (nunca salvo)' : 'Rascunho')}
-          {formulario?.versao > 0 && <> · versão {formulario.versao}</>}
-          {sujo && <em> · alterações não salvas</em>}
-        </span>
-        <label className="filter-select program-picker">
-          <Icon name="calendar" size={16} />
-          <span className="sr-only">Programa</span>
-          <select value={programaAtual} onChange={(e) => trocar('programa', e.target.value)}>
-            {!programas.some((p) => p.codigo === programaAtual) && programaAtual && <option value={programaAtual}>Programa {programaAtual}</option>}
-            {programas.map((p) => (
-              <option key={p.codigo} value={p.codigo}>
-                {p.nome || `Programa ${p.codigo}`}
-                {p.vigente ? ' (vigente)' : p.encerrado ? ' (encerrado)' : ' (histórico)'}
-              </option>
-            ))}
-          </select>
-        </label>
+          );
+        })}
       </div>
 
       {carregando && !rascunho && <div className="coord-state" role="status"><div className="coord-spinner" aria-hidden="true" /><p>Carregando formulário…</p></div>}
@@ -466,113 +471,151 @@ export default function FormulariosPage() {
 
       {rascunho && (
         <>
-          <div className="forms-publish">
-            <Toggle
-              label="Publicar para os alunos"
-              descricao={
-                !editavel
-                  ? 'Somente o ciclo vigente pode publicar ou alterar o formulário.'
-                  : status === 'encerrado' && !rascunho.publicado
-                  ? 'Encerrado: não aceita novas respostas. Publique e salve para reabrir (nova versão).'
-                  : rascunho.publicado
-                    ? 'As perguntas aparecem no cadastro depois de salvar. Alterar um formulário publicado cria nova versão.'
-                    : 'Enquanto for rascunho, os alunos não veem estas perguntas.'
-              }
-              checked={rascunho.publicado}
-              disabled={!editavel}
-              onChange={(v) => setRascunho((atual) => ({ ...atual, publicado: v }))}
-            />
-          </div>
+          <div className="studio-workspace">
+            <div className="studio-questions">
+              <header className="studio-section-head">
+                <div><span className="studio-kicker">EDITOR DO FORMULÁRIO</span><h2>Perguntas para {aba.rotulo.toLowerCase()} <span>{rascunho.perguntas.length}</span></h2><p>Organize o que você precisa saber sobre cada participante.</p></div>
+                <span className="studio-question-limit">{rascunho.perguntas.length} de 30 perguntas</span>
+              </header>
+              {rascunho.perguntas.length === 0 && <div className="studio-empty"><Icon name="form" size={30} /><h3>Que tal começar uma conversa?</h3><p>Adicione a primeira pergunta para conhecer melhor os participantes.</p></div>}
 
-          {formulario?.camposFixos?.length > 0 && (
-            <details className="fixed-fields">
-              <summary><Icon name="lock" size={15} /> Campos fixos do perfil ({formulario.camposFixos.length})</summary>
-              <p>Sempre aparecem no cadastro e não podem ser editados aqui. As perguntas abaixo são <strong>personalizadas</strong> e ficam depois deles.</p>
-              <ul>
-                {formulario.camposFixos.map((campo) => (
-                  <li key={campo.id}>
-                    {campo.rotulo}
-                    {campo.matching && <span className="matching-tag">matching</span>}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+              <fieldset className="forms-editor">
+                <ol className="question-list">
+                  {rascunho.perguntas.map((pergunta, indice) => (
+                    <PerguntaEditor
+                      key={pergunta.id}
+                      pergunta={pergunta}
+                      indice={indice}
+                      anteriores={rascunho.perguntas.slice(0, indice)}
+                      secoes={[...new Set(rascunho.perguntas.map((p) => (p.secao || '').trim()).filter(Boolean))]}
+                      total={rascunho.perguntas.length}
+                      somenteLeitura={!editavel}
+                      arrastando={arrastando === indice}
+                      sobre={sobre === indice}
+                      onDragStart={() => editavel && setArrastando(indice)}
+                      onDragOver={() => editavel && setSobre(indice)}
+                      onDrop={() => { if (!editavel) return; reordenar(arrastando, indice); setArrastando(null); setSobre(null); }}
+                      onDragEnd={() => { setArrastando(null); setSobre(null); }}
+                      onChange={(parcial) => editarPergunta(indice, parcial)}
+                      onMover={(d) => mover(indice, d)}
+                      onRemover={() => remover(indice)}
+                    />
+                  ))}
+                </ol>
 
-          {rascunho.perguntas.length === 0 && <p className="empty-copy">Nenhuma pergunta adicional. Adicione a primeira abaixo.</p>}
+                <div className="forms-add-actions">
+                  <button type="button" className="add-question" onClick={adicionarComum} disabled={!editavel || rascunho.perguntas.length >= 30}>
+                    <Icon name="plus" size={18} /> Adicionar pergunta
+                  </button>
+                  <button
+                    type="button"
+                    className="add-question matching"
+                    onClick={() => setModalMatching(true)}
+                    disabled={!editavel || rascunho.perguntas.length >= 30}
+                  >
+                    <Icon name="spark" size={18} /> Usar critério de matching
+                  </button>
+                </div>
+              </fieldset>
 
-          <fieldset className="forms-editor" disabled={!editavel}>
-            <ol className="question-list">
-              {rascunho.perguntas.map((pergunta, indice) => (
-                <PerguntaEditor
-                  key={pergunta.id}
-                  pergunta={pergunta}
-                  indice={indice}
-                  anteriores={rascunho.perguntas.slice(0, indice)}
-                  secoes={[...new Set(rascunho.perguntas.map((p) => (p.secao || '').trim()).filter(Boolean))]}
-                  total={rascunho.perguntas.length}
-                  arrastando={arrastando === indice}
-                  sobre={sobre === indice}
-                  onDragStart={() => editavel && setArrastando(indice)}
-                  onDragOver={() => editavel && setSobre(indice)}
-                  onDrop={() => { if (!editavel) return; reordenar(arrastando, indice); setArrastando(null); setSobre(null); }}
-                  onDragEnd={() => { setArrastando(null); setSobre(null); }}
-                  onChange={(parcial) => editarPergunta(indice, parcial)}
-                  onMover={(d) => mover(indice, d)}
-                  onRemover={() => remover(indice)}
-                />
-              ))}
-            </ol>
-
-            <div className="forms-add-actions">
-              <button type="button" className="add-question" onClick={adicionarComum} disabled={!editavel || rascunho.perguntas.length >= 30}>
-                <Icon name="plus" size={18} /> Adicionar pergunta comum
-              </button>
-              <button
-                type="button"
-                className="add-question matching"
-                onClick={() => setModalMatching(true)}
-                disabled={!editavel || rascunho.perguntas.length >= 30}
-              >
-                <Icon name="spark" size={18} /> Adicionar pergunta de matching
-              </button>
             </div>
-          </fieldset>
+            <aside className="studio-sidebar" aria-label="Configurações do formulário">
+              <section className="studio-settings-card">
+                <header><span className="studio-settings-icon"><Icon name="settings" size={18} /></span><div><h2>Configurações</h2><p>Defina onde e quando publicar.</p></div></header>
+                <div className="studio-settings-body">
+                  <span className="studio-field-label">Ciclo do programa</span>
+                  <div className="forms-toolbar">
+                    <span className={`publish-badge${status === 'publicado' ? ' on' : ''}${status === 'encerrado' ? ' closed' : ''}`}>
+                      <span className="dot" aria-hidden="true" />
+                      {status === 'publicado' && 'Formulário publicado'}
+                      {status === 'encerrado' && 'Formulário encerrado'}
+                      {status === 'rascunho' && (formulario?.salvo === false ? 'Rascunho (nunca salvo)' : 'Rascunho')}
+                      {formulario?.versao > 0 && <> · versão {formulario.versao}</>}
+                      {sujo && <em> · alterações não salvas</em>}
+                    </span>
+                    <label className="filter-select program-picker">
+                      <Icon name="calendar" size={16} />
+                      <span className="sr-only">Programa</span>
+                      <select value={programaAtual} onChange={(e) => trocar('programa', e.target.value)}>
+                        {!programas.some((p) => p.codigo === programaAtual) && programaAtual && <option value={programaAtual}>Programa {programaAtual}</option>}
+                        {programas.map((p) => (
+                          <option key={p.codigo} value={p.codigo}>
+                            {p.nome || `Programa ${p.codigo}`}
+                            {p.vigente ? ' (vigente)' : p.encerrado ? ' (encerrado)' : ' (histórico)'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
 
-          {erroSalvar && <p className="form-error" role="alert"><Icon name="alert" size={16} /> {erroSalvar}</p>}
+                  <div className="studio-status-divider" />
+                  <div className="forms-publish">
+                    <Toggle
+                      label="Publicar para os alunos"
+                      descricao={
+                        !editavel
+                          ? 'Somente o ciclo vigente pode publicar ou alterar o formulário.'
+                          : status === 'encerrado' && !rascunho.publicado
+                          ? 'Encerrado: não aceita novas respostas. Publique e salve para reabrir (nova versão).'
+                          : rascunho.publicado
+                            ? 'As perguntas ficam disponíveis no cadastro após salvar.'
+                            : 'Enquanto for rascunho, os alunos não veem estas perguntas.'
+                      }
+                      checked={rascunho.publicado}
+                      disabled={!editavel}
+                      onChange={(v) => setRascunho((atual) => ({ ...atual, publicado: v }))}
+                    />
+                  </div>
 
-          <div className="forms-actions">
-            {editavel && (
-              <button type="button" className="primary-button" onClick={salvar} disabled={salvando}>
-                <Icon name="save" size={18} /> {salvando ? 'Salvando…' : 'Salvar alterações'}
-              </button>
-            )}
-            <button type="button" className="outline-button" onClick={() => { setRespostasPrevia({}); setPrevia(true); }}>
-              <Icon name="eye" size={18} /> Ver prévia do formulário
-            </button>
-            {editavel && (
-              <button type="button" className="link-btn" onClick={() => (sujo ? setDescartar(() => carregar) : carregar())}>Cancelar</button>
-            )}
-            <Link className="outline-button" to={`/coordenacao/formularios/respostas?tipo=${tipo}&programa=${encodeURIComponent(programaAtual)}`}>
-              <Icon name="chart" size={18} /> Consultar respostas
-            </Link>
-            {formulario?.salvo && (
-              <button type="button" className="outline-button" onClick={() => setDuplicando(true)} disabled={sujo || programas.length < 2} title={sujo ? 'Salve as alterações antes de duplicar.' : undefined}>
-                <Icon name="file" size={18} /> Duplicar para outro programa
-              </button>
-            )}
-            {editavel && status === 'publicado' && (
-              <button type="button" className="outline-button" onClick={() => setConfirmarEncerrar(true)} disabled={sujo || encerrando} title={sujo ? 'Salve as alterações antes de encerrar.' : undefined}>
-                <Icon name="lock" size={18} /> Encerrar novas respostas
-              </button>
-            )}
-            {editavel && podeExcluir(formulario) && (
-              <button type="button" className="danger-button" onClick={() => setConfirmarExclusao(true)} disabled={excluindo}>
-                <Icon name="trash" size={16} /> Excluir rascunho
-              </button>
-            )}
+                  <p className="studio-version-note"><Icon name="info" size={15} /><span>Ao salvar um formulário publicado, uma nova versão é criada. As respostas anteriores são preservadas.</span></p>
+                </div>
+              </section>
+              <section className="studio-profile-card">
+                <div className="studio-side-heading"><Icon name="lock" size={17} /><h2>O perfil já vem pronto</h2></div>
+                <p>Os dados básicos já fazem parte do cadastro. Aqui você cuida das perguntas adicionais.</p>
+                {formulario?.camposFixos?.length > 0 && (
+                  <details className="fixed-fields">
+                    <summary><Icon name="lock" size={15} /> Campos fixos do perfil ({formulario.camposFixos.length})</summary>
+                    <p>Sempre aparecem no cadastro e não podem ser editados aqui. As perguntas do editor são <strong>personalizadas</strong> e aparecem depois dos dados do perfil.</p>
+                    <ul>
+                      {formulario.camposFixos.map((campo) => (
+                        <li key={campo.id}>
+                          {campo.rotulo}
+                          {campo.matching && <span className="matching-tag">matching</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+              </section>
+              <div className="studio-management">
+                {formulario?.salvo && (
+                  <button type="button" className="outline-button" onClick={() => setDuplicando(true)} disabled={sujo || programas.length < 2} title={sujo ? 'Salve as alterações antes de duplicar.' : undefined}>
+                    <Icon name="file" size={18} /> Duplicar para outro programa
+                  </button>
+                )}
+                {editavel && status === 'publicado' && (
+                  <button type="button" className="outline-button" onClick={() => setConfirmarEncerrar(true)} disabled={sujo || encerrando} title={sujo ? 'Salve as alterações antes de encerrar.' : undefined}>
+                    <Icon name="lock" size={18} /> Encerrar novas respostas
+                  </button>
+                )}
+                {editavel && podeExcluir(formulario) && (
+                  <button type="button" className="danger-button" onClick={() => setConfirmarExclusao(true)} disabled={excluindo}>
+                    <Icon name="trash" size={16} /> Excluir rascunho
+                  </button>
+                )}
+              </div>
+            </aside>
           </div>
-          <p className="forms-hint"><Icon name="info" size={15} /> As alterações ficam disponíveis para os {aba.rotulo.toLowerCase()} após salvar com o formulário publicado.</p>
+          {erroSalvar && <p className="form-error" role="alert"><Icon name="alert" size={16} /> {erroSalvar}</p>}
+          <footer className={`studio-savebar${sujo ? ' has-changes' : ''}`}>
+            <div className="studio-save-status" role="status"><Icon name={sujo ? 'edit' : 'checkCircle'} size={19} /><div><strong>{sujo ? 'Você tem alterações não salvas' : 'Tudo em dia por aqui'}</strong><span>{!editavel ? 'Este formulário está disponível apenas para consulta.' : sujo ? 'Salve para aplicar as mudanças ao formulário.' : 'Edite as perguntas e confira a prévia antes de salvar.'}</span></div></div>
+            {editavel && <div className="studio-save-actions">
+              <button type="button" className="link-btn" onClick={() => (sujo ? setDescartar(() => carregar) : carregar())} disabled={salvando}>Cancelar</button>
+              <button type="button" className="primary-button" onClick={salvar} disabled={salvando || (!sujo && formulario.salvo)}><Icon name="save" size={17} /> {salvando ? 'Salvando…' : 'Salvar alterações'}</button>
+            </div>}
+          </footer>
         </>
       )}
 
@@ -585,22 +628,7 @@ export default function FormulariosPage() {
         />
       )}
 
-      {previa && rascunho && (
-        <Modal titulo={`Prévia: cadastro de ${aba.rotulo.toLowerCase()}`} descricao="É assim que o aluno vê a seção de perguntas adicionais." onFechar={() => setPrevia(false)} tamanho="lg">
-          {rascunho.perguntas.length === 0 ? (
-            <p className="empty-copy">Sem perguntas adicionais — o aluno verá apenas os campos padrão do cadastro.</p>
-          ) : (
-            <div className="preview-form">
-              {!rascunho.publicado && <p className="detail-warn"><Icon name="alert" size={15} /> Rascunho: os alunos só verão estas perguntas depois de publicar e salvar.</p>}
-              <PerguntasAdicionais
-                perguntas={rascunho.perguntas.filter((p) => p.enunciado.trim())}
-                valores={respostasPrevia}
-                onChange={(id, valor) => setRespostasPrevia((atual) => ({ ...atual, [id]: valor }))}
-              />
-            </div>
-          )}
-        </Modal>
-      )}
+      {previa && <PreviaFormulario previa={previa} onFechar={() => setPrevia(null)} />}
 
       {confirmarEncerrar && (
         <Modal
@@ -654,6 +682,47 @@ export default function FormulariosPage() {
         />
       )}
     </section>
+  );
+}
+
+export function PreviaFormulario({ previa, onFechar }) {
+  const [respostas, setRespostas] = useState({});
+  const publico = ABAS.find((a) => a.tipo === previa.tipo)?.rotulo.toLowerCase();
+  const total = previa.perguntas.length;
+  const visiveis = perguntasVisiveis(previa.perguntas, respostas).length;
+  const temCondicoes = previa.perguntas.some((p) => p.visivelSe);
+  const problema = validarRascunho(previa.perguntas);
+
+  return (
+    <Modal
+      titulo={`Prévia: cadastro de ${publico}`}
+      descricao="Veja como este formulário ficará para o aluno após a publicação. As respostas aqui são apenas para teste."
+      onFechar={onFechar}
+      tamanho="lg"
+      className="studio-preview-modal"
+    >
+      <div className="studio-preview-context">
+        <span><Icon name="calendar" size={15} /> Programa {previa.programa}</span>
+        <span><Icon name="eye" size={15} /> Simulação de publicação</span>
+        <strong>{total} {total === 1 ? 'pergunta' : 'perguntas'}</strong>
+      </div>
+      <div className="preview-form">
+        {problema ? (
+          <p className="form-error" role="alert"><Icon name="alert" size={16} /> {problema} Corrija no editor para visualizar o formulário como publicado.</p>
+        ) : total === 0 ? (
+          <p className="empty-copy">Sem perguntas adicionais. O cadastro tem apenas os campos fixos do perfil.</p>
+        ) : (
+          <>
+            {temCondicoes && <p className="studio-preview-notice" role="status"><Icon name="info" size={16} /> {visiveis} de {total} perguntas visíveis. As perguntas condicionais aparecem conforme suas respostas, como no cadastro publicado.</p>}
+            <PerguntasAdicionais
+              perguntas={previa.perguntas}
+              valores={respostas}
+              onChange={(id, valor) => setRespostas((atual) => ({ ...atual, [id]: valor }))}
+            />
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -723,10 +792,12 @@ function ModalCriterioMatching({ usados, onFechar, onSelecionar, onIrCatalogo })
 }
 
 export function PerguntaEditor({
-  pergunta, indice, total, anteriores = [], secoes = [],
+  pergunta, indice, total, anteriores = [], secoes = [], somenteLeitura = false,
   arrastando, sobre, onDragStart, onDragOver, onDrop, onDragEnd,
   onChange, onMover, onRemover,
 }) {
+  const [expandida, setExpandida] = useState(indice === 0 || !pergunta.enunciado.trim() || !tipoPerguntaSuportado(pergunta.tipo));
+  const corpoId = useId();
   const enunciadoId = useId();
   const tipoId = useId();
   const ajudaId = useId();
@@ -758,7 +829,8 @@ export function PerguntaEditor({
 
   return (
     <li
-      className={`question-card${arrastando ? ' dragging' : ''}${sobre ? ' drop-target' : ''}${ehMatching ? ' matching-q' : ''}`}
+      className={`question-card${arrastando ? ' dragging' : ''}${sobre ? ' drop-target' : ''}${ehMatching ? ' matching-q' : ''}${expandida ? ' expanded' : ''}`}
+      id={`editor-${pergunta.id}`}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; onDragOver?.(); }}
       onDrop={(e) => { e.preventDefault(); onDrop?.(); }}
     >
@@ -766,7 +838,8 @@ export function PerguntaEditor({
         <button
           type="button"
           className="question-grip"
-          draggable
+          draggable={!somenteLeitura}
+          disabled={somenteLeitura}
           aria-label={`Arrastar pergunta ${indice + 1}`}
           title="Arraste para reordenar"
           onDragStart={(e) => {
@@ -778,130 +851,137 @@ export function PerguntaEditor({
         >
           <Icon name="grip" size={16} />
         </button>
-        <strong>Pergunta {indice + 1}</strong>
-        {ehMatching ? (
-          <span className="matching-tag">Critério: {pergunta.criterioNome || `#${pergunta.criterioId}`}</span>
-        ) : (
-          <span className="matching-tag custom">Personalizada</span>
-        )}
-        {condicao && <span className="matching-tag" title={rotuloCondicao(condicao, anteriores)}>Condicional</span>}
+        <button type="button" className="studio-question-toggle" aria-expanded={expandida} aria-controls={corpoId} onClick={() => setExpandida((v) => !v)}>
+          <span className="studio-question-number">{String(indice + 1).padStart(2, '0')}</span>
+          <span className="studio-question-title"><strong>{pergunta.enunciado.trim() || 'Sua nova pergunta'}</strong><span>{TIPOS_PERGUNTA.find((t) => t.valor === pergunta.tipo)?.rotulo || 'Tipo não suportado'}<span aria-hidden="true"> · </span>{pergunta.obrigatoria ? 'Obrigatória' : 'Opcional'}{condicao && ' · Condicional'}</span></span>
+          <Icon name="chevronDown" size={17} />
+        </button>
         <div className="question-tools">
-          <button type="button" className="icon-square" onClick={() => onMover(-1)} disabled={indice === 0} aria-label={`Mover pergunta ${indice + 1} para cima`}><Icon name="arrowUp" size={16} /></button>
-          <button type="button" className="icon-square" onClick={() => onMover(1)} disabled={indice === total - 1} aria-label={`Mover pergunta ${indice + 1} para baixo`}><Icon name="arrowDown" size={16} /></button>
-          <button type="button" className="icon-square danger" onClick={() => setConfirmar(true)} aria-label={`Excluir pergunta ${indice + 1}`}><Icon name="trash" size={16} /></button>
+          <button type="button" className="icon-square" onClick={() => onMover(-1)} disabled={somenteLeitura || indice === 0} aria-label={`Mover pergunta ${indice + 1} para cima`}><Icon name="arrowUp" size={16} /></button>
+          <button type="button" className="icon-square" onClick={() => onMover(1)} disabled={somenteLeitura || indice === total - 1} aria-label={`Mover pergunta ${indice + 1} para baixo`}><Icon name="arrowDown" size={16} /></button>
+          <button type="button" className="icon-square danger" disabled={somenteLeitura} onClick={() => setConfirmar(true)} aria-label={`Excluir pergunta ${indice + 1}`}><Icon name="trash" size={16} /></button>
         </div>
       </div>
 
-      <label className="q-label" htmlFor={enunciadoId}>Enunciado</label>
-      <span className="q-input-wrap">
-        <Icon name="chat" size={16} />
-        <input id={enunciadoId} className="question-statement" value={pergunta.enunciado} maxLength={200} placeholder="Digite a pergunta" onChange={(e) => onChange({ enunciado: e.target.value })} aria-invalid={!pergunta.enunciado.trim() || undefined} />
-      </span>
-      {!pergunta.enunciado.trim() && <span className="error-message">O enunciado é obrigatório.</span>}
+      <fieldset className="studio-question-body" id={corpoId} hidden={!expandida} disabled={somenteLeitura}>
+        <div className="studio-question-tags"><span className={`matching-tag${ehMatching ? '' : ' custom'}`}>{ehMatching ? `Critério: ${pergunta.criterioNome || '#' + pergunta.criterioId}` : 'Pergunta personalizada'}</span>{condicao && <span className="matching-tag" title={rotuloCondicao(condicao, anteriores)}>Condicional</span>}</div>
+        <label className="q-label" htmlFor={enunciadoId}>Enunciado</label>
+        <span className="q-input-wrap">
+          <Icon name="chat" size={16} />
+          <input id={enunciadoId} className="question-statement" value={pergunta.enunciado} maxLength={200} placeholder="Digite a pergunta" onChange={(e) => onChange({ enunciado: e.target.value })} aria-invalid={!pergunta.enunciado.trim() || undefined} />
+        </span>
+        {!pergunta.enunciado.trim() && <span className="error-message">O enunciado é obrigatório.</span>}
 
-      <label className="q-label" htmlFor={ajudaId}>Texto de ajuda (opcional)</label>
-      <span className="q-input-wrap">
-        <Icon name="help" size={16} />
-        <input id={ajudaId} value={pergunta.ajuda || ''} maxLength={300} placeholder="Explique como responder" onChange={(e) => onChange({ ajuda: e.target.value })} />
-      </span>
+        <label className="q-label" htmlFor={tipoId}>Tipo de resposta</label>
+        {!tipoPerguntaSuportado(pergunta.tipo) && <p className="error-message" role="alert">Tipo não suportado ({String(pergunta.tipo)}). Remova ou substitua esta pergunta.</p>}
+        {ehMatching ? (
+          <p className="q-hint locked-type">
+            {TIPOS_PERGUNTA.find((t) => t.valor === pergunta.tipo)?.rotulo || pergunta.tipo}
+            {' · '}versão do critério {pergunta.criterioVersao}
+          </p>
+        ) : (
+          <select id={tipoId} className="q-select" value={pergunta.tipo} onChange={(e) => onChange({ tipo: e.target.value })}>
+            {!tipoPerguntaSuportado(pergunta.tipo) && <option value={pergunta.tipo} disabled>Tipo não suportado ({String(pergunta.tipo)})</option>}
+            {TIPOS_COMUNS.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
+          </select>
+        )}
 
-      <label className="q-label" htmlFor={secaoId}>Seção (opcional)</label>
-      <span className="q-input-wrap">
-        <Icon name="form" size={16} />
-        <input id={secaoId} list={secoesId} value={pergunta.secao || ''} maxLength={60} placeholder="Ex.: Rotina e disponibilidade" onChange={(e) => onChange({ secao: e.target.value })} />
-        <datalist id={secoesId}>{secoes.map((s) => <option key={s} value={s} />)}</datalist>
-      </span>
-
-      <label className="q-label" htmlFor={tipoId}>Tipo de resposta</label>
-      {!tipoPerguntaSuportado(pergunta.tipo) && <p className="error-message" role="alert">Tipo não suportado ({String(pergunta.tipo)}). Remova ou substitua esta pergunta.</p>}
-      {ehMatching ? (
-        <p className="q-hint locked-type">
-          {TIPOS_PERGUNTA.find((t) => t.valor === pergunta.tipo)?.rotulo || pergunta.tipo}
-          {' · '}versão do critério {pergunta.criterioVersao}
-        </p>
-      ) : (
-        <select id={tipoId} className="q-select" value={pergunta.tipo} onChange={(e) => onChange({ tipo: e.target.value })}>
-          {!tipoPerguntaSuportado(pergunta.tipo) && <option value={pergunta.tipo} disabled>Tipo não suportado ({String(pergunta.tipo)})</option>}
-          {TIPOS_COMUNS.map((t) => <option key={t.valor} value={t.valor}>{t.rotulo}</option>)}
-        </select>
-      )}
-
-      {precisaOpcoes && (
-        <fieldset className="q-options">
-          <legend>Opções</legend>
-          {pergunta.opcoes.map((opcao, i) => (
-            <div key={i} className="q-option">
-              <span className={`q-option-mark ${pergunta.tipo}`} aria-hidden="true" />
-              <input value={opcao} maxLength={80} onChange={(e) => editarOpcao(i, e.target.value)} aria-label={`Opção ${i + 1} da pergunta ${indice + 1}`} placeholder={`Opção ${i + 1}`} />
-              <button type="button" className="icon-square danger" onClick={() => onChange({ opcoes: pergunta.opcoes.filter((_, j) => j !== i) })} disabled={pergunta.opcoes.length <= 1} aria-label={`Remover opção ${i + 1}`}><Icon name="trash" size={15} /></button>
-            </div>
-          ))}
-          <button type="button" className="add-option" onClick={() => onChange({ opcoes: [...pergunta.opcoes, `Opção ${pergunta.opcoes.length + 1}`] })} disabled={pergunta.opcoes.length >= 20}>
-            <Icon name="plus" size={15} /> Adicionar opção
-          </button>
-        </fieldset>
-      )}
-
-      {ehMatching && alternativas.length > 0 && (
-        <fieldset className="q-options readonly">
-          <legend>Alternativas do critério</legend>
-          <ul className="matching-alt-readonly">
-            {alternativas.map((alt) => (
-              <li key={alt.id}>{alt.rotulo}</li>
+        {precisaOpcoes && (
+          <fieldset className="q-options">
+            <legend>Opções</legend>
+            {pergunta.opcoes.map((opcao, i) => (
+              <div key={i} className="q-option">
+                <span className={`q-option-mark ${pergunta.tipo}`} aria-hidden="true" />
+                <input value={opcao} maxLength={80} onChange={(e) => editarOpcao(i, e.target.value)} aria-label={`Opção ${i + 1} da pergunta ${indice + 1}`} placeholder={`Opção ${i + 1}`} />
+                <button type="button" className="icon-square danger" onClick={() => onChange({ opcoes: pergunta.opcoes.filter((_, j) => j !== i) })} disabled={pergunta.opcoes.length <= 1} aria-label={`Remover opção ${i + 1}`}><Icon name="trash" size={15} /></button>
+              </div>
             ))}
-          </ul>
-        </fieldset>
-      )}
+            <button type="button" className="add-option" onClick={() => onChange({ opcoes: [...pergunta.opcoes, `Opção ${pergunta.opcoes.length + 1}`] })} disabled={pergunta.opcoes.length >= 20}>
+              <Icon name="plus" size={15} /> Adicionar opção
+            </button>
+          </fieldset>
+        )}
 
-      <Toggle className="q-required" label="Resposta obrigatória" checked={pergunta.obrigatoria} onChange={(v) => onChange({ obrigatoria: v })} />
+        {ehMatching && alternativas.length > 0 && (
+          <fieldset className="q-options readonly">
+            <legend>Alternativas do critério</legend>
+            <ul className="matching-alt-readonly">
+              {alternativas.map((alt) => (
+                <li key={alt.id}>{alt.rotulo}</li>
+              ))}
+            </ul>
+          </fieldset>
+        )}
 
-      {anteriores.length > 0 && (
-        <div className="q-condition" id={condicaoId}>
-          <Toggle
-            className="q-required"
-            label="Lógica condicional"
-            descricao="Mostrar esta pergunta só se a resposta de outra pergunta anterior cumprir a condição."
-            checked={Boolean(condicao)}
-            onChange={(ligado) => {
-              if (!ligado) editarCondicao(null);
-              else editarCondicao({ perguntaId: anteriores[anteriores.length - 1].id, operador: 'igual', valor: '' });
-            }}
-          />
-          {condicao && (
-            <div className="q-condition-fields">
-              <label>
-                <span>Pergunta</span>
-                <select value={condicao.perguntaId} onChange={(e) => editarCondicao({ perguntaId: e.target.value, valor: '' })}>
-                  {anteriores.map((p, i) => (
-                    <option key={p.id} value={p.id}>{i + 1}. {p.enunciado.trim() || '(sem enunciado)'}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Condição</span>
-                <select value={condicao.operador} onChange={(e) => editarCondicao({ operador: e.target.value })}>
-                  {OPERADORES_CONDICAO.map((op) => <option key={op.valor} value={op.valor}>{op.rotulo}</option>)}
-                </select>
-              </label>
-              {operadorPrecisaValor(condicao.operador) && (
-                <label>
-                  <span>Valor</span>
-                  {opcoesAlvo.length > 0 ? (
-                    <select value={condicao.valor || ''} onChange={(e) => editarCondicao({ valor: e.target.value })}>
-                      <option value="">Selecione</option>
-                      {opcoesAlvo.map((opcao) => <option key={opcao} value={opcao}>{opcao}</option>)}
-                    </select>
-                  ) : (
-                    <input value={condicao.valor || ''} maxLength={300} placeholder="Valor esperado" onChange={(e) => editarCondicao({ valor: e.target.value })} />
-                  )}
-                </label>
-              )}
-              <p className="q-hint"><Icon name="info" size={14} /> {rotuloCondicao(condicao, anteriores)}</p>
-            </div>
-          )}
+        <Toggle className="q-required" label="Resposta obrigatória" checked={pergunta.obrigatoria} onChange={(v) => onChange({ obrigatoria: v })} />
+
+        <details className="studio-question-options" open={condicao ? true : undefined}>
+          <summary><Icon name="settings" size={14} /> Mais configurações <span>Ajuda, seção e lógica condicional</span><Icon name="chevronDown" size={15} /></summary>
+          <div className="studio-optional-grid">
+        <div className="studio-question-field"><label className="q-label" htmlFor={ajudaId}>Texto de ajuda (opcional)</label>
+        <span className="q-input-wrap">
+          <Icon name="help" size={16} />
+          <input id={ajudaId} value={pergunta.ajuda || ''} maxLength={300} placeholder="Explique como responder" onChange={(e) => onChange({ ajuda: e.target.value })} />
+        </span>
+
+        </div><div className="studio-question-field"><label className="q-label" htmlFor={secaoId}>Seção (opcional)</label>
+        <span className="q-input-wrap">
+          <Icon name="form" size={16} />
+          <input id={secaoId} list={secoesId} value={pergunta.secao || ''} maxLength={60} placeholder="Ex.: Rotina e disponibilidade" onChange={(e) => onChange({ secao: e.target.value })} />
+          <datalist id={secoesId}>{secoes.map((s) => <option key={s} value={s} />)}</datalist>
+        </span>
+
         </div>
-      )}
+          </div>
+        {anteriores.length > 0 && (
+          <div className="q-condition" id={condicaoId}>
+            <Toggle
+              className="q-required"
+              label="Lógica condicional"
+              descricao="Mostrar esta pergunta só se a resposta de outra pergunta anterior cumprir a condição."
+              checked={Boolean(condicao)}
+              onChange={(ligado) => {
+                if (!ligado) editarCondicao(null);
+                else editarCondicao({ perguntaId: anteriores[anteriores.length - 1].id, operador: 'igual', valor: '' });
+              }}
+            />
+            {condicao && (
+              <div className="q-condition-fields">
+                <label>
+                  <span>Pergunta</span>
+                  <select value={condicao.perguntaId} onChange={(e) => editarCondicao({ perguntaId: e.target.value, valor: '' })}>
+                    {anteriores.map((p, i) => (
+                      <option key={p.id} value={p.id}>{i + 1}. {p.enunciado.trim() || '(sem enunciado)'}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span>Condição</span>
+                  <select value={condicao.operador} onChange={(e) => editarCondicao({ operador: e.target.value })}>
+                    {OPERADORES_CONDICAO.map((op) => <option key={op.valor} value={op.valor}>{op.rotulo}</option>)}
+                  </select>
+                </label>
+                {operadorPrecisaValor(condicao.operador) && (
+                  <label>
+                    <span>Valor</span>
+                    {opcoesAlvo.length > 0 ? (
+                      <select value={condicao.valor || ''} onChange={(e) => editarCondicao({ valor: e.target.value })}>
+                        <option value="">Selecione</option>
+                        {opcoesAlvo.map((opcao) => <option key={opcao} value={opcao}>{opcao}</option>)}
+                      </select>
+                    ) : (
+                      <input value={condicao.valor || ''} maxLength={300} placeholder="Valor esperado" onChange={(e) => editarCondicao({ valor: e.target.value })} />
+                    )}
+                  </label>
+                )}
+                <p className="q-hint"><Icon name="info" size={14} /> {rotuloCondicao(condicao, anteriores)}</p>
+              </div>
+            )}
+          </div>
+        )}
 
+        </details>
+      </fieldset>
       {confirmar && (
         <Modal
           titulo={`Excluir pergunta ${indice + 1}?`}

@@ -77,12 +77,25 @@
   font-weight: 800;
 }
 .coord-brand span { color: var(--muted); font-size: 0.8rem; }
-.coord-nav { display: grid; gap: 4px; flex: 1; align-content: start; }
+.coord-nav {
+  display: grid;
+  gap: 14px;
+  flex: 1;
+  align-content: start;
+  /* A lista é maior que a tela em notebooks: rola sozinha, mantendo a marca
+     no topo e o cartão do usuário/"Sair" sempre visíveis no rodapé. */
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -6px;
+  padding: 0 6px 4px;
+  scrollbar-width: thin;
+}
 .coord-nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 12px;
   border-radius: 12px;
   color: #5b5878;
@@ -94,6 +107,18 @@
 .coord-nav-link.active {
   background: #ebe4ff;
   color: var(--purple-deep);
+}
+.coord-nav-link:focus-visible { outline: 2px solid var(--purple); outline-offset: -2px; }
+
+/* Grupos dos menus laterais (coordenação e aluno) */
+.nav-group { display: grid; gap: 2px; }
+.nav-group-title {
+  padding: 0 12px 4px;
+  color: #8a86a6;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .coord-sidebar-foot { display: grid; gap: 10px; }
 .coord-user-card {
@@ -107,6 +132,10 @@
 .coord-user-card strong { display: block; color: var(--ink); font-size: 0.9rem; }
 .coord-user-card span { color: var(--muted); font-size: 0.75rem; }
 .coord-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -298,7 +327,8 @@
 
 .dash-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* F10: seis indicadores (3 × 2). */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 .kpi-card {
@@ -328,6 +358,24 @@
 .kpi-card.purple .kpi-icon { background: #efe8ff; color: var(--purple); }
 .kpi-card.green .kpi-icon { background: #e7f8f1; color: var(--green); }
 .kpi-card.blue .kpi-icon { background: #e8f1ff; color: #3b6ded; }
+.kpi-card.pink .kpi-icon { background: #fde8f0; color: #c2416f; }
+.kpi-card.amber .kpi-icon { background: #fff4d6; color: #9a6b00; }
+.dash-etapa-atual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.86rem;
+  color: var(--muted, #5d5a72);
+}
+.dash-empty-program {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  color: var(--purple);
+}
+.dash-empty-program h2 { margin: 0 0 4px; font-size: 1rem; color: inherit; }
+.dash-empty-program p { margin: 0; color: var(--muted, #5d5a72); }
 .kpi-copy { min-width: 0; display: grid; gap: 1px; }
 .kpi-title {
   display: block;
@@ -695,7 +743,7 @@
     justify-content: space-between;
     gap: 10px;
     padding: 10px 16px;
-    background: rgba(255, 255, 255, 0.96);
+    background: #fff;
     border-bottom: 1px solid var(--border);
     position: sticky;
     top: 0;
@@ -709,14 +757,20 @@
     background: rgba(23, 18, 94, 0.28);
     z-index: 35;
   }
+  /* Na gaveta quem rola é ela: a lista volta à altura do conteúdo. Sem isso o
+     min-height: 0 do desktop encolhe a lista e o "Sair" cai por cima dela. */
+  .coord-drawer .coord-nav { flex: none; min-height: auto; overflow: visible; }
+  .coord-drawer .coord-logout { flex: none; align-self: flex-start; }
   .coord-drawer {
     width: min(86vw, 300px);
     height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: #fff;
     padding: 18px 14px;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 12px;
-    align-content: start;
     box-shadow: 8px 0 24px rgba(23, 18, 94, 0.12);
   }
   .dash-mid { grid-template-columns: 1fr; }

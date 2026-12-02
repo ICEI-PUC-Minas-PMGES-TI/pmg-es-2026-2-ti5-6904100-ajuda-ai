@@ -1,6 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../models/preferencia_genero.dart';
+import 'resumo_matching.dart';
+import 'pares_recusados_matching.dart';
+import 'grupos_matching.dart';
+import 'painel_coord.dart';
+import 'tela_matching_manual_coord.dart';
+
 import '../services/coordenacao_api.dart';
+import '../services/api_config.dart';
 import '../theme/colors.dart';
 import 'componentes_coord.dart';
 
@@ -24,10 +32,7 @@ List<Map<String, dynamic>> _mapas(Object? valor) => valor is List
 String _nome(Map<String, dynamic> pessoa) =>
     '${pessoa['nome'] ?? _mapa(pessoa['respostas'])['nome'] ?? pessoa['usuarioId'] ?? 'Participante'}';
 
-String _percentual(Object? valor) {
-  final numero = valor is num ? valor.toDouble() : double.tryParse('$valor');
-  return '${((numero ?? 0) * 100).round()}%';
-}
+String _percentual(Object? valor) => percentualMatching(valor);
 
 /// Fluxo F11/F12 de matching da coordenação para o ciclo selecionado no shell.
 class TelaMatchingCoord extends StatefulWidget {
@@ -53,6 +58,7 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
   String? _erro;
   bool _carregando = true;
   bool _alterando = false;
+  int _sequencia = 0;
 
   @override
   void initState() {
@@ -60,18 +66,35 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
     _carregar();
   }
 
+  @override
+  void didUpdateWidget(covariant TelaMatchingCoord oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.programa != widget.programa || oldWidget.api != widget.api) {
+      _visao = null;
+      _execucoes = const [];
+      _sugestoes = const [];
+      _status = 'pendente';
+      _alterando = false;
+      _carregar();
+    }
+  }
+
   Future<void> _carregar() async {
+    final pedido = ++_sequencia;
+    final programa = widget.programa;
     setState(() {
       _carregando = true;
       _erro = null;
     });
     try {
       final resultados = await Future.wait<Object>([
-        widget.api.matchingVisao(widget.programa),
-        widget.api.execucoesMatching(widget.programa),
-        widget.api.sugestoesMatching(widget.programa, status: _status),
+        widget.api.matchingVisao(programa),
+        widget.api.execucoesMatching(programa),
+        widget.api.sugestoesMatching(programa, status: _status),
       ]);
-      if (!mounted) return;
+      if (!mounted || pedido != _sequencia || programa != widget.programa) {
+        return;
+      }
       setState(() {
         _visao = _mapa(resultados[0]);
         _execucoes = _mapas(resultados[1]);
@@ -79,7 +102,9 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
         _carregando = false;
       });
     } catch (erro) {
-      if (!mounted) return;
+      if (!mounted || pedido != _sequencia || programa != widget.programa) {
+        return;
+      }
       setState(() {
         _erro = mensagemDeErro(erro);
         _carregando = false;
@@ -96,20 +121,29 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
   Future<void> _configurar() async {
     final visao = _visao;
     if (visao == null) return;
-    final salvo = await showModalBottomSheet<bool>(
+    final programa = widget.programa;
+    final salvo = await showModalBottomSheet<Object?>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Colors.white,
       builder: (_) => _EditorMatching(
         api: widget.api,
-        programa: widget.programa,
+        programa: programa,
         configuracao: _mapa(visao['configuracao']),
         criteriosDisponiveis: _mapas(visao['criteriosDisponiveis']),
+        criteriosCadastro: _mapas(visao['criteriosCadastroDisponiveis']),
       ),
     );
-    if (salvo == true && mounted) {
-      mostrarMensagemCoord(context, 'Configuração salva em uma nova versão.');
+    if ((salvo == true || salvo == 'conflito') &&
+        mounted &&
+        programa == widget.programa) {
+      mostrarMensagemCoord(
+        context,
+        salvo == true
+            ? 'Configuração de matching salva.'
+            : 'Carregando a configuração atual. Revise antes de salvar.',
+      );
       await _carregar();
     }
   }
@@ -125,6 +159,7 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
 
   Future<void> _executar() async {
     if (_visao?['podeExecutar'] != true || _alterando) return;
+    final programa = widget.programa;
     final confirmou = await confirmarAcaoCoord(
       context,
       titulo: 'Gerar nova rodada?',
@@ -133,14 +168,14 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
           'vínculos confirmados serão preservados.',
       confirmar: 'Executar matching',
     );
-    if (!confirmou || !mounted) return;
+    if (!confirmou || !mounted || programa != widget.programa) return;
     setState(() {
       _alterando = true;
       _erro = null;
     });
     try {
-      final resultado = await widget.api.executarMatching(widget.programa);
-      if (!mounted) return;
+      final resultado = await widget.api.executarMatching(programa);
+      if (!mounted || programa != widget.programa) return;
       setState(() => _status = 'pendente');
       mostrarMensagemCoord(
         context,
@@ -148,9 +183,13 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
       );
       await _carregar();
     } catch (erro) {
-      if (mounted) setState(() => _erro = mensagemDeErro(erro));
+      if (mounted && programa == widget.programa) {
+        setState(() => _erro = mensagemDeErro(erro));
+      }
     } finally {
-      if (mounted) setState(() => _alterando = false);
+      if (mounted && programa == widget.programa) {
+        setState(() => _alterando = false);
+      }
     }
   }
 
@@ -168,11 +207,111 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
   @override
   Widget build(BuildContext context) {
     final visao = _visao;
-    final configuracao = _mapa(visao?['configuracao']);
-    final totais = _mapa(visao?['totais']);
-    final chat = _mapa(visao?['chat']);
     final bloqueios = (visao?['bloqueios'] as List? ?? const []);
-
+    final configuracao = _mapa(visao?['configuracao']);
+    final chat = _mapa(visao?['chat']);
+    final preparacao = Column(
+      children: [
+        _CardConfiguracao(
+          configuracao: configuracao,
+          alterando: _alterando,
+          onConfigurar: _configurar,
+        ),
+        DiagnosticoDadosMatching(dados: _mapa(visao?['diagnosticoDados'])),
+        if (_execucoes.isNotEmpty &&
+            _mapa(_mapa(_execucoes.first['configSnapshot'])['relatorio'])
+                .isNotEmpty)
+          CartaoPainelCoord(
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text(
+                'Relatório da última rodada',
+                style: TextStyle(
+                  fontSize: 14,
+                  color: AppColors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              children: [
+                RelatorioRodadaMatching(
+                  relatorio: _mapa(
+                    _mapa(_execucoes.first['configSnapshot'])['relatorio'],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (chat.isNotEmpty)
+          CartaoPainelCoord(
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text(
+                'Conversas do programa',
+                style: TextStyle(fontSize: 14, color: AppColors.ink),
+              ),
+              children: [
+                Text(
+                  chat['disponivel'] == true
+                      ? 'Chat integrado. As conversas ficam disponíveis após a confirmação do vínculo.'
+                      : '${chat['mensagem'] ?? 'A integração do chat está pendente.'}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: corTextoSecundarioCoord,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    final sugestoes = CartaoPainelCoord(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _CabecalhoSugestoes(
+            execucao: _execucoes.isEmpty ? null : _execucoes.first,
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final item in _statusSugestoes.entries)
+                ChoiceChip(
+                  label: Text(item.value),
+                  selected: _status == item.key,
+                  onSelected: _alterando
+                      ? null
+                      : (_) => _selecionarStatus(item.key),
+                  selectedColor: const Color(0xFFEDE5FA),
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: _status == item.key
+                        ? AppColors.primary
+                        : corTextoSecundarioCoord,
+                  ),
+                  showCheckmark: false,
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (_carregando)
+            const Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
+            )
+          else if (_sugestoes.isEmpty)
+            _VazioMatching(
+              status: _status,
+              podeExecutar: visao?['podeExecutar'] == true,
+            )
+          else
+            for (final sugestao in _sugestoes)
+              _CardSugestao(
+                sugestao: sugestao,
+                onAbrir: () => _abrirSugestao(sugestao),
+              ),
+        ],
+      ),
+    );
     return Scaffold(
       backgroundColor: corFundoCoord,
       body: SafeArea(
@@ -185,13 +324,79 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
               CabecalhoCoord(
                 voltar: true,
                 titulo: 'Matching',
-                subtitulo:
-                    'Programa ${widget.programa} · configure, gere e decida cada par.',
+                subtitulo: 'Encontre bons pares. Revise as sugestões e transforme afinidades em vínculos.',
                 acao: IconButton(
                   tooltip: 'Atualizar matching',
                   onPressed: _alterando ? null : _carregar,
-                  icon: const Icon(Icons.refresh),
+                  icon: const Icon(Icons.refresh, color: AppColors.primary),
                 ),
+              ),
+              if (_aba == 'operacao')
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final programa = widget.programa;
+                          await Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => TelaMatchingManualCoord(
+                                api: widget.api,
+                                programa: programa,
+                              ),
+                            ),
+                          );
+                          if (mounted && programa == widget.programa) {
+                            await _carregar();
+                          }
+                        },
+                        icon: const Icon(Icons.link, size: 17),
+                        label: const Text('Vínculo manual'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: visao?['podeExecutar'] == true && !_alterando
+                            ? _executar
+                            : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: const Icon(Icons.auto_awesome, size: 17),
+                        label: Text(
+                          _alterando ? 'Executando…' : 'Gerar sugestões',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              AbasPainelCoord(
+                itens: const [
+                  (
+                    valor: 'operacao',
+                    titulo: 'Visão geral',
+                    icone: Icons.auto_awesome_outlined,
+                  ),
+                  (
+                    valor: 'grupos',
+                    titulo: 'Grupos e transferências',
+                    icone: Icons.groups_outlined,
+                  ),
+                  (
+                    valor: 'recusados',
+                    titulo: 'Pares recusados',
+                    icone: Icons.history,
+                  ),
+                  (
+                    valor: 'criterios',
+                    titulo: 'Critérios de matching',
+                    icone: Icons.tune,
+                  ),
+                ],
+                selecionada: _aba,
+                onSelecionar: (valor) => setState(() => _aba = valor),
               ),
               if (_erro != null)
                 _Aviso(
@@ -205,147 +410,75 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
                 ),
               if (_carregando && visao == null)
                 const Padding(
-                  padding: EdgeInsets.all(48),
+                  padding: EdgeInsets.all(40),
                   child: Center(
                     child: CircularProgressIndicator(color: AppColors.primary),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'operacao', label: Text('Operação')),
-                    ButtonSegment(
-                      value: 'criterios',
-                      label: Text('Critérios'),
-                    ),
-                  ],
-                  selected: {_aba},
-                  onSelectionChanged: (valor) =>
-                      setState(() => _aba = valor.single),
-                ),
-              ),
               if (_aba == 'criterios')
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                CartaoPainelCoord(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Critérios de matching',
-                        style: TextStyle(
-                          fontFamily: 'Poppins',
-                          fontWeight: FontWeight.w800,
-                          fontSize: 18,
-                        ),
+                      const TituloPainelCoord(
+                        titulo: 'Critérios de matching',
+                        descricao: 'Gerencie o catálogo e use os critérios nos formulários de padrinhos e apadrinhados.',
                       ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Gerencie o catálogo aqui e use em Formulários via '
-                        '“Adicionar pergunta de matching”. Depois selecione '
-                        'os pares na configuração do algoritmo.',
-                        style: TextStyle(
-                          color: corTextoSecundarioCoord,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
                       FilledButton.icon(
                         onPressed: _abrirCatalogo,
                         icon: const Icon(Icons.library_books_outlined),
                         label: const Text('Abrir catálogo de critérios'),
                         style: FilledButton.styleFrom(
                           backgroundColor: AppColors.primary,
-                          minimumSize: const Size.fromHeight(48),
+                          foregroundColor: Colors.white,
                         ),
                       ),
                     ],
                   ),
+                ),
+              if (_aba == 'grupos')
+                GruposMatchingCoord(
+                  api: widget.api,
+                  programa: widget.programa,
+                  revisao: visao,
+                  onAlterado: _carregar,
+                ),
+              if (_aba == 'recusados')
+                ParesRecusadosMatching(
+                  api: widget.api,
+                  programa: widget.programa,
+                  revisao: visao,
+                  onAlterado: _carregar,
                 ),
               if (_aba == 'operacao' && visao != null) ...[
                 _Aviso(
                   icone: visao['podeExecutar'] == true
                       ? Icons.check_circle_outline
-                      : Icons.lock_outline,
+                      : Icons.info_outline,
                   cor: visao['podeExecutar'] == true
-                      ? AppAccents.success
-                      : AppAccents.iconeLaranja,
+                      ? const Color(0xFF176C4B)
+                      : const Color(0xFF87531C),
                   titulo: visao['podeExecutar'] == true
-                      ? 'Pronto para executar'
-                      : 'Matching bloqueado',
+                      ? 'Tudo pronto para gerar sugestões'
+                      : 'A geração de sugestões está bloqueada',
                   descricao: visao['podeExecutar'] == true
-                      ? 'Inscrições encerradas, etapa liberada e candidatos elegíveis.'
-                      : bloqueios.map((item) => '• $item').join('\n'),
+                      ? 'Inscrições encerradas, etapa liberada e candidatos elegíveis disponíveis.'
+                      : bloqueios.join('\n'),
                 ),
-                _ResumoMatching(totais: totais),
-                _CardConfiguracao(
-                  configuracao: configuracao,
-                  alterando: _alterando,
-                  onConfigurar: _configurar,
-                  onExecutar: visao['podeExecutar'] == true ? _executar : null,
+                _ResumoMatching(totais: _mapa(visao['totais'])),
+                const SizedBox(height: 16),
+                LayoutBuilder(
+                  builder: (context, constraints) =>
+                      constraints.maxWidth >= 1000
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: sugestoes),
+                            SizedBox(width: 350, child: preparacao),
+                          ],
+                        )
+                      : Column(children: [sugestoes, preparacao]),
                 ),
-                _Aviso(
-                  icone: Icons.chat_bubble_outline,
-                  cor: AppAccents.iconeLaranja,
-                  titulo: chat['disponivel'] == true
-                      ? 'Chat integrado'
-                      : 'Dependência de chat pendente',
-                  descricao: chat['disponivel'] == true
-                      ? 'A aprovação cria a conversa privada do vínculo.'
-                      : '${chat['mensagem'] ?? 'A integração do chat está pendente.'} '
-                            '${chat['pendencias'] ?? totais['outboxPendentes'] ?? 0} '
-                            'evento(s) aguardando processamento.',
-                ),
-                _CabecalhoSugestoes(
-                  execucao: _execucoes.isEmpty ? null : _execucoes.first,
-                ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: SegmentedButton<String>(
-                    segments: [
-                      for (final item in _statusSugestoes.entries)
-                        ButtonSegment(value: item.key, label: Text(item.value)),
-                    ],
-                    selected: {_status},
-                    onSelectionChanged: _alterando
-                        ? null
-                        : (valor) => _selecionarStatus(valor.single),
-                  ),
-                ),
-                if (_carregando)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  )
-                else if (_sugestoes.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Column(
-                      children: [
-                        const Icon(
-                          Icons.auto_awesome_outlined,
-                          color: AppColors.muted,
-                          size: 34,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Nenhuma sugestão ${_statusSugestoes[_status]!.toLowerCase()}.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  for (final sugestao in _sugestoes)
-                    _CardSugestao(
-                      sugestao: sugestao,
-                      onAbrir: () => _abrirSugestao(sugestao),
-                    ),
               ],
             ],
           ),
@@ -353,6 +486,66 @@ class _TelaMatchingCoordState extends State<TelaMatchingCoord> {
       ),
     );
   }
+}
+
+class _VazioMatching extends StatelessWidget {
+  const _VazioMatching({required this.status, required this.podeExecutar});
+  final String status;
+  final bool podeExecutar;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 32),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFCFAFF),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEDE5FA),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Icon(
+            Icons.person_search_outlined,
+            size: 30,
+            color: AppColors.primary,
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          switch (status) {
+            'aprovada' => 'Nenhuma sugestão aprovada',
+            'recusada' => 'Nenhuma sugestão recusada',
+            'obsoleta' => 'Nenhuma sugestão desatualizada',
+            _ => 'Nenhuma sugestão pendente',
+          },
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: AppColors.ink,
+            fontWeight: FontWeight.w700,
+            fontSize: 15,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          status != 'pendente'
+              ? 'Os pares aparecerão aqui quando houver uma decisão neste estado.'
+              : podeExecutar
+              ? 'Gere uma rodada para encontrar pares entre os participantes elegíveis.'
+              : 'As sugestões aparecerão aqui após a liberação e a execução do matching.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: corTextoSecundarioCoord,
+            fontSize: 12,
+            height: 1.6,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Aviso extends StatelessWidget {
@@ -375,7 +568,9 @@ class _Aviso extends StatelessWidget {
     margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
     padding: const EdgeInsets.all(13),
     decoration: BoxDecoration(
-      color: cor.withValues(alpha: 0.08),
+      color: cor == const Color(0xFF87531C)
+          ? const Color(0xFFFFF8ED)
+          : cor.withValues(alpha: 0.08),
       borderRadius: BorderRadius.circular(13),
       border: Border.all(color: cor.withValues(alpha: 0.25)),
     ),
@@ -388,7 +583,10 @@ class _Aviso extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(titulo, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                titulo,
+                style: TextStyle(fontWeight: FontWeight.w700, color: cor),
+              ),
               if (descricao?.isNotEmpty == true)
                 Text(
                   descricao!,
@@ -408,53 +606,39 @@ class _Aviso extends StatelessWidget {
 
 class _ResumoMatching extends StatelessWidget {
   const _ResumoMatching({required this.totais});
-
   final Map<String, dynamic> totais;
-
   @override
-  Widget build(BuildContext context) {
-    final itens = [
-      (
-        '${totais['padrinhosElegiveis'] ?? 0} / ${totais['apadrinhadosElegiveis'] ?? 0}',
-        'Padrinhos / apadrinhados',
-      ),
-      ('${totais['sugestoesPendentes'] ?? 0}', 'Sugestões pendentes'),
-      ('${totais['vinculos'] ?? 0}', 'Vínculos confirmados'),
-      ('${totais['pessoasSemVinculo'] ?? 0}', 'Sem vínculo'),
-    ];
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: GridView.count(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        crossAxisCount: 2,
-        childAspectRatio: 2.25,
-        children: [
-          for (final item in itens)
-            Card(
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.$1,
-                      style: const TextStyle(
-                        fontFamily: 'Poppins',
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
-                    ),
-                    Text(item.$2, style: const TextStyle(fontSize: 11)),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: IndicadoresPainelCoord(
+      itens: [
+        IndicadorPainelCoord(
+          'Pessoas elegíveis',
+          '${(totais['padrinhosElegiveis'] as num? ?? 0) + (totais['apadrinhadosElegiveis'] as num? ?? 0)}',
+          '${totais['padrinhosElegiveis'] ?? 0} padrinhos · ${totais['apadrinhadosElegiveis'] ?? 0} apadrinhados',
+          Icons.groups_outlined,
+        ),
+        IndicadorPainelCoord(
+          'Sugestões pendentes',
+          '${totais['sugestoesPendentes'] ?? 0}',
+          'Aguardando sua revisão',
+          Icons.auto_awesome_outlined,
+        ),
+        IndicadorPainelCoord(
+          'Vínculos confirmados',
+          '${totais['vinculos'] ?? 0}',
+          'Pares já aprovados',
+          Icons.link,
+        ),
+        IndicadorPainelCoord(
+          'Pessoas sem vínculo',
+          '${totais['pessoasSemVinculo'] ?? 0}',
+          'Ainda aguardando um par',
+          Icons.person_outline,
+        ),
+      ],
+    ),
+  );
 }
 
 class _CardConfiguracao extends StatelessWidget {
@@ -462,86 +646,77 @@ class _CardConfiguracao extends StatelessWidget {
     required this.configuracao,
     required this.alterando,
     required this.onConfigurar,
-    required this.onExecutar,
   });
-
   final Map<String, dynamic> configuracao;
   final bool alterando;
   final VoidCallback onConfigurar;
-  final VoidCallback? onExecutar;
-
   @override
-  Widget build(BuildContext context) {
-    final liberado = configuracao['liberado'] == true;
-    final criterios = configuracao['criterios'] as List? ?? const [];
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+  Widget build(BuildContext context) => CartaoPainelCoord(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const TituloPainelCoord(titulo: 'Critérios e capacidades'),
+        Text(
+          '${(configuracao['criterios'] as List? ?? []).length} critério(s) de compatibilidade em uso.',
+          style: const TextStyle(color: corTextoSecundarioCoord, fontSize: 12),
+        ),
+        const SizedBox(height: 16),
+        for (final item in [
+          ('Apadrinhados por padrinho', configuracao['capacidadePorPadrinho']),
+          (
+            'Padrinhos por apadrinhado',
+            configuracao['capacidadePorApadrinhado'],
+          ),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
               children: [
                 Expanded(
                   child: Text(
-                    configuracao.isEmpty
-                        ? 'Critérios e capacidades'
-                        : 'Configuração v${configuracao['versao']}',
+                    item.$1,
                     style: const TextStyle(
-                      fontFamily: 'Poppins',
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
+                      fontSize: 12,
+                      color: corTextoSecundarioCoord,
                     ),
                   ),
                 ),
-                if (configuracao.isNotEmpty)
-                  Chip(
-                    label: Text(liberado ? 'Liberado' : 'Bloqueado'),
-                    avatar: Icon(
-                      liberado ? Icons.lock_open : Icons.lock,
-                      size: 16,
-                    ),
-                  ),
+                const SizedBox(width: 8),
+                SeloPainelCoord('Até ${item.$2 ?? '—'}'),
               ],
             ),
-            const SizedBox(height: 5),
+          ),
+        const ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(
+            'Como configurar os critérios',
+            style: TextStyle(fontSize: 12, color: AppColors.primary),
+          ),
+          children: [
             Text(
-              configuracao.isEmpty
-                  ? 'Defina ao menos um critério suportado para começar.'
-                  : '${criterios.length} critério(s) · '
-                        '${configuracao['capacidadePorPadrinho']} por padrinho · '
-                        '${configuracao['capacidadePorApadrinhado']} por apadrinhado.',
-              style: const TextStyle(color: corTextoSecundarioCoord),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: alterando ? null : onConfigurar,
-                  icon: const Icon(Icons.tune),
-                  label: Text(
-                    configuracao.isEmpty ? 'Configurar' : 'Editar configuração',
-                  ),
-                ),
-                FilledButton.icon(
-                  onPressed: alterando ? null : onExecutar,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                  ),
-                  icon: const Icon(Icons.auto_awesome),
-                  label: Text(alterando ? 'Processando…' : 'Gerar sugestões'),
-                ),
-              ],
+              'Os dados do cadastro já estão disponíveis. Critérios adicionais são geridos na aba Critérios de matching e inseridos nos formulários com Adicionar pergunta de matching.',
+              style: TextStyle(
+                fontSize: 12,
+                color: corTextoSecundarioCoord,
+                height: 1.5,
+              ),
             ),
           ],
         ),
-      ),
-    );
-  }
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: alterando ? null : onConfigurar,
+            icon: const Icon(Icons.tune, size: 17),
+            label: Text(
+              configuracao.isEmpty ? 'Configurar' : 'Editar configuração',
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _CabecalhoSugestoes extends StatelessWidget {
@@ -551,12 +726,12 @@ class _CabecalhoSugestoes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+    padding: const EdgeInsets.only(bottom: 14),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Sugestões',
+          'Sugestões de matching',
           style: TextStyle(
             fontFamily: 'Poppins',
             fontWeight: FontWeight.w800,
@@ -605,7 +780,10 @@ class _CardSugestao extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    _percentual(sugestao['score']),
+                    _percentual(
+                      _mapa(sugestao['explicacao'])['score'] ??
+                          sugestao['score'],
+                    ),
                     style: const TextStyle(
                       color: AppColors.primary,
                       fontWeight: FontWeight.w800,
@@ -654,32 +832,41 @@ class _EditorMatching extends StatefulWidget {
     required this.programa,
     required this.configuracao,
     required this.criteriosDisponiveis,
+    required this.criteriosCadastro,
   });
 
   final CoordenacaoApi api;
   final String programa;
   final Map<String, dynamic> configuracao;
   final List<Map<String, dynamic>> criteriosDisponiveis;
+  final List<Map<String, dynamic>> criteriosCadastro;
 
   @override
   State<_EditorMatching> createState() => _EditorMatchingState();
 }
 
 class _EditorMatchingState extends State<_EditorMatching> {
+  bool _conflito = false;
   late int _capacidadeP =
       (widget.configuracao['capacidadePorPadrinho'] as num?)?.toInt() ?? 3;
   late int _capacidadeA =
       (widget.configuracao['capacidadePorApadrinhado'] as num?)?.toInt() ?? 1;
   late final List<Map<String, dynamic>> _criterios = [
     for (final item in _mapas(widget.configuracao['criterios']))
-      if (item['criterioPadrinhoId'] != null &&
-          item['criterioApadrinhadoId'] != null)
+      if (item['campoCadastro'] != null ||
+          (item['criterioPadrinhoId'] != null &&
+              item['criterioApadrinhadoId'] != null))
         {
-          'criterioPadrinhoId': (item['criterioPadrinhoId'] as num).toInt(),
-          'criterioApadrinhadoId': (item['criterioApadrinhadoId'] as num)
-              .toInt(),
+          if (item['campoCadastro'] != null)
+            'campoCadastro': item['campoCadastro'],
+          if (item['campoCadastro'] == null) ...{
+            'criterioPadrinhoId': (item['criterioPadrinhoId'] as num).toInt(),
+            'criterioApadrinhadoId': (item['criterioApadrinhadoId'] as num)
+                .toInt(),
+          },
           'operacao': '${item['operacao'] ?? 'igualdade'}',
           'peso': (item['peso'] as num?)?.toInt() ?? 10,
+          if (item['obrigatorio'] is bool) 'obrigatorio': item['obrigatorio'],
         },
   ];
   bool _salvando = false;
@@ -711,8 +898,39 @@ class _EditorMatchingState extends State<_EditorMatching> {
     });
   }
 
+  Widget _campoObrigatorio(Map<String, dynamic> criterio) => CheckboxListTile(
+    contentPadding: EdgeInsets.zero,
+    title: const Text(
+      'Correspondência obrigatória',
+      style: TextStyle(fontSize: 13, color: AppColors.ink),
+    ),
+    controlAffinity: ListTileControlAffinity.leading,
+    activeColor: AppColors.primary,
+    subtitle: Text(
+      criterio['campoCadastro'] == 'areas'
+          ? 'Exige ao menos uma área de apoio em comum.'
+          : criterio['campoCadastro'] == 'disponibilidade'
+          ? 'Exige ao menos um horário em comum; online é modalidade.'
+          : 'Sem correspondência ou com dados insuficientes, o par não será sugerido.',
+    ),
+    value: criterio['obrigatorio'] == true,
+    onChanged: _salvando
+        ? null
+        : (valor) => setState(() => criterio['obrigatorio'] = valor == true),
+  );
+
   Future<void> _salvar() async {
-    if (_criterios.isEmpty || _salvando) {
+    if (_salvando || _conflito) return;
+    if (_criterios.any(
+      (c) =>
+          c['peso'] is! int ||
+          (c['peso'] as int) < 1 ||
+          (c['peso'] as int) > 100,
+    )) {
+      setState(() => _erro = 'Informe pesos inteiros entre 1 e 100.');
+      return;
+    }
+    if (_criterios.isEmpty) {
       setState(() => _erro = 'Adicione ao menos um par de critérios.');
       return;
     }
@@ -723,6 +941,7 @@ class _EditorMatchingState extends State<_EditorMatching> {
     try {
       await widget.api.salvarMatchingConfiguracao(
         programa: widget.programa,
+        versaoBase: (widget.configuracao['versao'] as num?)?.toInt() ?? 0,
         liberado: widget.configuracao['liberado'] == true,
         capacidadePorPadrinho: _capacidadeP,
         capacidadePorApadrinhado: _capacidadeA,
@@ -734,271 +953,435 @@ class _EditorMatchingState extends State<_EditorMatching> {
         setState(() {
           _salvando = false;
           _erro = mensagemDeErro(erro);
+          _conflito = erro is ApiException && erro.statusCode == 409;
         });
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        MediaQuery.viewInsetsOf(context).bottom + 20,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+  Widget _fonteCadastro(Map<String, dynamic> fonte) {
+    final selecionados = _criterios.where(
+      (c) => c['campoCadastro'] == fonte['campo'],
+    );
+    final criterio = selecionados.isEmpty ? null : selecionados.first;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: criterio == null ? Colors.white : AppColors.lavender,
+        border: Border.all(
+          color: criterio == null
+              ? const Color(0xFFE4DFF0)
+              : const Color(0xFFBAA2DB),
         ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Material(
+        color: Colors.transparent,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Configurar matching',
-              style: TextStyle(
-                fontFamily: 'Poppins',
-                fontWeight: FontWeight.w800,
-                fontSize: 20,
+            CheckboxListTile(
+              value: criterio != null,
+              activeColor: AppColors.primary,
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+              title: Text(
+                '${fonte['nome']}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-            const Text(
-              'Selecione pares do catálogo. Prefira critérios habilitáveis '
-              '(já coletados nos dois públicos).',
-              style: TextStyle(color: corTextoSecundarioCoord, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _capacidadeP,
-                    decoration: const InputDecoration(
-                      labelText: 'Limite por padrinho',
-                    ),
-                    items: [
-                      for (var i = 1; i <= 20; i++)
-                        DropdownMenuItem(value: i, child: Text('$i')),
-                    ],
-                    onChanged: (valor) =>
-                        setState(() => _capacidadeP = valor ?? _capacidadeP),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _capacidadeA,
-                    decoration: const InputDecoration(
-                      labelText: 'Limite por apadrinhado',
-                    ),
-                    items: [
-                      for (var i = 1; i <= 20; i++)
-                        DropdownMenuItem(value: i, child: Text('$i')),
-                    ],
-                    onChanged: (valor) =>
-                        setState(() => _capacidadeA = valor ?? _capacidadeA),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Pares de critérios',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _opcoes.isEmpty ? null : _adicionar,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Adicionar'),
-                ),
-              ],
-            ),
-            Expanded(
-              child: _criterios.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'Adicione pares do catálogo. Critérios são geridos '
-                        'na aba Critérios e usados em Formulários.',
-                        textAlign: TextAlign.center,
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: _criterios.length,
-                      itemBuilder: (context, indice) {
-                        final criterio = _criterios[indice];
-                        final ids = {
-                          for (final c in widget.criteriosDisponiveis)
-                            (c['id'] as num).toInt(): c,
-                        };
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Par ${indice + 1}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Remover critério',
-                                      onPressed: () => setState(
-                                        () => _criterios.removeAt(indice),
-                                      ),
-                                      icon: const Icon(Icons.delete_outline),
-                                    ),
-                                  ],
-                                ),
-                                DropdownButtonFormField<int>(
-                                  initialValue:
-                                      criterio['criterioPadrinhoId'] as int?,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Critério do padrinho',
-                                  ),
-                                  items: [
-                                    for (final c
-                                        in widget.criteriosDisponiveis)
-                                      DropdownMenuItem(
-                                        value: (c['id'] as num).toInt(),
-                                        child: Text(
-                                          '${c['nome']}'
-                                          '${c['habilitavel'] == true ? '' : ' (parcial)'}',
-                                        ),
-                                      ),
-                                  ],
-                                  onChanged: (valor) {
-                                    if (valor == null) return;
-                                    setState(() {
-                                      criterio['criterioPadrinhoId'] = valor;
-                                      final meta = ids[valor];
-                                      criterio['operacao'] =
-                                          meta?['tipo'] == 'multipla_escolha'
-                                          ? 'intersecao'
-                                          : 'igualdade';
-                                    });
-                                  },
-                                ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<int>(
-                                  initialValue:
-                                      criterio['criterioApadrinhadoId'] as int?,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Critério do apadrinhado',
-                                  ),
-                                  items: [
-                                    for (final c
-                                        in widget.criteriosDisponiveis)
-                                      DropdownMenuItem(
-                                        value: (c['id'] as num).toInt(),
-                                        child: Text(
-                                          '${c['nome']}'
-                                          '${c['habilitavel'] == true ? '' : ' (parcial)'}',
-                                        ),
-                                      ),
-                                  ],
-                                  onChanged: (valor) => setState(
-                                    () =>
-                                        criterio['criterioApadrinhadoId'] =
-                                            valor,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  initialValue:
-                                      '${criterio['operacao'] ?? 'igualdade'}',
-                                  decoration: const InputDecoration(
-                                    labelText: 'Comparação',
-                                  ),
-                                  items: const [
-                                    DropdownMenuItem(
-                                      value: 'igualdade',
-                                      child: Text('Igualdade'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'intersecao',
-                                      child: Text('Interseção'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'diferenca',
-                                      child: Text('Diferença'),
-                                    ),
-                                  ],
-                                  onChanged: (valor) => setState(
-                                    () => criterio['operacao'] = valor,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                TextFormField(
-                                  initialValue: '${criterio['peso'] ?? 10}',
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Peso (1 a 100)',
-                                  ),
-                                  onChanged: (valor) {
-                                    final peso = int.tryParse(valor);
-                                    if (peso != null &&
-                                        peso >= 1 &&
-                                        peso <= 100) {
-                                      criterio['peso'] = peso;
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
+              onChanged: _salvando
+                  ? null
+                  : (valor) => setState(() {
+                      if (valor == true) {
+                        _criterios.add({
+                          'campoCadastro': fonte['campo'],
+                          'operacao': fonte['operacao'],
+                          'peso': 10,
+                        });
+                      } else {
+                        _criterios.removeWhere(
+                          (c) => c['campoCadastro'] == fonte['campo'],
                         );
-                      },
-                    ),
+                      }
+                    }),
             ),
-            if (_erro != null)
+            if (criterio != null)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  _erro!,
-                  style: const TextStyle(color: corErroCoord),
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                child: Column(
+                  children: [
+                    TextFormField(
+                      key: ObjectKey(criterio),
+                      initialValue: '${criterio['peso']}',
+                      enabled: !_salvando,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Peso (1 a 100)',
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (valor) =>
+                          criterio['peso'] = int.tryParse(valor) ?? 0,
+                    ),
+                    if (fonte['permiteObrigatorio'] == true)
+                      _campoObrigatorio(criterio),
+                  ],
                 ),
               ),
-            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _cardCatalogo(Map<String, dynamic> criterio) {
+    final indice = _criterios.indexOf(criterio);
+    final ids = {
+      for (final c in widget.criteriosDisponiveis) (c['id'] as num).toInt(): c,
+    };
+    return Card(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: Color(0xFFE4DFF0)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      key: ObjectKey(criterio),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          children: [
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: _salvando
-                        ? null
-                        : () => Navigator.pop(context, false),
-                    child: const Text('Cancelar'),
+                  child: Text(
+                    '${ids[criterio['criterioPadrinhoId']]?['nome'] ?? 'Critério do catálogo'}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: _salvando ? null : _salvar,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                    ),
-                    child: Text(_salvando ? 'Salvando…' : 'Salvar nova versão'),
-                  ),
+                IconButton(
+                  tooltip: 'Remover critério',
+                  onPressed: () => setState(() => _criterios.removeAt(indice)),
+                  icon: const Icon(Icons.delete_outline),
                 ),
               ],
+            ),
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: criterio['criterioPadrinhoId'] as int?,
+              decoration: const InputDecoration(
+                labelText: 'Critério do padrinho',
+              ),
+              items: [
+                for (final c in widget.criteriosDisponiveis)
+                  DropdownMenuItem(
+                    value: (c['id'] as num).toInt(),
+                    child: Text(
+                      '${c['nome']}'
+                      '${c['habilitavel'] == true ? '' : ' (parcial)'}',
+                    ),
+                  ),
+              ],
+              onChanged: (valor) {
+                if (valor == null) return;
+                setState(() {
+                  criterio['criterioPadrinhoId'] = valor;
+                  criterio['criterioApadrinhadoId'] = valor;
+                  final meta = ids[valor];
+                  criterio['operacao'] = meta?['tipo'] == 'multipla_escolha'
+                      ? 'intersecao'
+                      : 'igualdade';
+                });
+              },
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: criterio['criterioApadrinhadoId'] as int?,
+              decoration: const InputDecoration(
+                labelText: 'Critério do apadrinhado',
+              ),
+              items: [
+                for (final c in widget.criteriosDisponiveis.where(
+                  (c) => c['id'] == criterio['criterioPadrinhoId'],
+                ))
+                  DropdownMenuItem(
+                    value: (c['id'] as num).toInt(),
+                    child: Text(
+                      '${c['nome']}'
+                      '${c['habilitavel'] == true ? '' : ' (parcial)'}',
+                    ),
+                  ),
+              ],
+              onChanged: (valor) =>
+                  setState(() => criterio['criterioApadrinhadoId'] = valor),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: '${criterio['operacao'] ?? 'igualdade'}',
+              decoration: const InputDecoration(labelText: 'Comparação'),
+              items: const [
+                DropdownMenuItem(value: 'igualdade', child: Text('Igualdade')),
+                DropdownMenuItem(
+                  value: 'intersecao',
+                  child: Text('Interseção'),
+                ),
+                DropdownMenuItem(value: 'diferenca', child: Text('Diferença')),
+              ],
+              onChanged: (valor) =>
+                  setState(() => criterio['operacao'] = valor),
+            ),
+            const SizedBox(height: 8),
+            _campoObrigatorio(criterio),
+            TextFormField(
+              initialValue: '${criterio['peso'] ?? 10}',
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Peso (1 a 100)'),
+              onChanged: (valor) {
+                final peso = int.tryParse(valor);
+                criterio['peso'] = peso ?? 0;
+              },
             ),
           ],
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final altura =
+        (MediaQuery.sizeOf(context).height * 0.88 -
+                MediaQuery.viewInsetsOf(context).bottom)
+            .clamp(220.0, 850.0);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SizedBox(
+          height: altura,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Configurar matching',
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                          SizedBox(height: 6),
+                          Text(
+                            'Defina a capacidade dos vínculos e o que considerar ao sugerir cada par.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: corTextoSecundarioCoord,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Fechar',
+                      onPressed: _salvando
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      icon: const Icon(Icons.close, color: AppColors.primary),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    const TituloPainelCoord(
+                      numero: '01',
+                      titulo: 'Capacidade dos vínculos',
+                      descricao: 'Quantas conexões cada participante pode ter?',
+                    ),
+                    DropdownButtonFormField<int>(
+                      initialValue: _capacidadeP,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Apadrinhados por padrinho',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (var i = 1; i <= 20; i++)
+                          DropdownMenuItem(value: i, child: Text('Até $i')),
+                      ],
+                      onChanged: _salvando
+                          ? null
+                          : (valor) => setState(
+                              () => _capacidadeP = valor ?? _capacidadeP,
+                            ),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<int>(
+                      initialValue: _capacidadeA,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Padrinhos por apadrinhado',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (var i = 1; i <= 20; i++)
+                          DropdownMenuItem(value: i, child: Text('Até $i')),
+                      ],
+                      onChanged: _salvando
+                          ? null
+                          : (valor) => setState(
+                              () => _capacidadeA = valor ?? _capacidadeA,
+                            ),
+                    ),
+                    const SizedBox(height: 28),
+                    const TituloPainelCoord(
+                      numero: '02',
+                      titulo: 'Dados do cadastro',
+                      descricao: 'Selecione os dados que entram na comparação. Um peso maior dá mais importância ao critério.',
+                    ),
+                    for (final fonte in widget.criteriosCadastro)
+                      _fonteCadastro(fonte),
+                    if (widget.criteriosCadastro.isEmpty)
+                      const Text(
+                        'Nenhum dado do cadastro disponível neste programa.',
+                        style: TextStyle(
+                          color: corTextoSecundarioCoord,
+                          fontSize: 12,
+                        ),
+                      ),
+                    const ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text(
+                        'Como esses dados são considerados',
+                        style: TextStyle(
+                          color: AppColors.primary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      children: [
+                        Text(
+                          'Preferência de gênero tem peso nos dois sentidos. ProUni e mudança de cidade valorizam a vivência compartilhada. Dados não informados continuam desconhecidos.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: corTextoSecundarioCoord,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    const TituloPainelCoord(
+                      numero: '03',
+                      titulo: 'Pares de critérios',
+                      descricao: 'Compare as respostas dos formulários de padrinhos e apadrinhados.',
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed: _opcoes.isEmpty || _salvando
+                            ? null
+                            : _adicionar,
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('Adicionar critério'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    for (final criterio in _criterios.where(
+                      (c) => c['campoCadastro'] == null,
+                    ))
+                      _cardCatalogo(criterio),
+                    if (_opcoes.isEmpty)
+                      const Text(
+                        'Nenhum critério disponível. Cadastre no catálogo e adicione perguntas de matching nos formulários.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: corTextoSecundarioCoord,
+                          height: 1.5,
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Critérios obrigatórios sem resposta ou sem correspondência impedem a sugestão do par.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: corTextoSecundarioCoord,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_erro != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: Text(
+                    _erro!,
+                    style: const TextStyle(color: corErroCoord),
+                  ),
+                ),
+              if (_conflito)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, 'conflito'),
+                  child: const Text('Carregar configuração atual'),
+                ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _salvando
+                            ? null
+                            : () => Navigator.pop(context, false),
+                        child: const Text('Cancelar'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton(
+                        onPressed: _salvando || _conflito || _criterios.isEmpty
+                            ? null
+                            : _salvar,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                        ),
+                        child: Text(
+                          _salvando ? 'Salvando…' : 'Salvar configuração',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-/// Catálogo CRUD de critérios de matching (paridade com a web).
 class TelaCatalogoCriteriosMatching extends StatefulWidget {
   const TelaCatalogoCriteriosMatching({super.key, required this.api});
 
@@ -1056,7 +1439,9 @@ class _TelaCatalogoCriteriosMatchingState
     Map<String, dynamic>? inicial = item;
     if (item != null) {
       try {
-        inicial = await widget.api.criterioMatching((item['id'] as num).toInt());
+        inicial = await widget.api.criterioMatching(
+          (item['id'] as num).toInt(),
+        );
       } catch (erro) {
         if (mounted) {
           mostrarMensagemCoord(context, mensagemDeErro(erro));
@@ -1070,10 +1455,8 @@ class _TelaCatalogoCriteriosMatchingState
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: Colors.white,
-      builder: (_) => _EditorCriterioCatalogo(
-        api: widget.api,
-        inicial: inicial,
-      ),
+      builder: (_) =>
+          _EditorCriterioCatalogo(api: widget.api, inicial: inicial),
     );
     if (salvo == true && mounted) {
       _alterou = true;
@@ -1138,7 +1521,10 @@ class _TelaCatalogoCriteriosMatchingState
             if (_erro != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(_erro!, style: const TextStyle(color: corErroCoord)),
+                child: Text(
+                  _erro!,
+                  style: const TextStyle(color: corErroCoord),
+                ),
               ),
             if (_carregando)
               const Padding(
@@ -1215,8 +1601,7 @@ class _EditorCriterioCatalogoState extends State<_EditorCriterioCatalogo> {
     text: '${widget.inicial?['descricao'] ?? ''}',
   );
   late final _enunciado = TextEditingController(
-    text:
-        '${_mapa(widget.inicial?['versao'])['enunciadoPadrao'] ?? ''}',
+    text: '${_mapa(widget.inicial?['versao'])['enunciadoPadrao'] ?? ''}',
   );
   late String _tipo =
       '${_mapa(widget.inicial?['versao'])['tipo'] ?? 'escolha_unica'}';
@@ -1230,11 +1615,16 @@ class _EditorCriterioCatalogoState extends State<_EditorCriterioCatalogo> {
   ];
   bool _salvando = false;
   String? _erro;
+  final Map<TextEditingController, String> _idsAlternativas = {};
   List<Map<String, dynamic>> _semelhantes = const [];
 
   @override
   void initState() {
     super.initState();
+    final anteriores = _mapas(_mapa(widget.inicial?['versao'])['alternativas']);
+    for (var i = 0; i < anteriores.length; i++) {
+      _idsAlternativas[_alternativas[i]] = '${anteriores[i]['id']}';
+    }
     _nome.addListener(_atualizarSemelhantes);
   }
 
@@ -1284,7 +1674,11 @@ class _EditorCriterioCatalogoState extends State<_EditorCriterioCatalogo> {
       if (_tipo != 'sim_nao')
         'alternativas': [
           for (final c in _alternativas)
-            if (c.text.trim().isNotEmpty) {'rotulo': c.text.trim()},
+            if (c.text.trim().isNotEmpty)
+              {
+                if (_idsAlternativas[c] != null) 'id': _idsAlternativas[c],
+                'rotulo': c.text.trim(),
+              },
         ],
     };
     try {
@@ -1337,10 +1731,7 @@ class _EditorCriterioCatalogoState extends State<_EditorCriterioCatalogo> {
                 Text(
                   'Definições semelhantes (não serão fundidas): '
                   '${_semelhantes.map((s) => s['nome']).join('; ')}.',
-                  style: TextStyle(
-                    color: Colors.orange.shade800,
-                    fontSize: 13,
-                  ),
+                  style: TextStyle(color: Colors.orange.shade800, fontSize: 13),
                 ),
               ],
               TextField(
@@ -1534,6 +1925,8 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
             maxLines: 3,
             decoration: const InputDecoration(
               labelText: 'Motivo administrativo (opcional)',
+              helperText: 'O par ficará fora das rodadas até uma reconsideração explícita.',
+              helperMaxLines: 3,
             ),
             onChanged: (valor) => motivo = valor,
           ),
@@ -1613,7 +2006,8 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
     final capA = _mapa(capacidade['apadrinhado']);
     final explicacao = _mapa(dados['explicacao']);
     final criterios = _mapas(explicacao['criterios']);
-    final pendente = dados['status'] == 'pendente';
+    final pendente =
+        dados['status'] == 'pendente' && dados['podeAprovar'] != false;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1636,6 +2030,8 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
             ),
           ],
         ),
+        ValidadeSugestaoMatching(dados: dados),
+        HistoricoParMatching(eventos: _mapas(dados['historicoPar'])),
         Card(
           color: Colors.white,
           child: Padding(
@@ -1644,7 +2040,7 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Compatibilidade ${_percentual(explicacao['score'] ?? dados['score'])}',
+                  '${explicacao['politicaVersao'] == null ? 'Compatibilidade' : 'Aderência comprovada'} ${_percentual(explicacao['score'] ?? dados['score'])}',
                   style: const TextStyle(
                     fontFamily: 'Poppins',
                     fontWeight: FontWeight.w800,
@@ -1658,6 +2054,7 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
                     color: corTextoSecundarioCoord,
                   ),
                 ),
+                IndicadoresCompatibilidade(explicacao: explicacao),
                 const Divider(),
                 Text(
                   'Capacidade: padrinho ${capP['restante'] ?? '—'}/${capP['limite'] ?? '—'} restante(s) · '
@@ -1666,15 +2063,25 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
                 for (final criterio in criterios) ...[
                   const Divider(),
                   Text(
-                    '${criterio['rotuloPadrinho'] ?? criterio['campoPadrinho']} '
-                    '↔ ${criterio['rotuloApadrinhado'] ?? criterio['campoApadrinhado']}',
+                    '${criterio['rotuloPadrinho'] ?? criterio['nomePadrinho'] ?? criterio['campoPadrinho']} '
+                    '↔ ${criterio['rotuloApadrinhado'] ?? criterio['nomeApadrinhado'] ?? criterio['campoApadrinhado']}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
                     criterio['considerado'] != true
-                        ? 'Não considerado: uma resposta está ausente.'
-                        : '${criterio['compativel'] == true ? 'Compatível' : 'Sem correspondência'} · '
-                              'contribuição ${criterio['contribuicao']}/${criterio['peso']}',
+                        ? (criterio['motivo'] == 'sem_preferencia'
+                              ? 'Sem preferência declarada.'
+                              : criterio['motivo'] == 'vivencia_nao_aplicavel'
+                              ? 'Vivência não aplicável ao par.'
+                              : 'Não considerado: dados insuficientes.')
+                        : '${(criterio['atendimento'] as num? ?? 0) > 0 && (criterio['atendimento'] as num? ?? 1) < 1
+                                  ? 'Parcialmente atendida'
+                                  : criterio['compativel'] == true
+                                  ? 'Compatível'
+                                  : (criterio['fator'] as num? ?? 0) > 0
+                                  ? 'Parcialmente atendida'
+                                  : 'Sem correspondência'} · '
+                              'contribuição ${criterio['contribuicao']}/${criterio['peso']}${criterio['obrigatorio'] == true ? ' · Correspondência obrigatória' : ''}',
                     style: TextStyle(
                       color: criterio['compativel'] == true
                           ? AppAccents.success
@@ -1700,7 +2107,7 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
               ? 'A conversa privada do vínculo foi criada.'
               : 'A conversa privada será criada junto com a aprovação do vínculo.',
         ),
-        if (!pendente)
+        if (dados['status'] != 'pendente' && dados['status'] != 'obsoleta')
           _Aviso(
             icone: Icons.fact_check_outlined,
             cor: AppColors.primary,
@@ -1739,8 +2146,12 @@ class _TelaComparacaoMatchingState extends State<TelaComparacaoMatching> {
     );
   }
 
-  String _valorCriterio(Object? valor) =>
-      valor is List ? valor.join(', ') : '${valor ?? '—'}';
+  String _valorCriterio(Object? valor) {
+    final preferencia = PreferenciaGenero.fromJson(valor);
+    if (preferencia != null) return preferencia.descricao;
+    if (valor is bool) return valor ? 'Sim' : 'Não';
+    return valor is List ? valor.join(', ') : '${valor ?? 'Não informado'}';
+  }
 }
 
 class _PessoaMatching extends StatelessWidget {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/feed_comment.dart';
 import '../theme/colors.dart';
 import 'app_feedback.dart';
+import 'feed_curtidores_sheet.dart';
 
 const _fundoPainel = Color(0xFFF6F3FB);
 
@@ -15,6 +16,8 @@ class FeedCommentsSheet extends StatefulWidget {
     required this.onLike,
     required this.onDelete,
     required this.podeInteragir,
+    this.podeInteragirAtual,
+    this.onVerCurtidas,
   });
   final List<FeedComment> Function() comentarios;
   final ValueNotifier<int> mudancas;
@@ -22,11 +25,17 @@ class FeedCommentsSheet extends StatefulWidget {
   final Future<bool> Function(FeedComment, int) onLike;
   final Future<bool> Function(FeedComment) onDelete;
   final bool podeInteragir;
+  final bool Function()? podeInteragirAtual;
+
+  /// Abre a lista de quem curtiu o comentário.
+  final void Function(FeedComment)? onVerCurtidas;
   @override
   State<FeedCommentsSheet> createState() => _FeedCommentsSheetState();
 }
 
 class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
+  bool get _podeInteragir =>
+      widget.podeInteragirAtual?.call() ?? widget.podeInteragir;
   final _controller = TextEditingController();
   final _foco = FocusNode();
   final _ocupados = <int>{};
@@ -41,6 +50,10 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
   void _atualizar() {
     if (!mounted) return;
     setState(() {
+      if (!_podeInteragir) {
+        _controller.clear();
+        _respondendo = null;
+      }
       if (_respondendo != null &&
           !widget.comentarios().any((c) => c.id == _respondendo!.id)) {
         _respondendo = null;
@@ -57,7 +70,7 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
   }
 
   void _responder(FeedComment comentario) {
-    if (_enviando || !widget.podeInteragir) return;
+    if (_enviando || !_podeInteragir) return;
     setState(() => _respondendo = comentario);
     if (comentario.paiId != null && _controller.text.isEmpty) {
       _controller.text = '@${comentario.nome} ';
@@ -75,7 +88,7 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
 
   Future<void> _enviar() async {
     final texto = _controller.text.trim();
-    if (texto.isEmpty || _enviando || !widget.podeInteragir) return;
+    if (texto.isEmpty || _enviando || !_podeInteragir) return;
     setState(() => _enviando = true);
     final salvo = await widget.onSubmit(
       texto,
@@ -99,7 +112,7 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
   }
 
   Future<void> _curtir(FeedComment c) async {
-    if (!widget.podeInteragir || !_ocupados.add(c.id)) return;
+    if (!_podeInteragir || !_ocupados.add(c.id)) return;
     setState(() {});
     final salvo = await widget.onLike(c, c.curtidoPorMim ? -1 : 1);
     if (!mounted) return;
@@ -212,7 +225,7 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
                         itemBuilder: (_, i) => _linha(ordenados[i]),
                       ),
               ),
-              if (widget.podeInteragir)
+              if (_podeInteragir)
                 ColoredBox(
                   color: Colors.white,
                   child: SafeArea(
@@ -389,9 +402,9 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
                   const SizedBox(height: 2),
                   Row(
                     children: [
-                      if (widget.podeInteragir) _botaoCurtir(c, ocupado),
-                      if (widget.podeInteragir) const SizedBox(width: 6),
-                      if (widget.podeInteragir)
+                      if (_podeInteragir) _botaoCurtir(c, ocupado),
+                      if (_podeInteragir) const SizedBox(width: 6),
+                      if (_podeInteragir)
                         TextButton(
                           onPressed: _enviando ? null : () => _responder(c),
                           style: TextButton.styleFrom(
@@ -420,12 +433,42 @@ class _FeedCommentsSheetState extends State<FeedCommentsSheet> {
                         ),
                     ],
                   ),
+                  // Em linha própria: ao lado dos botões estourava a largura.
+                  _quemCurtiu(c),
                 ],
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Quem curtiu + selo quando a coordenação curtiu (DP-01).
+  Widget _quemCurtiu(FeedComment c) {
+    if (c.curtidas == 0) return const SizedBox.shrink();
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [
+        if (widget.onVerCurtidas != null)
+          TextButton(
+            key: ValueKey('ver-curtidas-${c.id}'),
+            onPressed: () => widget.onVerCurtidas!(c),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: AppColors.muted,
+            ),
+            child: const Text(
+              'Ver curtidas',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        if (c.curtidoPelaCoordenacao)
+          const SeloCoordenacao(rotulo: 'Curtido pela coordenação'),
+      ],
     );
   }
 

@@ -79,6 +79,10 @@ export class ProgramaEntity {
   @Column({ name: 'encerramento_em', type: 'date', nullable: true })
   encerramentoEm!: string;
 
+  /** Instante efetivo do encerramento; encerramentoEm é a data planejada. */
+  @Column({ name: 'encerrado_em', type: 'timestamptz', nullable: true })
+  encerradoEm!: Date | null;
+
   /**
    * Requisitos para padrinho DESTE ciclo, definidos pela coordenação.
    * null = nunca configurado; [] = ciclo sem requisitos de disciplina.

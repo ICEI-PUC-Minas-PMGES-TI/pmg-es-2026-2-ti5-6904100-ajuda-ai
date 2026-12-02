@@ -121,6 +121,19 @@ class CoordenacaoApi {
     ),
   );
 
+  Future<Map<String, dynamic>> registrarVerificacao(
+    int id, {
+    required List<Map<String, dynamic>> itens,
+    required String observacoes,
+  }) async => _mapa(
+    await _enviar(
+      'PUT',
+      '/coordenacao/candidaturas/$id/verificacao',
+      corpo: {'itens': itens, 'observacoes': observacoes},
+      erro: 'Não foi possível registrar a conferência acadêmica.',
+    ),
+  );
+
   Future<Map<String, dynamic>> rejeitarCandidatura(
     int id, {
     String? justificativa,
@@ -243,6 +256,48 @@ class CoordenacaoApi {
     ),
   );
 
+  Future<Map<String, dynamic>> gruposMatching(String programa) async => _mapa(
+    await _enviar(
+      'GET',
+      '/coordenacao/matching/grupos',
+      query: {'programa': programa},
+      erro: 'Falha ao carregar grupos',
+    ),
+  );
+
+  Future<Map<String, dynamic>> destinosMatching(
+    int apadrinhadoId, {
+    int? vinculoOrigemId,
+  }) async => _mapa(
+    await _enviar(
+      'GET',
+      '/coordenacao/matching/destinos',
+      query: {
+        'apadrinhadoId': '$apadrinhadoId',
+        'vinculoOrigemId': vinculoOrigemId?.toString(),
+      },
+      erro: 'Falha ao consultar destinos',
+    ),
+  );
+
+  Future<Map<String, dynamic>> transferirVinculoMatching(
+    int id, {
+    required int padrinhoDestinoId,
+    required String motivo,
+    required String operacaoId,
+  }) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/matching/vinculos/$id/transferir',
+      corpo: {
+        'padrinhoDestinoId': padrinhoDestinoId,
+        'motivo': motivo,
+        'operacaoId': operacaoId,
+      },
+      erro: 'Falha ao transferir apadrinhado',
+    ),
+  );
+
   Future<Map<String, dynamic>> matchingVisao(String programa) async => _mapa(
     await _enviar(
       'GET',
@@ -345,6 +400,7 @@ class CoordenacaoApi {
 
   Future<Map<String, dynamic>> salvarMatchingConfiguracao({
     required String programa,
+    int? versaoBase,
     required bool liberado,
     required int capacidadePorPadrinho,
     required int capacidadePorApadrinhado,
@@ -355,6 +411,7 @@ class CoordenacaoApi {
       '/coordenacao/matching/config',
       corpo: {
         'programa': programa,
+        'versaoBase': ?versaoBase,
         'liberado': liberado,
         'capacidadePorPadrinho': capacidadePorPadrinho,
         'capacidadePorApadrinhado': capacidadePorApadrinhado,
@@ -423,11 +480,119 @@ class CoordenacaoApi {
     ),
   );
 
+  Future<List<Map<String, dynamic>>> paresRecusadosMatching(
+    String programa,
+  ) async => _lista(
+    await _enviar(
+      'GET',
+      '/coordenacao/matching/pares/recusados',
+      query: {'programa': programa},
+      erro: 'Falha ao consultar os pares recusados',
+    ),
+  );
+
+  Future<Map<String, dynamic>> reconsiderarParMatching(
+    int id,
+    String justificativa,
+  ) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/matching/pares/$id/reconsiderar',
+      corpo: {'justificativa': justificativa},
+      erro: 'Falha ao reconsiderar o par',
+    ),
+  );
+
   Future<List<Map<String, dynamic>>> programas() async => _lista(
     await _enviar(
       'GET',
       '/coordenacao/programas',
       erro: 'Falha ao carregar programas',
+    ),
+  );
+
+  Future<List<Map<String, dynamic>>> recompensas({String? status}) async =>
+      _lista(
+        await _enviar(
+          'GET',
+          '/coordenacao/recompensas',
+          query: {'status': status},
+          erro: 'Falha ao carregar recompensas',
+        ),
+      );
+
+  Future<Map<String, dynamic>> recompensa(String id) async => _mapa(
+    await _enviar(
+      'GET',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}',
+      erro: 'Falha ao carregar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> criarRecompensa(
+    Map<String, dynamic> dados,
+  ) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/recompensas',
+      corpo: dados,
+      erro: 'Falha ao cadastrar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> atualizarRecompensa(
+    String id,
+    Map<String, dynamic> dados,
+  ) async => _mapa(
+    await _enviar(
+      'PATCH',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}',
+      corpo: dados,
+      erro: 'Falha ao atualizar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> ajustarEstoqueRecompensa(
+    String id,
+    Map<String, dynamic> dados,
+  ) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}/estoque',
+      corpo: dados,
+      erro: 'Falha ao ajustar o estoque',
+    ),
+  );
+
+  Future<Map<String, dynamic>> publicarRecompensa(String id) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}/publicar',
+      erro: 'Falha ao publicar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> desativarRecompensa(String id) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}/desativar',
+      erro: 'Falha ao desativar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> arquivarRecompensa(String id) async => _mapa(
+    await _enviar(
+      'POST',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}/arquivar',
+      erro: 'Falha ao arquivar a recompensa',
+    ),
+  );
+
+  Future<Map<String, dynamic>> excluirRecompensa(String id) async => _mapa(
+    await _enviar(
+      'DELETE',
+      '/coordenacao/recompensas/${Uri.encodeComponent(id)}',
+      erro: 'Falha ao excluir a recompensa',
     ),
   );
 
@@ -629,6 +794,15 @@ class CoordenacaoApi {
   );
 
   /// Limite da versão ativa do campus usado pelo seletor de posição.
+  /// Economia dos totens: ativos, XP potencial e o teto por aluno e ciclo.
+  Future<Map<String, dynamic>> orcamentoPucStops() async => _mapa(
+    await _enviar(
+      'GET',
+      '/coordenacao/pucstops/orcamento',
+      erro: 'Falha ao carregar o orçamento dos totens',
+    ),
+  );
+
   Future<Map<String, dynamic>> campusPucStops() async => _mapa(
     await _enviar(
       'GET',

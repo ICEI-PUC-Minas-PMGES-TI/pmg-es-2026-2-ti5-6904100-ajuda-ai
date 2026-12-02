@@ -21,10 +21,15 @@ const String apiBaseUrl = String.fromEnvironment(
 );
 
 /// Candidatos usados quando a URL padrão falha (ex.: emulador sem rota a 10.0.2.2).
-List<String> apiBaseUrlCandidates() {
-  const defined = String.fromEnvironment('API_BASE_URL');
+///
+/// Com `API_BASE_URL` definida (homologação/produção, ou IP escolhido por você),
+/// ela é a ÚNICA base: o app nunca tenta `localhost`, `127.0.0.1` nem `10.0.2.2`.
+/// Os candidatos locais só existem no desenvolvimento sem a definição.
+List<String> apiBaseUrlCandidates({
+  String definida = const String.fromEnvironment('API_BASE_URL'),
+}) {
+  if (definida.isNotEmpty) return [definida];
   final list = <String>[
-    if (defined.isNotEmpty) defined,
     apiBaseUrl,
     'http://10.0.2.2:3000',
     'http://127.0.0.1:3000',
@@ -74,10 +79,11 @@ bool responseOk(int status) => status >= 200 && status < 300;
 
 /// Erro devolvido pela API (resposta HTTP fora de 2xx).
 class ApiException implements Exception {
-  const ApiException(this.mensagem, {this.statusCode});
+  const ApiException(this.mensagem, {this.statusCode, this.motivo});
 
   final String mensagem;
   final int? statusCode;
+  final String? motivo;
 
   @override
   String toString() => mensagem;
@@ -91,8 +97,8 @@ class ApiIndisponivelException implements Exception {
 
   @override
   String toString() =>
-      'Não foi possível conectar ao servidor.\n'
-      'Verifique se a API está rodando e tente novamente.';
+      'Não foi possível conectar ao Ajuda-aí.\n'
+      'Verifique sua conexão com a internet e tente novamente.';
 }
 
 /// Extrai a mensagem legível do corpo `{message, error, statusCode}`.
@@ -128,9 +134,19 @@ Future<http.Response> executarRequisicao(
     throw ApiIndisponivelException(e);
   }
   if (!responseOk(resposta.statusCode)) {
+    String? motivo;
+    try {
+      final corpo = jsonDecode(resposta.body);
+      if (corpo is Map && corpo['motivo'] is String) {
+        motivo = corpo['motivo'] as String;
+      }
+    } on FormatException {
+      motivo = null;
+    }
     throw ApiException(
       mensagemErroApi(resposta, erroPadrao),
       statusCode: resposta.statusCode,
+      motivo: motivo,
     );
   }
   return resposta;

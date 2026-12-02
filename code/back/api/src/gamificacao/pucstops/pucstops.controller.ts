@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
   Post,
   Req,
@@ -10,6 +11,9 @@ import {
 import { DataSource } from 'typeorm';
 import type { AuthenticatedRequest } from '../../auth/authenticated-request.js';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard.js';
+import { PermissoesAlunoService } from '../../participacoes/permissoes-aluno.service.js';
+import { acessoConquistas } from '../conquistas/conquistas.controller.js';
+import { ConquistasService } from '../conquistas/conquistas.service.js';
 import { usuarioDoToken } from '../gamificacao.js';
 import { ColetarPucStopDto } from './pucstops.dto.js';
 import { PucStopsService } from './pucstops.service.js';
@@ -23,6 +27,8 @@ export class PucStopsController {
   constructor(
     private readonly pucstops: PucStopsService,
     private readonly dataSource: DataSource,
+    private readonly permissoes: PermissoesAlunoService,
+    @Optional() private readonly conquistas?: ConquistasService,
   ) {}
 
   @Get()
@@ -43,11 +49,20 @@ export class PucStopsController {
     @Param('id') id: string,
     @Body() leitura: ColetarPucStopDto,
   ) {
-    return this.pucstops.coletar(
-      await usuarioDoToken(this.dataSource, requisicao.user),
-      id,
-      leitura,
+    // Só participantes do ciclo ganham XP (DP-07), inclusive aprovados sem par (DP-22).
+    const permissoes = await this.permissoes.exigir(
+      requisicao.user,
+      'podeColetarTotens',
+      'Os totens dão XP só para participantes do apadrinhamento deste semestre.',
     );
+    const usuarioId = await usuarioDoToken(this.dataSource, requisicao.user);
+    const resultado = await this.pucstops.coletar(usuarioId, id, leitura);
+    // Depois do commit da coleta: conquistas de totens coletados (F32).
+    await this.conquistas?.sincronizarComSeguranca(
+      usuarioId,
+      acessoConquistas(permissoes),
+    );
+    return resultado;
   }
 }
 

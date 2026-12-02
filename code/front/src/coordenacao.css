@@ -303,7 +303,7 @@
 }
 .coord-avatar.md { width: 44px; height: 44px; font-size: .85rem; }
 .coord-avatar.lg { width: 84px; height: 84px; font-size: 1.4rem; border: 4px solid #ede8ff; }
-.coord-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.coord-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; border-radius: 50%; }
 
 .cand-detail-pane {
   min-width: 0;
@@ -718,6 +718,7 @@
 .pucstops-table td[data-label="Status"], .pucstops-table td[data-label="XP"], .pucstops-table td[data-label="Raio"] { white-space: nowrap; }
 .pucstop-form { display: grid; gap: 12px; }
 .pucstop-form .field-hint { margin: 0; color: var(--muted); font-size: .76rem; line-height: 1.4; }
+.pucstop-form .pucstop-check { display: flex; align-items: center; gap: 8px; }
 .pucstop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .recompensa-thumb { width: 30px; height: 30px; flex: none; border-radius: 9px; object-fit: cover; background: #efebff; }
 .recompensa-sub { display: block; margin-top: 2px; color: var(--muted); font-size: .72rem; font-weight: 500; }
@@ -731,10 +732,17 @@
 .recompensa-form textarea { width: 100%; }
 .recompensa-seletor, .recompensa-data { min-width: 0; }
 .recompensa-gatilho { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--ink); background: #fff; font-size: .88rem; text-align: left; cursor: pointer; }
+.recompensa-data-controles { display: grid; grid-template-columns: minmax(0, 1fr) 42px; gap: 8px; }
+.recompensa-data-input { min-width: 0; cursor: text; }
+.recompensa-data-input::placeholder { color: var(--muted); opacity: 1; }
+.recompensa-calendario-abrir { justify-content: center; padding: 0; }
 .recompensa-gatilho:hover, .recompensa-gatilho[aria-expanded="true"] { border-color: #9587e8; background: #fcfbff; }
 .recompensa-gatilho > span { min-width: 0; overflow: hidden; color: inherit; font-size: inherit; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .recompensa-gatilho > .icon { flex: none; color: var(--purple); }
 .recompensa-gatilho.vazio { color: var(--muted); }
+.recompensa-obrigatorio { color: #b42318; }
+.recompensa-erro-campo { display: block; margin-top: 5px; color: #b42318; font-size: .76rem; line-height: 1.4; }
+.recompensa-form [aria-invalid="true"], .recompensa-gatilho[aria-invalid="true"] { border-color: #df718d; }
 .recompensa-popup { position: fixed; z-index: 55; padding: 6px; border: 1px solid #d9d5ef; border-radius: 14px; background: #fff; box-shadow: 0 18px 40px rgba(23, 18, 94, .2); }
 .recompensa-opcoes { max-height: min(240px, calc(100dvh - 24px)); overflow-y: auto; }
 .recompensa-opcoes button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 42px; padding: 8px 10px; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: .84rem; text-align: left; cursor: pointer; }
@@ -970,3 +978,9 @@
   .recompensas-table .user-actions { width: 100%; }
   .recompensas-table .user-actions > div { display: flex; flex-wrap: wrap; justify-content: flex-start; }
 }
+
+/* BL-50: orçamento e impacto dos totens (só informativo). */
+.pucstop-orcamento { display: grid; gap: 4px; padding: 14px 16px; margin: 12px 0; background: #f5f2fb; }
+.pucstop-orcamento.alerta, .pucstop-impacto.alerta { background: #fff7ed; }
+.pucstop-impacto { display: grid; gap: 2px; padding: 10px 12px; margin: 8px 0; border-radius: 12px; background: #f5f2fb; }
+.pucstop-impacto p, .pucstop-orcamento p { margin: 0; }

@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, getAlunoSession, clearAlunoSession, programaAluno, selecionarProgramaAluno } from '../../api/client';
-import {escolherCiclo, resolverAluno} from '../../auth/resolverAluno';
+import {resolverAluno} from '../../auth/resolverAluno';
+import { consultarContextoAluno } from '../../auth/contextoAluno';
 import {
   aplicarAparencia,
   iniciaisDe,
   lerPreferencias,
 } from '../../auth/sessaoAluno';
+import { criarControleFotoPerfil } from '../../auth/avatarFoto';
 import Icon from '../../components/Icon';
+import CelebracaoAutomatica from '../../components/levelup/CelebracaoAutomatica';
 import { formatarData } from './util';
+import {
+  ICONE_NOTIFICACAO,
+  juntarPagina,
+  marcarLidaLocal,
+  marcarTodasLocal,
+  NOTIFICACOES_VAZIAS,
+  cicloParaAbrir,
+  destinoNoApp,
+  rotaDaNotificacao,
+  tempoRelativo,
+} from './notificacoes';
 
 const VISTOS_KEY = 'ajudaai.aluno.avisosVistos';
 
@@ -34,56 +48,158 @@ export default function AlunoLayout() {
   const location = useLocation();
   const [sessao, setSessao] = useState(() => getAlunoSession());
   const [perfil, setPerfil] = useState({nome: '', interesses: []});
+  const [fotoUrl, setFotoUrl] = useState(null);
   const [situacao, setSituacao] = useState(null);
   const [programas, setProgramas] = useState([]);
   const [codigo, setCodigo] = useState(programaAluno);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  const [erroAtualizacao, setErroAtualizacao] = useState('');
+  const [podeLerFeed, setPodeLerFeed] = useState(false);
   const [menuAberto, setMenuAberto] = useState(false);
+  // Painel de QA da gamificação: só aparece se o SERVIDOR liberar esta conta.
+  const [qa, setQa] = useState({ email: '', liberado: false, conferido: false });
   const consultaAtual = useRef(0);
+  const confirmada = useRef(false);
+  const emVoo = useRef(null);
+  const [controleFoto] = useState(() => criarControleFotoPerfil(setFotoUrl));
+  const atualizarFoto = useCallback((foto) => {
+    controleFoto.atualizar(foto);
+  }, [controleFoto]);
   const email = sessao?.email || '';
-  const recarregar = useCallback(async () => {
+  useEffect(() => {
+    if (!email || sessao?.onboardingToken) return undefined;
+    let ativo = true;
+    api.qaGamificacaoAcesso()
+      .then(() => { if (ativo) setQa({ email, liberado: true, conferido: true }); })
+      .catch(() => { if (ativo) setQa({ email, liberado: false, conferido: true }); });
+    return () => { ativo = false; };
+  }, [email, sessao?.onboardingToken]);
+  const qaLiberado = qa.email === email && qa.liberado;
+  const qaConferido = qa.email === email && qa.conferido;
+  const token = sessao?.accessToken;
+  const escopo = `${email}:${token}:${codigo}`;
+  const escopoAtual = useRef(escopo);
+  escopoAtual.current = escopo;
+  const recarregar = useCallback(async ({silencioso = false} = {}) => {
     if (!email) return;
+    const atual = getAlunoSession();
+    if (atual?.email !== email || atual?.accessToken !== token) {
+      consultaAtual.current++; confirmada.current = false;
+      setSituacao(null); setPerfil({nome: '', interesses: []}); setProgramas([]); setPodeLerFeed(false);
+      selecionarProgramaAluno(''); setCodigo(''); setSessao(atual); setCarregando(true);
+      return;
+    }
+    if (emVoo.current === escopo && silencioso) return;
     const consulta = ++consultaAtual.current;
-    setCarregando(true); setErro(''); setSituacao(null);
+    emVoo.current = escopo;
+    const vigente = () => consulta === consultaAtual.current && escopoAtual.current === escopo
+      && getAlunoSession()?.email === email && getAlunoSession()?.accessToken === token;
+    if (!silencioso || !confirmada.current) { setCarregando(true); setErro(''); }
+    setErroAtualizacao('');
     try {
-      const [p, ciclos] = await Promise.all([api.perfilAluno(), api.programasAluno()]);
-      if (consulta !== consultaAtual.current) return;
-      setPerfil(p); setProgramas(ciclos);
-      const alvo = codigo || escolherCiclo(ciclos);
-      selecionarProgramaAluno(alvo); setCodigo(alvo);
-      if (alvo || ciclos.length === 0) {
-        const retorno = await api.situacao(email, alvo);
-        if (consulta === consultaAtual.current) setSituacao(retorno);
-      }
+      const dados = await consultarContextoAluno({api, email, codigo, vigente});
+      if (!dados) return;
+      setPerfil(dados.perfil); setProgramas(dados.programas); setSituacao(dados.situacao);
+      setPodeLerFeed(dados.permissoesFeed.podeLer === true);
+      selecionarProgramaAluno(dados.programa); setCodigo(dados.programa);
+      confirmada.current = true;
+      setErro('');
     } catch (e) {
-      if (consulta !== consultaAtual.current) return;
-      setErro(e.message);
-      if (e.status === 401) {clearAlunoSession(); setSessao(null);}
-    } finally {if (consulta === consultaAtual.current) setCarregando(false);}
-  }, [email, codigo]);
-  useEffect(() => { aplicarAparencia(); recarregar(); return () => {consultaAtual.current++;}; }, [recarregar, location.pathname]);
+      if (!vigente()) return;
+      if (silencioso && confirmada.current) setErroAtualizacao(e.message);
+      else setErro(e.message);
+      if ([401, 403].includes(e.status)) {
+        clearAlunoSession();
+        setSessao(null);
+        setSituacao(null);
+        setPodeLerFeed(false);
+      }
+    } finally {
+      if (emVoo.current === escopo) emVoo.current = null;
+      if (consulta === consultaAtual.current) setCarregando(false);
+    }
+  }, [email, codigo, token, escopo]);
+  useEffect(() => {
+    aplicarAparencia();
+    void recarregar({silencioso: confirmada.current});
+    const atualizar = () => {
+      if (document.visibilityState !== 'hidden') void recarregar({silencioso: true});
+    };
+    const timer = setInterval(atualizar, 10000);
+    window.addEventListener('focus', atualizar);
+    document.addEventListener('visibilitychange', atualizar);
+    return () => {
+      consultaAtual.current++;
+      clearInterval(timer);
+      window.removeEventListener('focus', atualizar);
+      document.removeEventListener('visibilitychange', atualizar);
+    };
+  }, [recarregar, location.pathname]);
+  // Renovar o token não troca de conta: a foto só é limpa quando o e-mail muda,
+  // e não é consultada de novo a cada renovação da sessão.
+  const temToken = Boolean(token);
+  const fotoDaConta = useRef('');
+  useEffect(() => {
+    let ativo = true;
+    const consulta = controleFoto.iniciarConsulta();
+    if (fotoDaConta.current !== email) {
+      fotoDaConta.current = email;
+      setFotoUrl(null);
+    }
+    const sessaoAtual = getAlunoSession();
+    if (!email || !temToken || sessao?.onboardingToken || sessaoAtual?.email !== email) {
+      setFotoUrl(null);
+      return () => { ativo = false; };
+    }
+    api.fotoAluno()
+      .then((foto) => {
+        if (ativo && getAlunoSession()?.email === email) {
+          controleFoto.atualizarSeAtual(consulta, foto?.url);
+        }
+      })
+      .catch(() => {
+        if (ativo) controleFoto.atualizarSeAtual(consulta, null);
+      });
+    return () => { ativo = false; };
+  }, [email, temToken, sessao?.onboardingToken, controleFoto]);
   useEffect(() => {setMenuAberto(false);}, [location.pathname]);
   const resolucao = resolverAluno(perfil, situacao, programas.find(p => p.codigo === codigo));
   if (!sessao) return <Navigate to="/login" replace />;
   if (sessao.onboardingToken) return <Navigate to="/" replace />;
   if (!carregando && !erro && !resolucao.completo) return <Navigate to="/" replace />;
   const papel = resolucao.candidatura || resolucao.estado === 'padrinho_ativo' ? 'padrinho' : resolucao.estado?.startsWith('apadrinhado') ? 'apadrinhado' : null;
+  // Agrupado como o menu da coordenação; grupos sem itens não aparecem.
   const nav = [
-    {to: '/aluno/feed', label: 'Feed', icon: 'megaphone'},
-    {to: '/aluno/perfil', label: 'Meu perfil', icon: 'home'},
-    {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
-    ...(resolucao.candidatura ? [{to: '/aluno/candidatura', label: 'Status da candidatura', icon: 'clipboard'}] : []),
-    ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : 'Meu padrinho', icon: 'users'}] : []),
-    {to: '/aluno/chat', label: 'Conversas', icon: 'chat'},
-    {to: '/aluno/historico', label: 'Histórico', icon: 'history'},
-    {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
-  ];
-  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo,
+    {secao: 'Início', itens: [
+      {to: '/aluno/inicio', label: 'Início', icon: 'home'},
+      ...(podeLerFeed ? [{to: '/aluno/feed', label: 'Feed', icon: 'megaphone'}] : []),
+    ]},
+    {secao: 'Programa', itens: [
+      ...(resolucao.candidatura ? [{to: '/aluno/candidatura', label: 'Status da candidatura', icon: 'clipboard'}] : []),
+      ...(resolucao.ativo ? [{to: '/aluno/padrinho', label: papel === 'padrinho' ? 'Meus apadrinhados' : situacao?.padrinhos?.length > 1 ? 'Meus padrinhos' : 'Meu padrinho', icon: 'users'}] : []),
+      {to: '/aluno/chat', label: 'Conversas', icon: 'chat'},
+      {to: '/aluno/historico', label: 'Histórico', icon: 'history'},
+    ]},
+    {secao: 'Gamificação', itens: [
+      {to: '/aluno/conquistas', label: 'Conquistas', icon: 'trophy'},
+      ...(qaLiberado ? [{to: '/aluno/testes-gamificacao', label: 'Testes de gamificação', icon: 'trophy'}] : []),
+    ]},
+    {secao: 'Campus e recompensas', itens: [
+      {to: '/aluno/mapa', label: 'Mapa do campus', icon: 'map'},
+      {to: '/aluno/lojinha', label: 'Lojinha', icon: 'tag'},
+    ]},
+    {secao: 'Conta', itens: [
+      {to: '/aluno/perfil', label: 'Meu perfil', icon: 'person'},
+      {to: '/aluno/configuracoes', label: 'Configurações', icon: 'settings'},
+    ]},
+  ].filter((grupo) => grupo.itens.length > 0);
+  const contexto = {email, sessao, perfil, situacao, carregando, erro, recarregar, papel, resolucao, programa: codigo, podeLerFeed, qaLiberado, qaConferido, atualizarFoto,
     atualizarSessao: parcial => setSessao(atual => ({...atual, ...parcial}))};
   function trocarCiclo(novo) {
     if (novo === codigo) return;
     consultaAtual.current++;
+    confirmada.current = false;
     setCarregando(true);
     setSituacao(null);
     selecionarProgramaAluno(novo);
@@ -92,6 +208,7 @@ export default function AlunoLayout() {
   return <div className="aluno-shell">
     <AlunoTopbar
       nome={perfil.nome}
+      fotoUrl={fotoUrl}
       email={email}
       pronto={!carregando}
       publico={resolucao.ativo ? `${papel}s` : undefined}
@@ -105,9 +222,12 @@ export default function AlunoLayout() {
     <div className="aluno-body"><aside className="aluno-sidebar"><AlunoNav itens={nav}/><SidebarArt/></aside>
     {menuAberto && <AlunoDrawer itens={nav} onFechar={() => setMenuAberto(false)}/>}
     <main className="aluno-content" id="conteudo">
+      {erroAtualizacao && <p role="alert">Não foi possível atualizar sua participação: {erroAtualizacao} <button type="button" onClick={() => recarregar({silencioso: true})}>Tentar novamente</button></p>}
       {erro ? <div className="aluno-state error" role="alert"><p>{erro}</p><button type="button" className="outline-button" onClick={recarregar}>Tentar novamente</button></div>
         : carregando ? <p className="aluno-loading" role="status">Carregando perfil e situação…</p> : <Outlet context={contexto}/>}
-    </main></div></div>;
+    </main></div>
+    <CelebracaoAutomatica email={email} />
+  </div>;
 }
 
 const ROTULO_TIPO = { padrinho: 'padrinho', apadrinhado: 'apadrinhado' };
@@ -140,11 +260,16 @@ function AvisoCadastro({ cadastro }) {
 function AlunoNav({ itens, onNavegar }) {
   return (
     <nav className="aluno-nav" aria-label="Navegação do aluno">
-      {itens.map((item) => (
-        <NavLink key={item.to} to={item.to} className={({ isActive }) => `aluno-nav-link${isActive ? ' active' : ''}`} onClick={onNavegar}>
-          <Icon name={item.icon} size={19} />
-          <span>{item.label}</span>
-        </NavLink>
+      {itens.map((grupo) => (
+        <div key={grupo.secao} className="nav-group" role="group" aria-label={grupo.secao}>
+          <span className="nav-group-title" aria-hidden="true">{grupo.secao}</span>
+          {grupo.itens.map((item) => (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => `aluno-nav-link${isActive ? ' active' : ''}`} onClick={onNavegar}>
+              <Icon name={item.icon} size={19} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </div>
       ))}
     </nav>
   );
@@ -179,13 +304,16 @@ function AlunoDrawer({ itens, onFechar }) {
   );
 }
 
-function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, programas = [], onCiclo, cicloDesabilitado }) {
+function AlunoTopbar({ nome, fotoUrl, email, publico, pronto, menuAberto, onMenu, ciclo, programas = [], onCiclo, cicloDesabilitado }) {
   const [avisos, setAvisos] = useState([]);
   const [erroAvisos, setErroAvisos] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [contaAberta, setContaAberta] = useState(false);
   const [cicloAberto, setCicloAberto] = useState(false);
   const [vistos, setVistos] = useState(() => lerVistos());
+  const [notificacoes, setNotificacoes] = useState(NOTIFICACOES_VAZIAS);
+  const [erroNotificacoes, setErroNotificacoes] = useState(false);
+  const navigate = useNavigate();
   const prefs = lerPreferencias();
   const painelId = useId();
   const contaId = useId();
@@ -204,6 +332,82 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
       .catch(() => { if (ativo) setErroAvisos(true); });
     return () => { ativo = false; };
   }, [publico, pronto]);
+
+  const carregarNotificacoes = useCallback(async () => {
+    try {
+      const dados = await api.notificacoes(20);
+      setNotificacoes({ naoLidas: dados?.naoLidas ?? 0, itens: Array.isArray(dados?.itens) ? dados.itens : [], temMais: Boolean(dados?.temMais) });
+      setErroNotificacoes(false);
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) setNotificacoes(NOTIFICACOES_VAZIAS);
+      else setErroNotificacoes(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pronto) return undefined;
+    carregarNotificacoes();
+    function aoFocar() { if (document.visibilityState !== 'hidden') carregarNotificacoes(); }
+    window.addEventListener('focus', aoFocar);
+    document.addEventListener('visibilitychange', aoFocar);
+    return () => {
+      window.removeEventListener('focus', aoFocar);
+      document.removeEventListener('visibilitychange', aoFocar);
+    };
+  }, [pronto, email, carregarNotificacoes]);
+
+  async function abrirNotificacao(n) {
+    if (!n.lida) {
+      setNotificacoes((atual) => marcarLidaLocal(atual, n.id));
+      try {
+        const resposta = await api.marcarNotificacaoLida(n.id);
+        setNotificacoes((atual) => marcarLidaLocal(atual, n.id, resposta));
+      } catch {
+        carregarNotificacoes();
+      }
+    }
+    const rota = rotaDaNotificacao(n.link);
+    if (rota) {
+      const outroCiclo = cicloParaAbrir(n.link, ciclo, programas);
+      if (outroCiclo) onCiclo?.(outroCiclo);
+      setAberto(false);
+      navigate(rota);
+    }
+  }
+
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  async function carregarMaisNotificacoes() {
+    const ultimo = notificacoes.itens.at(-1)?.id;
+    if (!ultimo || carregandoMais) return;
+    setCarregandoMais(true);
+    try {
+      const pagina = await api.notificacoes(20, ultimo);
+      setNotificacoes((atual) => juntarPagina(atual, pagina));
+    } catch {
+      setErroNotificacoes(true);
+    } finally {
+      setCarregandoMais(false);
+    }
+  }
+
+  async function marcarTodas() {
+    // Só até a mais recente que está na tela: um aviso que chegou depois
+    // da última leitura continua não lido.
+    const ateId = notificacoes.itens[0]?.id;
+    setNotificacoes((atual) => marcarTodasLocal(atual));
+    if (avisos.length) {
+      const ids = Array.from(new Set([...vistos, ...avisos.map((a) => a.id)]));
+      setVistos(ids);
+      gravarVistos(ids);
+    }
+    if (!ateId) return;
+    try {
+      const resposta = await api.marcarNotificacoesLidas(ateId);
+      if (resposta?.naoLidas > 0) carregarNotificacoes();
+    } catch {
+      carregarNotificacoes();
+    }
+  }
 
   useEffect(() => {
     if (!aberto && !contaAberta && !cicloAberto) return undefined;
@@ -227,13 +431,15 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
     };
   }, [aberto, contaAberta, cicloAberto]);
 
-  const naoLidos = avisos.filter((a) => !vistos.includes(a.id)).length;
+  const avisosNovos = avisos.filter((a) => !vistos.includes(a.id)).length;
+  const naoLidos = notificacoes.naoLidas + avisosNovos;
 
   function abrirAvisos() {
     const novo = !aberto;
     setAberto(novo);
     setCicloAberto(false);
     setContaAberta(false);
+    if (novo) carregarNotificacoes();
     if (novo && avisos.length) {
       const ids = Array.from(new Set([...vistos, ...avisos.map((a) => a.id)]));
       setVistos(ids);
@@ -254,7 +460,7 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
         >
           <Icon name={menuAberto ? 'close' : 'menu'} size={21} />
         </button>
-        <Link to="/aluno/perfil" className="brand-lockup" aria-label="Ajuda-aí — início">
+        <Link to="/aluno/inicio" className="brand-lockup" aria-label="Ajuda-aí — início">
           <img src="/images/logo.png" alt="Ajuda-aí" className="brand-logo" />
           <span className="brand-divider" />
           <img src="/images/puclogo.png" alt="PUC Minas" className="puc-logo" />
@@ -332,13 +538,39 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
             <div id={painelId} className="notif-panel" role="region" aria-label="Notificações">
               <div className="notif-head">
                 <strong>Notificações</strong>
-                <span>{avisos.length} comunicado(s)</span>
+                {notificacoes.naoLidas > 0
+                  ? <button type="button" className="notif-marcar" onClick={marcarTodas}>Marcar todas como lidas</button>
+                  : <span>{notificacoes.itens.length + avisos.length} no total</span>}
               </div>
-              {erroAvisos ? (
+              {erroNotificacoes && notificacoes.itens.length === 0 && (
                 <p className="notif-empty">Não foi possível carregar as notificações agora.</p>
-              ) : avisos.length === 0 ? (
-                <p className="notif-empty">Nenhum comunicado por enquanto.</p>
-              ) : (
+              )}
+              {notificacoes.itens.length > 0 && (
+                <ul className="notif-list">
+                  {notificacoes.itens.map((n) => (
+                    <li key={n.id} className={n.lida ? 'lida' : 'nao-lida'}>
+                      <button type="button" className="notif-item" onClick={() => abrirNotificacao(n)} aria-label={`${n.titulo}${n.lida ? '' : ' (não lida)'}`}>
+                        <span className="notif-icon" aria-hidden="true"><Icon name={ICONE_NOTIFICACAO[n.tipo] ?? 'bell'} size={16} /></span>
+                        <span className="notif-copy">
+                          <strong>{n.titulo}</strong>
+                          <span>{n.mensagem}</span>
+                          {destinoNoApp(n.link) && <small>{destinoNoApp(n.link)}</small>}
+                          <small>{tempoRelativo(n.criadoEm)}</small>
+                        </span>
+                        {!n.lida && <span className="notif-dot" aria-hidden="true" />}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {notificacoes.temMais && (
+                <button type="button" className="notif-marcar notif-mais" onClick={carregarMaisNotificacoes} disabled={carregandoMais}>
+                  {carregandoMais ? 'Carregando…' : 'Ver notificações anteriores'}
+                </button>
+              )}
+              {erroAvisos ? (
+                <p className="notif-empty">Não foi possível carregar os comunicados agora.</p>
+              ) : avisos.length > 0 ? (
                 <ul className="notif-list">
                   {avisos.map((aviso) => (
                     <li key={aviso.id}>
@@ -351,6 +583,9 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
                     </li>
                   ))}
                 </ul>
+              ) : null}
+              {!erroNotificacoes && notificacoes.itens.length === 0 && !erroAvisos && avisos.length === 0 && (
+                <p className="notif-empty">Nenhuma notificação por enquanto.</p>
               )}
               {!prefs.notificacoesApp && <p className="notif-foot">Os alertas de novidades estão desativados nas Configurações.</p>}
             </div>
@@ -358,7 +593,10 @@ function AlunoTopbar({ nome, email, publico, pronto, menuAberto, onMenu, ciclo, 
         </div>
         <div className="account-menu" ref={contaRef}>
           <button type="button" className="account-trigger" aria-haspopup="true" aria-expanded={contaAberta} aria-controls={contaId} onClick={() => { setContaAberta((v) => !v); setCicloAberto(false); setAberto(false); }}>
-            <span className="account-avatar" aria-hidden="true">{iniciaisDe(nome)}</span>
+            <span className="account-avatar" aria-hidden="true">
+              {fotoUrl && <img src={fotoUrl} alt="" onError={(event) => { event.currentTarget.style.display = 'none'; }} />}
+              {iniciaisDe(nome)}
+            </span>
             <span className="account-name">{nome}</span>
             <Icon name="chevronDown" size={16} />
           </button>

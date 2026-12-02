@@ -13,6 +13,7 @@ import { AvisosModule } from './avisos/avisos.module.js';
 import { CadastroModule } from './cadastro/cadastro.module.js';
 import { CampusModule } from './campus/campus.module.js';
 import { CoordenacaoModule } from './coordenacao/coordenacao.module.js';
+import { EncontrosModule } from './encontros/encontros.module.js';
 import { FormulariosModule } from './formularios/formularios.module.js';
 import { GamificacaoModule } from './gamificacao/gamificacao.module.js';
 import { MapaModule } from './mapa/mapa.module.js';
@@ -23,6 +24,7 @@ import { UsuariosModule } from './usuarios/usuarios.module.js';
 import { PublicacoesModule } from './publicacoes/publicacoes.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { ChatModule } from './chat/chat.module.js';
+import { NotificacoesModule } from './notificacoes/notificacoes.module.js';
 
 function obterSsl(configuracao: ConfigService) {
   if (configuracao.get<string>('DB_SSL', 'true') !== 'true') return false;
@@ -131,7 +133,9 @@ async function garantirSchema(opcoes: DataSourceOptions): Promise<void> {
     MatchingModule,
     MapaModule,
     GamificacaoModule,
+    NotificacoesModule,
     CampusModule,
+    EncontrosModule,
   ],
 })
 export class AppModule {}

@@ -1,15 +1,43 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 
 import 'dados_cadastro.dart';
 import 'models/ciclo_participacao.dart';
 import 'models/formulario.dart';
+import 'models/resumo_gamificacao.dart';
 import 'models/situacao_participacao.dart';
 import 'services/api_config.dart';
+import 'services/notificacoes_api.dart';
 import 'services/participacoes_api.dart';
 import 'services/pucstops_api.dart';
 import 'status_participacao.dart';
-import 'tela_participacao.dart';
-import 'widgets/app_bottom_navigation.dart';
+import 'models/participacao.dart';
+import 'models/app_destination.dart';
+import 'services/diagnostico_navegacao.dart';
+
+/// Estado da consulta de participação, separado do valor dela. Um valor nulo,
+/// uma consulta em andamento ou uma falha nunca significam "sem participação".
+enum EstadoSituacao {
+  /// Nunca consultou nesta conta.
+  desconhecido,
+
+  /// Primeira consulta, ainda sem valor para mostrar.
+  carregando,
+
+  /// Revalidando em segundo plano; o último valor confirmado continua valendo.
+  atualizando,
+
+  /// Resposta do servidor aplicada.
+  confirmada,
+
+  /// A última consulta falhou; o último valor confirmado (se houver) fica.
+  erro,
+}
+
+class _Mudancas extends ChangeNotifier {
+  void avisar() => notifyListeners();
+}
 
 /// Conta institucional já autenticada. O cadastro não inventa esse par.
 class IdentidadeAutenticada {
@@ -53,7 +81,17 @@ class SessaoUsuario {
 
   /// JWT curto para completar o perfil; não acessa consultas de participação.
   String? onboardingToken;
-  String? fotoUrl;
+  String? _fotoUrl;
+  int _versaoFoto = 0;
+  String? get fotoUrl => _fotoUrl;
+  int get versaoFoto => _versaoFoto;
+  set fotoUrl(String? valor) {
+    _versaoFoto++;
+    if (_fotoUrl == valor) return;
+    _fotoUrl = valor;
+    _mudancas.avisar();
+  }
+
   int _versaoConta = 0;
   bool inscricoesDisponiveis = false;
   List<Map<String, dynamic>> programas = const [];
@@ -64,6 +102,26 @@ class SessaoUsuario {
 
   /// Última resposta de `GET /participacoes/situacao` (null = nunca sincronizou).
   SituacaoParticipacao? situacao;
+
+  /// Onde está a consulta de participação (ver [EstadoSituacao]).
+  EstadoSituacao estadoSituacao = EstadoSituacao.desconhecido;
+  String? erroSituacao;
+  DateTime? _ultimaSincronizacao;
+  Future<bool>? _emVoo;
+  int _emVooVersao = -1;
+  String? _emVooCiclo;
+  int _seqSituacao = 0;
+  final _mudancas = _Mudancas();
+
+  /// Avisa quando situação, abas ou programa mudam (a casca de navegação ouve).
+  Listenable get mudancas => _mudancas;
+
+  /// Dados de participação sincronizados há pouco: telas não precisam consultar
+  /// de novo só porque o usuário trocou de aba.
+  bool get contextoFresco =>
+      _ultimaSincronizacao != null &&
+      DateTime.now().difference(_ultimaSincronizacao!) <
+          const Duration(seconds: 30);
 
   /// Preferências de notificação e privacidade (apenas em memória).
   final Map<String, bool> preferencias = Map.of(preferenciasPadrao);
@@ -78,25 +136,151 @@ class SessaoUsuario {
   /// Permite injetar API nos testes.
   void configurarApi(ParticipacoesApi api) => _api = api;
 
-  /// Saldo global de XP (`GET /me/xp`, ou o total devolvido por uma coleta).
+  /// Saldo de MOEDAS (lojinha): `GET /me/xp` → `saldo`, ou o total devolvido
+  /// por uma coleta/resgate. Nome histórico: antes do BL-50 era "o XP".
   /// `null` = ainda não lido nesta sessão (ou sem login).
   final ValueNotifier<int?> xp = ValueNotifier(null);
 
+  /// Progresso completo (nível, XP acumulado, moedas, tetos do ciclo).
+  /// `null` = ainda não carregado. Uma falha mantém o último valor válido.
+  final ValueNotifier<ResumoGamificacao?> gamificacao = ValueNotifier(null);
+
+  /// A última leitura do progresso falhou (o valor anterior, se houver, fica).
+  final ValueNotifier<bool> gamificacaoFalhou = ValueNotifier(false);
+
   XpApi _xpApi = XpApi();
+
+  /// API de XP (também usada pelo painel de QA).
+  XpApi get xpApi => _xpApi;
 
   /// Permite injetar a API de XP nos testes.
   void configurarXpApi(XpApi api) => _xpApi = api;
 
-  /// Relê o saldo. Sem login ou sem rede, mantém o valor atual.
-  Future<void> atualizarXp() async {
+  /// Conquista de nível a celebrar (valor do servidor). A casca do app ouve
+  /// e mostra a animação; [confirmarConquista] encerra.
+  final ValueNotifier<ConquistaNivel?> conquistaPendente = ValueNotifier(null);
+
+  /// Maior nível já exibido nesta sessão: a mesma conquista não aparece duas
+  /// vezes, mesmo se a confirmação ainda não chegou ao servidor.
+  int _nivelExibido = 0;
+
+  /// Identifica este aparelho (esta execução do app) perante o servidor na
+  /// reivindicação da celebração; dois aparelhos nunca compartilham o id.
+  final String _idDispositivo = _novoIdDispositivo();
+
+  static String _novoIdDispositivo() {
+    final aleatorio = Random.secure();
+    return List.generate(
+      16,
+      (_) => aleatorio.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  /// Confirmação que falhou (sem rede): reenviada na próxima leitura.
+  int? _confirmacaoPendente;
+
+  /// Painel de testes da gamificação liberado PELO SERVIDOR para esta conta.
+  final ValueNotifier<bool> qaGamificacao = ValueNotifier(false);
+  int _qaConferidoNaVersao = -1;
+
+  /// Pergunta à API se esta conta pode abrir o painel de QA (uma vez por
+  /// conta). Qualquer falha = sem acesso: o atalho simplesmente não aparece.
+  Future<void> verificarQaGamificacao() async {
+    final token = accessToken;
+    if (token == null || _qaConferidoNaVersao == _versaoConta) return;
+    final versao = _versaoConta;
+    _qaConferidoNaVersao = versao;
+    try {
+      await _xpApi.qaAcesso(token);
+      if (versao == _versaoConta) qaGamificacao.value = true;
+    } catch (_) {
+      if (versao == _versaoConta) qaGamificacao.value = false;
+    }
+  }
+
+  /// Pede ao servidor a vez de exibir a animação do nível [nivel]. Só um
+  /// aparelho por vez recebe; qualquer falha (sem rede, conta trocada, servidor
+  /// sem a reserva) vale como "não": a conquista segue pendente no servidor e
+  /// é tentada de novo na próxima leitura, sem animação duplicada.
+  Future<bool> reivindicarConquista(int nivel) async {
+    final token = accessToken;
+    if (token == null) return false;
+    final versao = _versaoConta;
+    try {
+      final vez = await _xpApi.reivindicarCelebracao(
+        token,
+        nivel,
+        _idDispositivo,
+      );
+      return vez && versao == _versaoConta && accessToken == token;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// A animação do nível [nivel] foi exibida: marca e avisa o servidor (que
+  /// só avança e nunca concede nada). Sem rede, tenta de novo depois.
+  Future<void> confirmarConquista(int nivel) async {
+    if (nivel > _nivelExibido) _nivelExibido = nivel;
+    if (conquistaPendente.value?.para == nivel) conquistaPendente.value = null;
+    _confirmacaoPendente = _nivelExibido;
+    await _enviarConfirmacao();
+  }
+
+  Future<void> _enviarConfirmacao() async {
+    final token = accessToken;
+    final nivel = _confirmacaoPendente;
+    if (token == null || nivel == null) return;
+    final versao = _versaoConta;
+    try {
+      await _xpApi.confirmarCelebracao(token, nivel);
+      if (versao == _versaoConta && _confirmacaoPendente == nivel) {
+        _confirmacaoPendente = null;
+      }
+    } on ApiException catch (e) {
+      // 4xx: não adianta insistir (ex.: servidor sem a migration).
+      final codigo = e.statusCode ?? 0;
+      if (codigo >= 400 && codigo < 500 && versao == _versaoConta) {
+        _confirmacaoPendente = null;
+      }
+    } catch (_) {
+      // Sem rede: fica pendente para a próxima leitura.
+    }
+  }
+
+  Future<void>? _xpEmVoo;
+
+  /// Relê progresso e moedas (`GET /me/xp`). Sem login ou sem rede mantém o
+  /// último valor válido e marca [gamificacaoFalhou]; nunca zera.
+  /// Chamadas simultâneas compartilham a mesma requisição.
+  Future<void> atualizarXp() => _xpEmVoo ??= _lerXp().whenComplete(() {
+    _xpEmVoo = null;
+  });
+
+  Future<void> _lerXp() async {
     final token = accessToken;
     if (token == null) return;
     final versao = _versaoConta;
+    // Confirmação que ficou pendente (offline) vai antes da leitura.
+    await _enviarConfirmacao();
     try {
-      final saldo = await _xpApi.saldo(token);
-      if (versao == _versaoConta && accessToken == token) xp.value = saldo;
+      final resumo = await _xpApi.resumo(token);
+      if (versao != _versaoConta || accessToken != token) return;
+      gamificacao.value = resumo;
+      xp.value = resumo.moedas;
+      gamificacaoFalhou.value = false;
+      final conquista = resumo.celebracao;
+      if (conquista != null && conquista.para > _nivelExibido) {
+        conquistaPendente.value = conquista;
+      }
     } catch (_) {
-      // Indicador de XP é informativo: falha não interrompe a tela.
+      if (versao != _versaoConta || accessToken != token) return;
+      // Servidor antigo (sem nível) ainda informa o saldo de moedas.
+      try {
+        final saldo = await _xpApi.saldo(token);
+        if (versao == _versaoConta && accessToken == token) xp.value = saldo;
+      } catch (_) {}
+      gamificacaoFalhou.value = true;
     }
   }
 
@@ -177,6 +361,7 @@ class SessaoUsuario {
   int get periodo => dados?.periodo ?? 1;
 
   PessoaVinculo? get padrinho => situacao?.padrinho;
+  List<PessoaVinculo> get padrinhos => situacao?.padrinhosAtuais ?? const [];
 
   List<PessoaVinculo> get apadrinhados => situacao?.apadrinhados ?? const [];
 
@@ -197,6 +382,13 @@ class SessaoUsuario {
 
   List<AppDestination> get destinos => status.ativo
       ? AppDestination.values
+      : status.participante
+      ? const [
+          AppDestination.mapa,
+          AppDestination.missoes,
+          AppDestination.feed,
+          AppDestination.perfil,
+        ]
       : const [AppDestination.mapa, AppDestination.perfil];
 
   bool get podeCandidatarPadrinho =>
@@ -211,7 +403,18 @@ class SessaoUsuario {
       dados!.periodo > 0;
 
   void _limparConta() {
+    erroSituacao = null;
     _versaoConta++;
+    gamificacao.value = null;
+    gamificacaoFalhou.value = false;
+    conquistaPendente.value = null;
+    _nivelExibido = 0;
+    _confirmacaoPendente = null;
+    qaGamificacao.value = false;
+    _xpEmVoo = null;
+    estadoSituacao = EstadoSituacao.desconhecido;
+    _ultimaSincronizacao = null;
+    _emVoo = null;
     xp.value = null;
     dados = null;
     participacao = null;
@@ -219,13 +422,15 @@ class SessaoUsuario {
     situacao = null;
     candidaturaEnviadaEm = null;
     historicoParticipacoes = const [];
-    fotoUrl = null;
+    _fotoUrl = null;
+    _versaoFoto++;
     programas = const [];
     inscricoesDisponiveis = false;
     _api.programa = null;
     preferencias
       ..clear()
       ..addAll(preferenciasPadrao);
+    _mudancas.avisar();
   }
 
   void _aplicarPerfil(Map<String, dynamic> perfil) {
@@ -276,12 +481,10 @@ class SessaoUsuario {
     onboardingToken = null;
   }
 
+  /// Carrega perfil, ciclos e situação. NÃO zera a situação anterior: o que já
+  /// foi confirmado continua valendo enquanto a revalidação roda. Quem zera é
+  /// a troca de conta ou de programa.
   Future<void> carregarContexto() async {
-    status = StatusParticipacao.nenhuma;
-    situacao = null;
-    participacao = null;
-    candidaturaEnviadaEm = null;
-    inscricoesDisponiveis = false;
     final versao = _versaoConta;
     await carregarPerfil();
     if (versao != _versaoConta) throw const ApiException('A conta mudou.');
@@ -305,15 +508,20 @@ class SessaoUsuario {
     inscricoesDisponiveis = programas.any(
       (p) => p['codigo'] == _api.programa && p['inscricoesDisponiveis'] == true,
     );
+    _mudancas.avisar();
   }
 
   Future<void> selecionarPrograma(String codigo) async {
+    // Outro programa é outra participação: aqui sim o valor anterior sai.
     status = StatusParticipacao.nenhuma;
     situacao = null;
     participacao = null;
     candidaturaEnviadaEm = null;
     inscricoesDisponiveis = false;
+    estadoSituacao = EstadoSituacao.carregando;
+    _emVoo = null;
     _api.programa = codigo;
+    _mudancas.avisar();
     if (!await sincronizarSituacao()) {
       throw const ApiException('Falha ao consultar o ciclo.');
     }
@@ -468,14 +676,48 @@ class SessaoUsuario {
     return resultado.participacao;
   }
 
-  /// Falha de consulta remove permissões de atividade até nova confirmação.
-  Future<bool> sincronizarSituacao() async {
-    if (_api.accessToken == null) return false;
+  /// Consulta `GET /participacoes/situacao` e aplica a resposta.
+  ///
+  /// - Consultas simultâneas compartilham a mesma requisição (a menos de
+  ///   [forcar], usado após uma ação que muda a situação).
+  /// - Só a consulta mais recente é aplicada: resposta antiga não sobrescreve
+  ///   uma mais nova, nem a de outra conta ou programa.
+  /// - Falha de rede ou do servidor mantém o último valor confirmado e marca
+  ///   [estadoSituacao] como erro; só uma resposta confirmada muda a
+  ///   participação. O backend continua decidindo as operações protegidas.
+  Future<bool> sincronizarSituacao({bool forcar = false}) {
+    if (_api.accessToken == null) return Future.value(false);
+    final existente = _emVoo;
+    if (!forcar &&
+        existente != null &&
+        _emVooVersao == _versaoConta &&
+        _emVooCiclo == _api.programa) {
+      return existente;
+    }
+    final consulta = _consultarSituacao();
+    _emVoo = consulta;
+    _emVooVersao = _versaoConta;
+    _emVooCiclo = _api.programa;
+    consulta.whenComplete(() {
+      if (identical(_emVoo, consulta)) _emVoo = null;
+    });
+    return consulta;
+  }
+
+  Future<bool> _consultarSituacao() async {
     final versao = _versaoConta;
     final ciclo = _api.programa;
+    final seq = ++_seqSituacao;
+    diagNav('situacao: consulta #$seq (valor atual: ${status.name})');
+    estadoSituacao = situacao != null
+        ? EstadoSituacao.atualizando
+        : EstadoSituacao.carregando;
+    _mudancas.avisar();
     try {
       final resposta = await _api.situacao(usuarioIdHistorico);
+      // Conta ou programa mudou: descarta. Consulta mais nova: ela aplica.
       if (versao != _versaoConta || ciclo != _api.programa) return false;
+      if (seq != _seqSituacao) return true;
       situacao = resposta;
       status = statusDaSituacao(resposta.situacao);
       participacao =
@@ -494,18 +736,37 @@ class SessaoUsuario {
           turno: perfil.turno,
           interesses: perfil.interesses,
         );
-      } else if (status.candidatura && resposta.respostas != null) {
-        dados = dados?.comRespostas(resposta.respostas!, padrinho: true);
+      } else if (resposta.respostas != null) {
+        dados = dados?.comRespostas(
+          resposta.respostas!,
+          padrinho:
+              status.candidatura || status == StatusParticipacao.padrinhoAtivo,
+        );
       }
       candidaturaEnviadaEm = resposta.criadoEm;
+      estadoSituacao = EstadoSituacao.confirmada;
+      erroSituacao = null;
+      _ultimaSincronizacao = DateTime.now();
+      _mudancas.avisar();
       return true;
-    } catch (_) {
-      if (versao != _versaoConta || ciclo != _api.programa) return false;
-      status = StatusParticipacao.nenhuma;
-      situacao = null;
-      participacao = null;
-      candidaturaEnviadaEm = null;
-      inscricoesDisponiveis = false;
+    } catch (erro) {
+      if (versao != _versaoConta ||
+          ciclo != _api.programa ||
+          seq != _seqSituacao) {
+        return false;
+      }
+      if (erro is ApiException && [401, 403].contains(erro.statusCode)) {
+        limpar();
+        erroSituacao = 'Sessão expirada ou sem acesso. Entre novamente.';
+        estadoSituacao = EstadoSituacao.erro;
+        _mudancas.avisar();
+        return false;
+      }
+      // Mantém o último valor confirmado; sem nenhum, segue sem situação.
+      estadoSituacao = EstadoSituacao.erro;
+      erroSituacao =
+          'Não foi possível atualizar sua participação. Tente novamente.';
+      _mudancas.avisar();
       return false;
     }
   }
@@ -551,7 +812,7 @@ class SessaoUsuario {
     String? grupo,
     int? apadrinhados,
   }) async {
-    if (!await sincronizarSituacao() || !status.ativo) {
+    if (!await sincronizarSituacao(forcar: true) || !status.ativo) {
       throw const ApiException(
         'A participação ativa depende de vínculo confirmado pela coordenação.',
       );
@@ -559,6 +820,7 @@ class SessaoUsuario {
   }
 
   void limpar() {
+    CentralNotificacoes.atual.limpar();
     _limparConta();
     dados = null;
     identidade = null;
@@ -568,6 +830,7 @@ class SessaoUsuario {
     candidaturaEnviadaEm = null;
     historicoParticipacoes = const [];
     situacao = null;
+    estadoSituacao = EstadoSituacao.desconhecido;
     preferencias
       ..clear()
       ..addAll(preferenciasPadrao);

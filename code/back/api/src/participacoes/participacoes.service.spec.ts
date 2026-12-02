@@ -1,8 +1,6 @@
+import { cenarioMatching } from '../../test/helpers/matching-cenario.js';
 import { ParticipacaoEntity } from './entities/participacao.entity.js';
-import {
-  repositorioEmMemoria,
-  conectarRepositorios,
-} from '../../test/helpers/repositorio-memoria.js';
+import { repositorioEmMemoria } from '../../test/helpers/repositorio-memoria.js';
 import { conferirTudo } from '../../test/helpers/conferencia-academica.js';
 import type { ProgramaEntity } from '../programas/entities/programa.entity.js';
 import { ParticipacoesService } from './participacoes.service.js';
@@ -29,13 +27,16 @@ describe('ParticipacoesService', () => {
 
   beforeEach(() => {
     registros = [];
-    const repo = repositorioEmMemoria(registros);
-    const programas = ciclos();
-    conectarRepositorios({
-      ParticipacaoEntity: repo,
-      ProgramaEntity: programas,
+    const c = cenarioMatching({
+      participantes: registros,
+      programas: (ciclos() as any)._registros,
     });
-    service = new ParticipacoesService(repo, programas);
+    service = new ParticipacoesService(
+      c.repos.ParticipacaoEntity,
+      c.repos.ProgramaEntity,
+      undefined,
+      c.operacoes,
+    );
   });
 
   it('lista vazio quando o usuário não tem participações', async () => {
@@ -122,7 +123,13 @@ describe('ParticipacoesService', () => {
       programa: '2026/2',
       statusInicial: 'em_andamento',
     });
-    await service.vincular(apadrinhado.id, candidato.id);
+    for (const p of registros)
+      p.respostas = { ...p.respostas, areas: ['Tecnologia'] };
+    await service.vincular(
+      apadrinhado.id,
+      candidato.id,
+      'coord@pucminas.edu.br',
+    );
 
     // confirmação repetida não duplica
     await service.confirmarIngresso({
@@ -192,5 +199,20 @@ describe('ParticipacoesService', () => {
     expect(
       new Date(revogada.respostas?._servidor?.decisao?.em ?? '').toString(),
     ).not.toBe('Invalid Date');
+  });
+});
+
+describe('ParticipacoesService.programaAtual', () => {
+  it.each([
+    // 31/12 às 22h30 em Belo Horizonte: ainda 2026/2, mesmo já sendo 2027 em UTC.
+    ['2027-01-01T01:30:00.000Z', '2026/2'],
+    ['2027-01-01T03:00:00.000Z', '2027/1'],
+    // 30/06 às 23h em Belo Horizonte: ainda 2026/1.
+    ['2026-07-01T02:00:00.000Z', '2026/1'],
+    ['2026-07-01T03:00:00.000Z', '2026/2'],
+  ])('%s cai no semestre %s do campus', (instante, semestre) => {
+    expect(ParticipacoesService.programaAtual(new Date(instante))).toBe(
+      semestre,
+    );
   });
 });

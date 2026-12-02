@@ -1,5 +1,7 @@
+import AbasAnalise from './AbasAnalise';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { api } from '../../api/client';
+import { textoPreferenciaGenero } from '../../components/PreferenciaGenero';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
 import { textoResposta } from '../../components/PerguntasAdicionais';
@@ -32,6 +34,7 @@ function Chips({ itens, vazio = 'Não informado' }) {
 /** Dados enviados no cadastro + decisão da coordenação (aprovar/rejeitar). */
 export default function CadastroDetalhe({ id, programa, onFechar, onDecidido }) {
   const [detalhe, setDetalhe] = useState(null);
+  const [aba, setAba] = useState('conferencia');
   const [erro, setErro] = useState('');
   const [acao, setAcao] = useState('');
   const [erroAcao, setErroAcao] = useState('');
@@ -91,10 +94,11 @@ export default function CadastroDetalhe({ id, programa, onFechar, onDecidido }) 
 
   const r = detalhe.respostas || {};
   const ehPadrinho = detalhe.tipoParticipacao === 'padrinho';
-  const pendente = detalhe.statusCadastro === 'pendente';
+  const pendente = !detalhe.somenteLeitura && detalhe.statusCadastro === 'pendente';
   const aprovado = detalhe.statusCadastro === 'aprovado';
   const extras = r.extras || {};
   const liberada = conferenciaLiberaAprovacao(conferencia);
+  const abaAtiva = aba === 'conferencia' && !conferencia ? 'perfil' : aba;
   const meta = [
     detalhe.curso,
     detalhe.periodo ? `${detalhe.periodo}º período` : null,
@@ -125,6 +129,108 @@ export default function CadastroDetalhe({ id, programa, onFechar, onDecidido }) 
           </p>
         </div>
       </header>
+
+      <AbasAnalise aba={abaAtiva} onMudar={setAba} conferencia={Boolean(conferencia)} cadastro />
+      <div className="detail-flow">
+        <div className="analysis-panel" hidden={abaAtiva !== 'conferencia'}>
+        {participacaoId && (
+          <ConferenciaAcademica
+            participacaoId={participacaoId}
+            conferencia={conferencia}
+            onRegistrada={(atualizado) => {
+              setConferencia(atualizado.conferencia);
+              onDecidido?.(`Conferência acadêmica de ${detalhe.nome} registrada.`);
+            }}
+          />
+        )}
+        </div>
+        <div className="analysis-panel" hidden={abaAtiva !== 'perfil'}>
+        {ehPadrinho ? (
+          <>
+            <details className="detail-disclosure">
+              <summary>Requisitos e declaração</summary>
+              <RequisitosDeclarados
+                requisitos={r.requisitos}
+                respondidos={Array.isArray(r.requisitos)}
+                legado={r.declaraPreRequisitos}
+                periodo={detalhe.periodo}
+              />
+            </details>
+            <Bloco icon="file" titulo="Motivação">
+              <p className="detail-text">{r.motivacao || 'Não informada.'}</p>
+            </Bloco>
+            {r.experiencias && (
+              <Bloco icon="star" titulo="Experiências">
+                <p className="detail-text">{r.experiencias}</p>
+              </Bloco>
+            )}
+          </>
+        ) : (
+          <>
+            <Bloco icon="checkCircle" titulo="Declaração acadêmica">
+              <p className="detail-text">
+                {r.declaraPrimeiroPeriodo === true
+                  ? 'Declarou estar no 1º período e confirmou os dados acadêmicos.'
+                  : 'Envio legado sem declaração explícita — confira no sistema da faculdade.'}
+              </p>
+            </Bloco>
+            <Bloco icon="chat" titulo="O que espera do padrinho">
+              <p className="detail-text">{r.expectativa || 'Não informado.'}</p>
+            </Bloco>
+            {r.outrasInformacoes && (
+              <Bloco icon="file" titulo="Outras informações">
+                <p className="detail-text">{r.outrasInformacoes}</p>
+              </Bloco>
+            )}
+          </>
+        )}
+
+        <div className="detail-two">
+          <Bloco icon="tag" titulo={ehPadrinho ? 'Áreas que pode apoiar' : 'Áreas em que quer apoio'}>
+            <Chips itens={r.areas} />
+          </Bloco>
+          <Bloco icon="clock" titulo="Disponibilidade">
+            <Chips itens={r.disponibilidade} />
+          </Bloco>
+        </div>
+
+        <Bloco icon="person" titulo="Perfil">
+          <dl className="detail-facts">
+            <div><dt>Gênero</dt><dd>{r.genero || 'Não informado'}</dd></div>
+            <div><dt>Preferência de gênero</dt><dd>{textoPreferenciaGenero(r.preferenciaGenero)}</dd></div>
+            <div><dt>Bolsista ProUni</dt><dd>{simNao(r.bolsistaProuni)}</dd></div>
+            <div><dt>De outra cidade</dt><dd>{simNao(r.deOutraCidade)}</dd></div>
+          </dl>
+          {detalhe.interesses?.length > 0 && (
+            <><p className="detail-sub">Interesses</p><Chips itens={detalhe.interesses} /></>
+          )}
+        </Bloco>
+
+        {Object.keys(extras).length > 0 && (
+          <Bloco icon="form" titulo="Perguntas adicionais">
+            <dl className="detail-extras">
+              {Object.entries(extras).map(([pid, valor]) => (
+                <div key={pid}><dt>{`Pergunta ${pid}`}</dt><dd>{textoResposta(valor) || '—'}</dd></div>
+              ))}
+            </dl>
+          </Bloco>
+        )}
+
+        </div>
+        <div className="analysis-panel" hidden={abaAtiva !== 'registros'}>
+        <section className="detail-block"><h3>Registro do cadastro</h3><p className="detail-muted">Situação: {ROTULO_STATUS_CADASTRO[detalhe.statusCadastro]}</p>{detalhe.motivoRejeicao && <p className="detail-text">{detalhe.motivoRejeicao}</p>}</section>
+        {detalhe.historico?.length > 0 && (
+          <details className="detail-disclosure">
+            <summary>Outras participações</summary>
+            <ul className="detail-history">
+              {detalhe.historico.map((h) => (
+                <li key={h.id}><strong>{h.programa}</strong> · {ROTULO_PAPEL[h.papel] || h.papel}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+        </div>
+      </div>
 
       {pendente || (!aprovado && detalhe.motivoRejeicao) || (!aprovado && !pendente) || erroAcao ? (
         <section className="detail-action-bar">
@@ -181,99 +287,6 @@ export default function CadastroDetalhe({ id, programa, onFechar, onDecidido }) 
           {erroAcao && <p className="form-error" role="alert"><Icon name="alert" size={15} /> {erroAcao}</p>}
         </section>
       ) : null}
-
-      <div className="detail-flow">
-        {participacaoId && (
-          <ConferenciaAcademica
-            participacaoId={participacaoId}
-            conferencia={conferencia}
-            onRegistrada={(atualizado) => {
-              setConferencia(atualizado.conferencia);
-              onDecidido?.(`Conferência acadêmica de ${detalhe.nome} registrada.`);
-            }}
-          />
-        )}
-        {ehPadrinho ? (
-          <>
-            <details className="detail-disclosure">
-              <summary>Requisitos e declaração</summary>
-              <RequisitosDeclarados
-                requisitos={r.requisitos}
-                respondidos={Array.isArray(r.requisitos)}
-                legado={r.declaraPreRequisitos}
-                periodo={detalhe.periodo}
-              />
-            </details>
-            <Bloco icon="file" titulo="Motivação">
-              <p className="detail-text">{r.motivacao || 'Não informada.'}</p>
-            </Bloco>
-            {r.experiencias && (
-              <Bloco icon="star" titulo="Experiências">
-                <p className="detail-text">{r.experiencias}</p>
-              </Bloco>
-            )}
-          </>
-        ) : (
-          <>
-            <Bloco icon="checkCircle" titulo="Declaração acadêmica">
-              <p className="detail-text">
-                {r.declaraPrimeiroPeriodo === true
-                  ? 'Declarou estar no 1º período e confirmou os dados acadêmicos.'
-                  : 'Envio legado sem declaração explícita — confira no sistema da faculdade.'}
-              </p>
-            </Bloco>
-            <Bloco icon="chat" titulo="O que espera do padrinho">
-              <p className="detail-text">{r.expectativa || 'Não informado.'}</p>
-            </Bloco>
-            {r.outrasInformacoes && (
-              <Bloco icon="file" titulo="Outras informações">
-                <p className="detail-text">{r.outrasInformacoes}</p>
-              </Bloco>
-            )}
-          </>
-        )}
-
-        <div className="detail-two">
-          <Bloco icon="tag" titulo={ehPadrinho ? 'Áreas que pode apoiar' : 'Áreas em que quer apoio'}>
-            <Chips itens={r.areas} />
-          </Bloco>
-          <Bloco icon="clock" titulo="Disponibilidade">
-            <Chips itens={r.disponibilidade} />
-          </Bloco>
-        </div>
-
-        <Bloco icon="person" titulo="Perfil">
-          <dl className="detail-facts">
-            <div><dt>Gênero</dt><dd>{r.genero || 'Não informado'}</dd></div>
-            <div><dt>Bolsista ProUni</dt><dd>{simNao(r.bolsistaProuni)}</dd></div>
-            <div><dt>De outra cidade</dt><dd>{simNao(r.deOutraCidade)}</dd></div>
-          </dl>
-          {detalhe.interesses?.length > 0 && (
-            <><p className="detail-sub">Interesses</p><Chips itens={detalhe.interesses} /></>
-          )}
-        </Bloco>
-
-        {Object.keys(extras).length > 0 && (
-          <Bloco icon="form" titulo="Perguntas adicionais">
-            <dl className="detail-extras">
-              {Object.entries(extras).map(([pid, valor]) => (
-                <div key={pid}><dt>{`Pergunta ${pid}`}</dt><dd>{textoResposta(valor) || '—'}</dd></div>
-              ))}
-            </dl>
-          </Bloco>
-        )}
-
-        {detalhe.historico?.length > 0 && (
-          <details className="detail-disclosure">
-            <summary>Outras participações</summary>
-            <ul className="detail-history">
-              {detalhe.historico.map((h) => (
-                <li key={h.id}><strong>{h.programa}</strong> · {ROTULO_PAPEL[h.papel] || h.papel}</li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
 
       {rejeitando && (
         <Modal

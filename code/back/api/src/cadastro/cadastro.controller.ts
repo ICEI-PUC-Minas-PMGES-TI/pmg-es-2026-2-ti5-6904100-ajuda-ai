@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   NotFoundException,
@@ -59,10 +60,10 @@ export class CadastroController {
         'O e-mail do cadastro deve ser o da conta Microsoft autenticada.',
       );
     }
-    return this.cadastroService.cadastrar({
-      ...corpo,
-      email: identidade.email,
-    });
+    return this.cadastroService.cadastrar(
+      { ...corpo, email: identidade.email },
+      identidade.expiraEm,
+    );
   }
 
   /** Completa perfil com token de onboarding ou acesso, sem criar inscrição. */
@@ -79,7 +80,8 @@ export class CadastroController {
       corpo,
       true,
     );
-    return this.authService.emitirSessao(usuario);
+    // Com token de acesso, a sessão devolvida termina junto com ele (SEG-006).
+    return this.authService.emitirSessao(usuario, identidade.expiraEm);
   }
 
   @Get('me')
@@ -156,6 +158,13 @@ export class MeController {
       if (erro instanceof ServiceUnavailableException) return { url: null };
       throw erro;
     }
+  }
+
+  @Delete('foto')
+  async removerFoto(@Req() requisicao: AuthenticatedRequest) {
+    const chave = await this.chaveFoto(requisicao);
+    await this.storage.removerFotoPerfil(chave);
+    return { url: null };
   }
 
   /** Padrinho ↔ apadrinhados: só para cadastros aprovados. */

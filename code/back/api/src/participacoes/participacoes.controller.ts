@@ -14,8 +14,14 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { RolesGuard } from '../auth/roles.guard.js';
 import { ProgramasService } from '../programas/programas.service.js';
-import { montarEtapas, ROTULOS_STATUS_PROGRAMA } from '../programas/etapas.js';
+import {
+  montarEtapas,
+  matchingLiberado,
+  ROTULOS_STATUS_PROGRAMA,
+} from '../programas/etapas.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
+import { AzureBlobStorageService } from '../storage/azure-blob-storage.service.js';
+import { fotoPerfilOpcional } from '../storage/foto-perfil-opcional.js';
 import { ParticipacoesService } from './participacoes.service.js';
 import { perfilDoRegistro, serializarParticipacao } from './perfil.js';
 
@@ -27,7 +33,35 @@ export class ParticipacoesController {
     private readonly participacoesService: ParticipacoesService,
     private readonly programasService: ProgramasService,
     private readonly usuariosService: UsuariosService,
+    private readonly storage: AzureBlobStorageService,
   ) {}
+
+  private async mapaIdsFotos(emails: string[]): Promise<Map<string, number>> {
+    if (!emails.length) return new Map();
+    const usuarios = await this.usuariosService.buscarAutoresPorEmails([
+      ...new Set(emails.map(UsuariosService.normalizarEmail)),
+    ]);
+    return new Map(
+      usuarios.map((usuario) => [
+        UsuariosService.normalizarEmail(usuario.email),
+        usuario.id,
+      ]),
+    );
+  }
+
+  private async incluirFoto<
+    T extends { email?: string; fotoUrl?: string | null },
+  >(pessoa: T, usuarioId: number | null): Promise<T> {
+    if (!pessoa.email || !usuarioId) return pessoa;
+    return {
+      ...pessoa,
+      fotoUrl: await fotoPerfilOpcional(
+        this.storage,
+        usuarioId,
+        pessoa.fotoUrl,
+      ),
+    };
+  }
 
   @Get()
   async listar(
@@ -38,7 +72,8 @@ export class ParticipacoesController {
     const registros = await this.participacoesService.listarPorUsuario(
       this.usuarioId(headerUsuarioId, queryUsuarioId, requisicao),
     );
-    return registros.map(serializarParticipacao);
+    const ciclos = new Map((await this.programasService.listar()).map((p) => [p.codigo, p]));
+    return registros.map((registro) => serializarParticipacao(registro, ciclos.get(registro.programa)));
   }
 
   /**
@@ -53,7 +88,9 @@ export class ParticipacoesController {
       try {
         this.programasService.validarInscricoes(programa);
         inscricoesDisponiveis = true;
-      } catch { /* Calendário fechado: consulta continua disponível. */ }
+      } catch {
+        /* Calendário fechado: consulta continua disponível. */
+      }
       return {
         codigo: programa.codigo,
         titulo: programa.titulo,
@@ -98,6 +135,8 @@ export class ParticipacoesController {
         cadastro: null,
         grupo: null,
         padrinho: null,
+        padrinhos: [],
+        podeConversar: false,
         apadrinhados: [],
       };
     const registro = await this.participacoesService.registroPrincipal(
@@ -105,29 +144,52 @@ export class ParticipacoesController {
       programa.codigo,
     );
 
-    const aprovado = await this.participacoesService.temVinculoValido(registro);
     let padrinho: Record<string, unknown> | null = null;
     let apadrinhados: Array<Record<string, unknown>> = [];
     const grupo = registro?.grupo?.trim() || null;
-    if (aprovado && registro && grupo && registro.papel === 'apadrinhado') {
-      const registroPadrinho =
-        await this.participacoesService.buscarPadrinhoDoGrupo(
-          programa.codigo,
-          grupo,
-        );
-      if (registroPadrinho) {
-        padrinho = { ...perfilDoRegistro(registroPadrinho), grupo };
-      }
-    }
-    if (aprovado && registro && grupo && registro.papel === 'padrinho') {
-      const lista = await this.participacoesService.listarApadrinhadosDoGrupo(
-        programa.codigo,
-        grupo,
+    const relacionados =
+      registro && programa.etapaAtual !== 'encerramento'
+        ? await this.participacoesService.listarVinculados(registro)
+        : [];
+    const idsFotos = await this.mapaIdsFotos(
+      relacionados.map(({ participacao }) => participacao.usuarioId),
+    );
+    const aprovado = relacionados.length > 0;
+    const padrinhos = await Promise.all(
+      registro?.papel === 'apadrinhado'
+        ? relacionados.map(
+            async ({ participacao, vinculoId, grupoId, grupo }) =>
+              this.incluirFoto(
+                {
+                  ...perfilDoRegistro(participacao),
+                  vinculoId,
+                  grupoId,
+                  grupo,
+                },
+                idsFotos.get(
+                  UsuariosService.normalizarEmail(participacao.usuarioId),
+                ) ?? null,
+              ),
+          )
+        : [],
+    );
+    if (padrinhos.length) padrinho = padrinhos[0];
+    if (registro?.papel === 'padrinho') {
+      apadrinhados = await Promise.all(
+        relacionados.map(async ({ participacao, vinculoId, grupoId, grupo }) =>
+          this.incluirFoto(
+            {
+              ...perfilDoRegistro(participacao),
+              vinculoId,
+              grupoId,
+              grupo,
+            },
+            idsFotos.get(
+              UsuariosService.normalizarEmail(participacao.usuarioId),
+            ) ?? null,
+          ),
+        ),
       );
-      apadrinhados = lista.map((item) => ({
-        ...perfilDoRegistro(item),
-        grupo,
-      }));
     }
 
     return {
@@ -140,7 +202,14 @@ export class ParticipacoesController {
         inscricoesAbertas: programa.inscricoesAbertas,
         etapas: montarEtapas(programa),
       },
-      situacao: await this.participacoesService.situacaoDoRegistro(registro),
+      situacao:
+        programa.etapaAtual === 'encerramento' &&
+        registro &&
+        ['aprovado', 'em_andamento', 'concluido'].includes(registro.status)
+          ? 'concluido'
+          : ParticipacoesService.situacaoDe(registro, aprovado),
+      podeConversar:
+        aprovado && matchingLiberado(programa) && !programa.inscricoesAbertas,
       cadastro: usuario
         ? {
             status:
@@ -176,6 +245,7 @@ export class ParticipacoesController {
       registro: registro ? serializarParticipacao(registro) : null,
       grupo,
       padrinho,
+      padrinhos,
       apadrinhados,
     };
   }

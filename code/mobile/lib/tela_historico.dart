@@ -9,11 +9,7 @@ import 'widgets/cabecalho_logos.dart';
 export 'models/ciclo_participacao.dart';
 
 class HistoricoParticipacaoPage extends StatefulWidget {
-  const HistoricoParticipacaoPage({
-    super.key,
-    this.ciclos,
-    this.api,
-  });
+  const HistoricoParticipacaoPage({super.key, this.ciclos, this.api});
 
   /// Quando informado, usa estes ciclos (útil em testes) sem chamar a API.
   final List<CicloParticipacao>? ciclos;
@@ -135,7 +131,9 @@ class _HistoricoParticipacaoPageState extends State<HistoricoParticipacaoPage> {
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 40),
                     child: Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
+                      child: CircularProgressIndicator(
+                        color: AppColors.primary,
+                      ),
                     ),
                   )
                 else if (_erro != null && _ciclos.isEmpty)
@@ -148,10 +146,7 @@ class _HistoricoParticipacaoPageState extends State<HistoricoParticipacaoPage> {
                   )
                 else ...[
                   for (final (i, ciclo) in _ciclos.indexed)
-                    _CardCiclo(
-                      ciclo: ciclo,
-                      ultimo: i == _ciclos.length - 1,
-                    ),
+                    _CardCiclo(ciclo: ciclo, ultimo: i == _ciclos.length - 1),
                   if (_ciclos.length == 1) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -280,7 +275,13 @@ class _CardCiclo extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          'Programa ${ciclo.semestre}',
+                          'Programa ${ciclo.semestre}${ciclo.programaEncerrado
+                              ? ' · histórico · encerrado'
+                              : ciclo.programaVigente
+                              ? ' · vigente'
+                              : ciclo.programaHistorico
+                              ? ' · histórico'
+                              : ''}',
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             color: AppColors.muted,
@@ -299,7 +300,7 @@ class _CardCiclo extends StatelessWidget {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          ciclo.status.rotulo,
+                          ciclo.rotuloSituacao,
                           style: TextStyle(
                             fontFamily: 'Inter',
                             color: ciclo.status.corSelo,

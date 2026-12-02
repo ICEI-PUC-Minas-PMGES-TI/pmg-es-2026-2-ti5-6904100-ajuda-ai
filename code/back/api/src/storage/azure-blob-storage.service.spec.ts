@@ -172,6 +172,7 @@ describe('operações no container', () => {
     const deleteIfExists = vi.fn().mockResolvedValue({ succeeded: true });
     const exists = vi.fn().mockResolvedValue(true);
     const containerExists = vi.fn().mockResolvedValue(containerExiste);
+    const listBlobsFlat = vi.fn().mockReturnValue([]);
     vi.spyOn(base, 'getContainerClient').mockImplementation((nome: string) => {
       const real =
         BlobServiceClient.fromConnectionString(
@@ -179,6 +180,7 @@ describe('operações no container', () => {
         ).getContainerClient(nome);
       return {
         exists: containerExists,
+        listBlobsFlat,
         getBlockBlobClient: (blobName: string) => {
           const blob = real.getBlockBlobClient(blobName);
           return { url: blob.url, uploadData, deleteIfExists, exists };
@@ -195,6 +197,7 @@ describe('operações no container', () => {
       deleteIfExists,
       exists,
       containerExists,
+      listBlobsFlat,
     };
   }
 
@@ -221,6 +224,18 @@ describe('operações no container', () => {
     expect(sas.expiraEm.getTime()).toBeGreaterThan(Date.now());
   });
 
+  it('remove foto de perfil sem falhar quando ela já não existe', async () => {
+    const { service, deleteIfExists } = servicoMockado();
+    deleteIfExists.mockResolvedValue({ succeeded: false });
+    await expect(
+      service.removerFotoPerfil('usuarios/42/avatar.img'),
+    ).resolves.toBeUndefined();
+    expect(deleteIfExists).toHaveBeenCalledTimes(1);
+    await expect(
+      service.removerFotoPerfil('outro/avatar.img'),
+    ).rejects.toThrow(/Chave/);
+  });
+
   it('recusa foto sem assinatura de imagem, chave arbitrária e tamanho excessivo', async () => {
     const { service, uploadData } = servicoMockado();
     await expect(
@@ -241,6 +256,193 @@ describe('operações no container', () => {
     expect(uploadData).not.toHaveBeenCalled();
   });
 
+  it('emite URL de leitura apenas para foto de perfil existente', async () => {
+    const { service, exists } = servicoMockado();
+    await expect(service.urlFotoPerfil(42)).resolves.toContain(
+      '/usuarios/42/avatar.img?',
+    );
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    await service.substituirFotoPerfil('usuarios/42/avatar.img', png);
+    await service.urlFotoPerfil(42);
+    expect(exists).toHaveBeenCalledTimes(2);
+    await service.removerFotoPerfil('usuarios/42/avatar.img');
+    exists.mockResolvedValueOnce(false);
+    await expect(service.urlFotoPerfil(42)).resolves.toBeNull();
+    await expect(service.urlFotoPerfil(0)).rejects.toThrow(/Identificador/);
+  });
+
+  function existsQueSoTerminaAoAbortar(
+    exists: ReturnType<typeof vi.fn>,
+  ): void {
+    exists.mockImplementation(
+      ({ abortSignal }: { abortSignal: AbortSignal }) =>
+        new Promise((_, rejeitar) =>
+          abortSignal.addEventListener('abort', () =>
+            rejeitar(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+          ),
+        ),
+    );
+  }
+
+  it('abandona a consulta da foto que passa do prazo e libera a vaga', async () => {
+    const { service, exists } = servicoMockado();
+    existsQueSoTerminaAoAbortar(exists);
+    vi.useFakeTimers();
+    try {
+      const consulta = service.urlFotoPerfil(42);
+      const verificacao = expect(consulta).rejects.toThrow(/tempo limite/);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await verificacao;
+      expect(exists).toHaveBeenCalledWith(
+        expect.objectContaining({ abortSignal: expect.anything() }),
+      );
+      expect(Reflect.get(service, 'consultasFotoAtivas')).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recusa novas consultas de foto quando a fila está cheia', async () => {
+    const { service, exists } = servicoMockado();
+    existsQueSoTerminaAoAbortar(exists);
+    vi.useFakeTimers();
+    try {
+      const consultas = Array.from({ length: 8 + 200 }, (_, i) =>
+        service.urlFotoPerfil(i + 1).catch(() => null),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(service.urlFotoPerfil(9_999)).rejects.toThrow(
+        /Muitas consultas/,
+      );
+      await vi.advanceTimersByTimeAsync(3_000 * 30);
+      await Promise.all(consultas);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reutiliza URLs por pouco tempo e renova após a expiração do cache', async () => {
+    const { service, exists } = servicoMockado();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    try {
+      const primeira = await service.urlFotoPerfil(42);
+      await expect(service.urlFotoPerfil(42)).resolves.toBe(primeira);
+      expect(exists).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(61_000);
+      await service.urlFotoPerfil(42);
+      expect(exists).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limpa entradas expiradas de outros usuários e mantém as ainda válidas', async () => {
+    const { service, exists } = servicoMockado();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    try {
+      await service.urlFotoPerfil(42);
+      vi.advanceTimersByTime(30_000);
+      await service.urlFotoPerfil(43);
+      vi.advanceTimersByTime(30_000);
+      await service.urlFotoPerfil(44);
+
+      const cache = Reflect.get(service, 'cacheFotosPerfil') as Map<
+        number,
+        { url: string | null; expiraEm: number }
+      >;
+      expect([...cache.keys()]).toEqual([43, 44]);
+      await service.urlFotoPerfil(43);
+      expect(exists).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('mantém o cache limitado e só retém tokens enquanto há consultas pendentes', async () => {
+    const { service } = servicoMockado();
+
+    for (let usuarioId = 1; usuarioId <= 501; usuarioId++) {
+      await service.urlFotoPerfil(usuarioId);
+    }
+
+    const cache = Reflect.get(service, 'cacheFotosPerfil') as Map<
+      number,
+      { url: string | null; expiraEm: number }
+    >;
+    const pendentes = Reflect.get(service, 'fotosPerfilPendentes') as Map<
+      number,
+      unknown
+    >;
+    expect(cache.size).toBeLessThanOrEqual(500);
+    expect(cache.has(1)).toBe(false);
+    expect(pendentes.size).toBe(0);
+    expect(Reflect.get(service, 'revisoesFotoPerfil')).toBeUndefined();
+  });
+
+  it('deduplica consultas simultâneas e não recacheia resposta invalidada por upload', async () => {
+    const { service, exists } = servicoMockado();
+    let resolverExistencia!: (existe: boolean) => void;
+    exists.mockReturnValueOnce(
+      new Promise<boolean>((resolver) => {
+        resolverExistencia = resolver;
+      }),
+    );
+
+    const primeira = service.urlFotoPerfil(42);
+    const simultanea = service.urlFotoPerfil(42);
+    await vi.waitFor(() => expect(exists).toHaveBeenCalledTimes(1));
+    resolverExistencia(true);
+    await expect(Promise.all([primeira, simultanea])).resolves.toEqual([
+      expect.stringContaining('/usuarios/42/avatar.img?'),
+      expect.stringContaining('/usuarios/42/avatar.img?'),
+    ]);
+
+    const outroServico = servicoMockado();
+    let liberarConsulta!: (existe: boolean) => void;
+    outroServico.exists.mockReturnValueOnce(
+      new Promise<boolean>((resolver) => {
+        liberarConsulta = resolver;
+      }),
+    );
+    const consultaAntiga = outroServico.service.urlFotoPerfil(42);
+    await vi.waitFor(() =>
+      expect(outroServico.exists).toHaveBeenCalledTimes(1),
+    );
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    await outroServico.service.substituirFotoPerfil(
+      'usuarios/42/avatar.img',
+      png,
+    );
+    liberarConsulta(true);
+    await consultaAntiga;
+    await outroServico.service.urlFotoPerfil(42);
+    expect(outroServico.exists).toHaveBeenCalledTimes(2);
+  });
+
+  it('limita a oito consultas simultâneas de fotos distintas', async () => {
+    const { service, exists } = servicoMockado();
+    let ativas = 0;
+    let maximas = 0;
+    exists.mockImplementation(async () => {
+      ativas++;
+      maximas = Math.max(maximas, ativas);
+      await new Promise((resolver) => setTimeout(resolver, 5));
+      ativas--;
+      return true;
+    });
+
+    await Promise.all(
+      Array.from({ length: 16 }, (_, indice) =>
+        service.urlFotoPerfil(indice + 1),
+      ),
+    );
+
+    expect(maximas).toBe(8);
+  });
+
   it('não cria container ausente e não envia o blob', async () => {
     const { service, uploadData } = servicoMockado(false);
     await expect(
@@ -252,6 +454,32 @@ describe('operações no container', () => {
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(uploadData).not.toHaveBeenCalled();
+  });
+
+  it('lista apenas imagens antigas no prefixo do chat', async () => {
+    const { service, listBlobsFlat } = servicoMockado();
+    const limite = new Date('2026-01-02T00:00:00.000Z');
+    listBlobsFlat.mockReturnValue([
+      {
+        name: 'chats/antiga.webp',
+        properties: { lastModified: new Date('2026-01-01T00:00:00.000Z') },
+      },
+      {
+        name: 'chats/recente.webp',
+        properties: { lastModified: new Date('2026-01-03T00:00:00.000Z') },
+      },
+      {
+        name: 'outra/antiga.webp',
+        properties: { lastModified: new Date('2026-01-01T00:00:00.000Z') },
+      },
+    ]);
+
+    const nomes: string[] = [];
+    for await (const nome of service.listarImagensChatAnteriores(limite))
+      nomes.push(nome);
+
+    expect(listBlobsFlat).toHaveBeenCalledWith({ prefix: 'chats/' });
+    expect(nomes).toEqual(['chats/antiga.webp']);
   });
 
   it('envia sem sobrescrever e só devolve URL permanente se o container for público', async () => {

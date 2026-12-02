@@ -1,7 +1,14 @@
+import { consumirEventosChat } from './chatStream';
+
 const API_BASE =
   import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:3000';
 
 export const feedEventsUrl = `${API_BASE}/publicacoes/events`;
+function exigirEmailChat(email) {
+  const alvo = email || getAlunoSession()?.email;
+  if (!alvo) throw Object.assign(new Error('Entre na sua conta de aluno.'), {status:401});
+  return alvo;
+}
 
 const TOKEN_KEY = 'ajudaai.accessToken';
 const USER_KEY = 'ajudaai.usuario';
@@ -93,8 +100,8 @@ export function clearAlunoSession() {
 }
 
 /** Aluno exige seu próprio JWT; consultas não usam identidade livre por e-mail. */
-async function request(path, { method = 'GET', body, token, aluno, anonimo = false, signal } = {}) {
-  const headers = { Accept: 'application/json' };
+async function request(path, { method = 'GET', body, token, aluno, anonimo = false, signal, cabecalhos } = {}) {
+  const headers = { Accept: 'application/json', ...cabecalhos };
   const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
   if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json';
   if (aluno) {
@@ -119,8 +126,8 @@ async function request(path, { method = 'GET', body, token, aluno, anonimo = fal
     });
   } catch (causa) {
     const mensagem = causa?.name === 'AbortError'
-      ? 'O servidor demorou para responder. Verifique se o backend está em execução.'
-      : 'Não foi possível conectar ao servidor. Verifique se o backend está em execução.';
+      ? 'O Ajuda-aí demorou para responder. Tente novamente em instantes.'
+      : 'Não foi possível conectar ao Ajuda-aí. Verifique sua conexão com a internet e tente novamente.';
     const error = new Error(mensagem);
     error.status = 0;
     throw error;
@@ -183,14 +190,74 @@ function query(params) {
   return texto ? `?${texto}` : '';
 }
 
+export async function streamChatMessages(chatId, email, onEvent, signal, onStatus = () => {}) {
+  const token = getAlunoToken(email);
+  if (!token) throw Object.assign(new Error('Sua sessão expirou. Entre novamente.'), { status: 401 });
+  const conexao = new AbortController();
+  const abortar = () => conexao.abort();
+  if (signal?.aborted) conexao.abort();
+  else signal?.addEventListener('abort', abortar, { once: true });
+  let limite = globalThis.setTimeout(abortar, 12_000);
+  const renovarInatividade = () => {
+    clearTimeout(limite);
+    limite = globalThis.setTimeout(abortar, 45_000);
+  };
+  try {
+    const response = await fetch(`${API_BASE}/chats/${chatId}/events`, {
+      headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+      signal: conexao.signal,
+    });
+    renovarInatividade();
+    if (!response.ok) {
+      let message = `Erro ${response.status}`;
+      try {
+        const data = await response.json();
+        message = data.message || data.error || message;
+        if (Array.isArray(message)) message = message.join(', ');
+      } catch {
+        /* Mantém a resposta HTTP como erro quando o corpo não for JSON. */
+      }
+      throw Object.assign(new Error(message), { status: response.status });
+    }
+    if (!response.body) throw new Error('O servidor não iniciou o fluxo de mensagens.');
+    await consumirEventosChat(
+      response,
+      (evento) => {
+        renovarInatividade();
+        if (evento.tipo === 'chat.ready' || evento.tipo === 'chat.heartbeat')
+          onStatus(true);
+        onEvent(evento);
+      },
+      conexao.signal,
+    );
+  } finally {
+    clearTimeout(limite);
+    signal?.removeEventListener('abort', abortar);
+    onStatus(false);
+  }
+}
+
 export const api = {
-  feed(email) { return request('/publicacoes', { aluno: email }); },
+  regrasXp() { return request('/coordenacao/regras-xp'); },
+  regraXp(id) { return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`); },
+  criarRegraXp(body) { return request('/coordenacao/regras-xp', { method: 'POST', body }); },
+  editarRegraXp(id, body) {
+    return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+  },
+  definirStatusRegraXp(id, ativo) {
+    return request(`/coordenacao/regras-xp/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: { ativo } });
+  },
+  feed(email, programa) { return request(`/publicacoes${programa ? `?programa=${encodeURIComponent(programa)}` : ''}`, { aluno: email }); },
+  feedCiclos() { return request('/publicacoes/ciclos'); },
   permissoesFeed(email) { return request('/publicacoes/permissoes', { aluno: email }); },
   criarPublicacao(dados, email) { return request('/publicacoes', { method: 'POST', body: dados, aluno: email }); },
   atualizarPublicacao(id, dados, email) { return request(`/publicacoes/${id}`, { method: 'PATCH', body: dados, aluno: email }); },
   excluirPublicacao(id, email) { return request(`/publicacoes/${id}`, { method: 'DELETE', aluno: email }); },
   comentarPublicacao(id, texto, email) { return request(`/publicacoes/${id}/comentarios`, { method: 'POST', body: { texto }, aluno: email }); },
   excluirComentario(id, comentarioId, email) { return request(`/publicacoes/${id}/comentarios/${comentarioId}`, { method: 'DELETE', aluno: email }); },
+  curtidoresPublicacao(id, email) { return request(`/publicacoes/${id}/curtidas`, { aluno: email }); },
+  curtidoresComentario(id, comentarioId, email) { return request(`/publicacoes/${id}/comentarios/${comentarioId}/curtidas`, { aluno: email }); },
+  curtirComentario(id, comentarioId, delta, email) { return request(`/publicacoes/${id}/comentarios/${comentarioId}/curtidas`, { method: 'POST', body: { delta }, aluno: email }); },
   curtirPublicacao(id, delta, email) { return request(`/publicacoes/${id}/curtidas`, { method: 'POST', body: { delta }, aluno: email }); },
   uploadFeed(arquivo, email) { const body = new FormData(); body.append('arquivo', arquivo); return requestMapa('/publicacoes/midias', { method: 'POST', body, aluno: email }); },
   loginMicrosoft(idToken) { return request('/auth/login', { method: 'POST', body: {idToken}, anonimo: true }); },
@@ -203,11 +270,20 @@ export const api = {
   },
   fotoAluno() { return request('/me/foto', {aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
   salvarFoto(file) { const body = new FormData(); body.append('foto', file); return request('/me/foto', {method: 'PUT', body, aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
+  removerFoto() { return request('/me/foto', {method: 'DELETE', aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
   programasAluno() { return request('/participacoes/programas', {aluno: getAlunoSession()?.email || '__sem_sessao__'}); },
 
   /* ===== Autenticação (coordenação) ===== */
-  loginDemo(email) {
-    return request('/auth/login-demo', { method: 'POST', body: { email } });
+  /**
+   * Em homologação a API exige a chave de demonstração (X-Demo-Chave). Ela é
+   * digitada por quem apresenta e nunca vai no bundle publicado.
+   */
+  loginDemo(email, chave) {
+    return request('/auth/login-demo', {
+      method: 'POST',
+      body: { email },
+      cabecalhos: chave ? { 'X-Demo-Chave': chave } : undefined,
+    });
   },
   me(token) {
     return request('/me', { token });
@@ -314,11 +390,14 @@ export const api = {
   salvarMatchingConfiguracao(dados) {
     return request('/coordenacao/matching/config', { method: 'PUT', body: dados });
   },
+  encerrarInscricoes(codigo) {
+    return request(`/coordenacao/programas/encerrar-inscricoes${query({ codigo })}`, { method: 'POST' });
+  },
   liberarMatching(codigo) {
     return request(`/coordenacao/programas/liberar-matching${query({ codigo })}`, { method: 'POST' });
   },
-  executarMatching(programa) {
-    return request('/coordenacao/matching/executar', { method: 'POST', body: { programa } });
+  executarMatching(programa, operacaoId) {
+    return request('/coordenacao/matching/executar', { method: 'POST', body: { programa, operacaoId } });
   },
   execucoesMatching(programa) {
     return request(`/coordenacao/matching/execucoes${query({ programa })}`);
@@ -334,6 +413,46 @@ export const api = {
   },
   recusarSugestaoMatching(id, motivo) {
     return request(`/coordenacao/matching/sugestao/${id}/recusar`, { method: 'POST', body: { motivo } });
+  },
+  paresRecusadosMatching(programa) {
+    return request(`/coordenacao/matching/pares/recusados${query({programa})}`);
+  },
+  chats(email, programa, signal) {
+    return request(`/chats${query({ programa })}`, { aluno: exigirEmailChat(email), signal });
+  },
+  mensagensChat(id, email, { antesDe, depoisDe, signal } = {}) {
+    return request(`/chats/${id}/mensagens${query({ antesDe, depoisDe })}`, { aluno: exigirEmailChat(email), signal });
+  },
+  recibosChat(id, email, depoisDaRevisao, ateMensagemId) {
+    return request(`/chats/${id}/recibos${query({ depoisDaRevisao, ateMensagemId })}`, { aluno: exigirEmailChat(email) });
+  },
+  enviarMensagemChat(id, texto, email, clientId) {
+    return request(`/chats/${id}/mensagens`, { method: 'POST', body: { texto, clientId }, aluno: exigirEmailChat(email) });
+  },
+  enviarImagemChat(id, arquivo, email, clientId = crypto.randomUUID()) {
+    const body = new FormData();
+    body.append('arquivo', arquivo);
+    body.append('clientId', clientId);
+    return requestMapa(`/chats/${id}/imagens`, { method: 'POST', body, aluno: exigirEmailChat(email) });
+  },
+  /** Pessoas atuais da conversa, com nome, papel e foto (quando houver). */
+  participantesChat(id, email) {
+    return request(`/chats/${id}/participantes`, { aluno: exigirEmailChat(email) });
+  },
+  renovarImagemChat(id, mensagemId, email) {
+    return request(`/chats/${id}/mensagens/${mensagemId}/imagem`, { aluno: exigirEmailChat(email) });
+  },
+  gruposMatching(programa) {
+    return request(`/coordenacao/matching/grupos${query({ programa })}`);
+  },
+  destinosMatching(apadrinhadoId, vinculoOrigemId) {
+    return request(`/coordenacao/matching/destinos${query({ apadrinhadoId, vinculoOrigemId })}`);
+  },
+  transferirVinculoMatching(id, dados) {
+    return request(`/coordenacao/matching/vinculos/${id}/transferir`, { method: 'POST', body: dados });
+  },
+  reconsiderarParMatching(id, justificativa) {
+    return request(`/coordenacao/matching/pares/${id}/reconsiderar`, {method: 'POST', body: {justificativa}});
   },
   criteriosMatching(busca) {
     return request(`/coordenacao/matching/criterios${query({ busca })}`);
@@ -409,6 +528,36 @@ export const api = {
   pucstops() {
     return requestMapa('/coordenacao/pucstops');
   },
+  /** Economia dos totens: ativos, XP potencial e teto por aluno e semestre. */
+  orcamentoPucStops() {
+    return requestMapa('/coordenacao/pucstops/orcamento');
+  },
+  /** Progresso do aluno logado: nível, XP acumulado, moedas e tetos (BL-50). */
+  progressoAluno(email) {
+    return request('/me/xp', { aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /**
+   * A animação do nível foi exibida: não volta a aparecer (só avança, nunca concede XP).
+   * `email` prende a chamada à conta que viu a animação: com outra conta logada
+   * a requisição é recusada (401) em vez de confirmar na sessão errada.
+   */
+  confirmarCelebracaoNivel(nivel, email) {
+    return request('/me/xp/celebracoes', { method: 'POST', body: { nivel }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Pede ao servidor a vez de exibir a animação (só um aparelho recebe `autorizado`). */
+  reivindicarCelebracaoNivel(nivel, dispositivo, email) {
+    return request('/me/xp/celebracoes/reivindicar', { method: 'POST', body: { nivel, dispositivo }, aluno: email || getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Painel de QA da gamificação: 200 só para contas autorizadas no servidor. */
+  qaGamificacaoAcesso() {
+    return request('/qa/gamificacao/acesso', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** Perfil simulado de um nível (cálculo do servidor, nada é gravado). */
+  qaGamificacaoSimulacao(nivel, progresso) {
+    const consulta = new URLSearchParams({ nivel: String(nivel) });
+    if (progresso !== undefined) consulta.set('progresso', String(progresso));
+    return request(`/qa/gamificacao/simulacao?${consulta}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
   /** Área do campus onde o servidor aceita PucStops (limite, bbox e centro). */
   campusPucStops() {
     return requestMapa('/coordenacao/pucstops/campus');
@@ -429,6 +578,109 @@ export const api = {
   },
   ativarPucStop(id) {
     return requestMapa(`/coordenacao/pucstops/${encodeURIComponent(id)}/ativar`, { method: 'POST' });
+  },
+
+  missoesCoordenacao(status, ciclo) {
+    return request(`/coordenacao/missoes${query({ status, ciclo })}`);
+  },
+  versoesMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/versoes`);
+  },
+  criarMissao(dados) {
+    return request('/coordenacao/missoes', { method: 'POST', body: dados });
+  },
+  atualizarMissao(id, dados) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}`, { method: 'PATCH', body: dados });
+  },
+  ativarMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/ativar`, { method: 'POST' });
+  },
+  desativarMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/desativar`, { method: 'POST' });
+  },
+  /** Libera o código da missão (CODIGO ou EVENTO) por alguns minutos. */
+  liberarCodigoMissao(id, minutos) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/codigo`, { method: 'POST', body: { minutos } });
+  },
+  encerrarCodigoMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}/codigo`, { method: 'DELETE' });
+  },
+  /** Só rascunho; a API responde 409 para missão já publicada. */
+  excluirMissao(id) {
+    return request(`/coordenacao/missoes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /* ===== Conquistas (F32) ===== */
+  /** Coordenação: `estado` opcional (rascunho, publicada, arquivada). */
+  conquistasCoordenacao(estado) {
+    return request(`/coordenacao/conquistas${query({ estado })}`);
+  },
+  /** Condições suportadas: critério, rótulo, escopo e faixa da meta. */
+  criteriosConquista() {
+    return request('/coordenacao/conquistas/criterios');
+  },
+  criarConquista(dados) {
+    return request('/coordenacao/conquistas', { method: 'POST', body: dados });
+  },
+  /** `dados.atualizadoEm` é o que a tela mostrava (409 se outra pessoa editou). */
+  atualizarConquista(id, dados) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'PATCH', body: dados });
+  },
+  publicarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/publicar`, { method: 'POST' });
+  },
+  arquivarConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}/arquivar`, { method: 'POST' });
+  },
+  /** Só sem uso; com desbloqueios a API responde 409 `conquista-em-uso`. */
+  excluirConquista(id) {
+    return request(`/coordenacao/conquistas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  /** Aluno: coleção (obtidas, disponíveis com progresso e as desbloqueadas agora). */
+  conquistasAluno(email = getAlunoSession()?.email) {
+    return request('/me/conquistas', { aluno: email || '__sem_sessao__' });
+  },
+  /**
+   * Confirma que o aviso "Nova!" destes desbloqueios ({ id, contexto }) foi
+   * exibido. `email`: a conta que carregou a coleção (obrigatório). Se a
+   * sessão ativa for de outra conta, o pedido é recusado antes de sair.
+   */
+  confirmarConquistasVistas(vistas, email) {
+    return request('/me/conquistas/vistas', { method: 'POST', body: { vistas }, aluno: email || '__sem_sessao__' });
+  },
+  /** `antes`: id da última notificação carregada, para buscar as mais antigas. */
+  notificacoes(limite, antes) {
+    return request(`/me/notificacoes${query({ limite, antes })}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  marcarNotificacaoLida(id) {
+    return request(`/me/notificacoes/${encodeURIComponent(id)}/lida`, { method: 'PATCH', aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  /** `ateId`: notificação mais recente que a tela mostrava (as criadas depois continuam não lidas). */
+  marcarNotificacoesLidas(ateId) {
+    return request('/me/notificacoes/lidas', { method: 'PATCH', body: ateId ? { ateId } : {}, aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+
+  /* ===== Lojinha do aluno (F28) ===== */
+  lojinhaAluno() {
+    return request('/me/lojinha', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  saldoLojinhaAluno() {
+    return request('/me/xp', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  detalheLojinhaAluno(id) {
+    return request(`/me/lojinha/${encodeURIComponent(id)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  historicoLojinhaAluno() {
+    return request('/me/lojinha/resgates', { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  comprovanteLojinhaAluno(id) {
+    return request(`/me/lojinha/resgates/${encodeURIComponent(id)}`, { aluno: getAlunoSession()?.email || '__sem_sessao__' });
+  },
+  resgatarLojinhaAluno(id, dados) {
+    return request(`/me/lojinha/${encodeURIComponent(id)}/resgatar`, {
+      method: 'POST',
+      body: dados,
+      aluno: getAlunoSession()?.email || '__sem_sessao__',
+    });
   },
 
   /* ===== Lojinha: recompensas (coordenação; F27) ===== */
@@ -464,6 +716,42 @@ export const api = {
   /** Só sem transações; com resgates o servidor responde 409 (arquive). */
   excluirRecompensa(id) {
     return request(`/coordenacao/recompensas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  /* ===== Lojinha: resgates (coordenação; F29) ===== */
+  /**
+   * Uma página da fila: `{ itens, proximoCursor, contagem }`. Todos os
+   * filtros rodam no servidor antes da paginação. `situacao`:
+   * aguardando_entrega | entregue | cancelado; `programa`: ciclo da troca;
+   * `semPrograma: 'true'`: só sem programa identificado; `busca`: nome,
+   * e-mail, código ou recompensa; `cursor`: `proximoCursor` da página anterior.
+   */
+  resgatesCoordenacao({ situacao, programa, semPrograma, recompensaId, busca, limite, cursor } = {}) {
+    return request(`/coordenacao/resgates${query({ situacao, programa, semPrograma, recompensaId, busca, limite, cursor })}`);
+  },
+  resgateCoordenacao(id) {
+    return request(`/coordenacao/resgates/${encodeURIComponent(id)}`);
+  },
+  /** Registra a entrega (responsável e data vêm do token). 409 se já concluído. */
+  entregarResgate(id) {
+    return request(`/coordenacao/resgates/${encodeURIComponent(id)}/entregar`, { method: 'POST' });
+  },
+  /** Cancela antes da entrega, devolvendo as moedas e a unidade. */
+  cancelarResgate(id, motivo) {
+    return request(`/coordenacao/resgates/${encodeURIComponent(id)}/cancelar`, { method: 'POST', body: { motivo } });
+  },
+
+  /* ===== XP e moedas dos participantes (coordenação; F26) ===== */
+  xpParticipantes(busca) {
+    return request(`/coordenacao/xp${query({ busca })}`);
+  },
+  /** Resumo como em `/me/xp`, extrato (`limite`, `antes`) e ajustes. */
+  xpParticipante(usuarioId, { limite, antes } = {}) {
+    return request(`/coordenacao/xp/${encodeURIComponent(usuarioId)}${query({ limite, antes })}`);
+  },
+  /** `{ quantidade, motivo, chaveIdempotencia }`; até ±200, mexe em XP e moedas. */
+  ajustarXp(usuarioId, dados) {
+    return request(`/coordenacao/xp/${encodeURIComponent(usuarioId)}/ajustes`, { method: 'POST', body: dados });
   },
 
   /* ===== Mapa do campus (seletores de local da coordenação) ===== */

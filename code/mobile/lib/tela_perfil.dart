@@ -1,24 +1,29 @@
-import 'package:file_picker/file_picker.dart';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import 'configuracoes/tela_config_suporte.dart';
 import 'configuracoes/tela_configuracoes.dart';
 import 'dados_cadastro.dart';
+import 'services/galeria.dart';
 import 'sessao_usuario.dart';
 import 'status_participacao.dart';
 import 'tela_cadastro_padrinho.dart';
 import 'tela_cadastro_perfil.dart';
+import 'tela_conquistas.dart';
 import 'tela_feed.dart';
 import 'tela_historico.dart';
 import 'tela_login.dart';
 import 'tela_padrinho_definido.dart';
-import 'tela_resgatar.dart' show formatarXp;
+import 'tela_qa_gamificacao.dart';
 import 'tela_status_candidatura.dart';
 import 'theme/colors.dart';
 import 'widgets/app_bottom_navigation.dart';
-import 'widgets/aviso_mapa.dart';
 import 'widgets/navegacao_app.dart';
+import 'widgets/progresso_gamificacao.dart';
+import 'widgets/seletor_programa.dart';
 import 'widgets/perfil_componentes.dart';
+import 'widgets/avatar_cropper.dart';
 
 const _borda = corBordaPerfil;
 const _bordaLilas = corBordaLilasPerfil;
@@ -90,9 +95,12 @@ class _ProfilePageState extends State<ProfilePage> {
   late _DadosPerfil _dados;
   bool _editando = false;
   bool _salvando = false;
+  Uint8List? _fotoPendente;
+  bool _removerFotoPendente = false;
   String? _erro;
   String? _erroFoto;
   bool _detalhesCandidaturaAbertos = false;
+  String? _contaExibida;
 
   late final TextEditingController _nomeController;
   late final TextEditingController _cursoController;
@@ -107,7 +115,9 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void initState() {
     super.initState();
+    diagNav('perfil: initState');
     _dados = _dadosDaSessao();
+    _contaExibida = _sessao.identidade?.email;
     _nomeController = TextEditingController(text: _dados.nome);
     _cursoController = TextEditingController(text: _dados.curso);
     _periodoController = TextEditingController(text: _dados.periodo);
@@ -117,20 +127,30 @@ class _ProfilePageState extends State<ProfilePage> {
     );
     _turnoController = TextEditingController();
     _interessesController = TextEditingController();
-    _sincronizar();
+    _sessao.mudancas.addListener(_participacaoMudou);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sincronizar();
+    });
   }
 
   Future<void> _sincronizar() async {
-    try {
-      await _sessao.carregarContexto();
-      if (mounted) {
-        setState(() {
-          _dados = _dadosDaSessao();
-          _erro = null;
-        });
+    // Voltar a esta aba não refaz as consultas: a sessão já tem os dados
+    // (carregados no login) e eles só são relidos quando ficam velhos.
+    if (!_sessao.contextoFresco) {
+      try {
+        await _sessao.carregarContexto();
+        if (mounted) {
+          setState(() {
+            _dados = _dadosDaSessao();
+            _erro = null;
+          });
+        }
+      } catch (erro) {
+        // Com dados já confirmados, uma falha de rede não vira tela de erro.
+        if (mounted && _sessao.situacao == null) {
+          setState(() => _erro = '$erro');
+        }
       }
-    } catch (erro) {
-      if (mounted) setState(() => _erro = '$erro');
     }
     try {
       final email = _sessao.identidade?.email;
@@ -148,27 +168,53 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  void _participacaoMudou() {
+    if (!mounted) return;
+    final conta = _sessao.identidade?.email;
+    Future.microtask(() {
+      if (!mounted) return;
+      setState(() {
+        if (conta != _contaExibida) {
+          _contaExibida = conta;
+          _editando = false;
+          _salvando = false;
+          for (final controller in [
+            _nomeController,
+            _cursoController,
+            _periodoController,
+            _emailController,
+            _sobreController,
+            _turnoController,
+            _interessesController,
+          ]) {
+            controller.clear();
+          }
+        }
+        if (!_editando) _dados = _dadosDaSessao();
+      });
+    });
+  }
+
   Future<void> _escolherFoto() async {
     if (_salvando) return;
     try {
-      final resultado = await FilePicker.pickFiles(
-        type: FileType.image,
-        withData: true,
+      // O recorte reduz a foto; o limite só evita carregar arquivos enormes.
+      final imagem = await escolherImagemDaGaleria(
+        limiteBytes: 20 * 1024 * 1024,
       );
-      final bytes = resultado?.files.single.bytes;
+      final bytes = imagem?.bytes;
       if (bytes == null || !mounted) return;
-      setState(() => _salvando = true);
-      final url = await _sessao.participacoesApi.enviarFoto(bytes);
-      if (mounted) {
-        setState(() {
-          _sessao.fotoUrl = url;
-          _erroFoto = null;
-        });
-      }
+      final recorte = await AvatarCropper.mostrar(context, bytes);
+      if (recorte == null || !mounted) return;
+      setState(() {
+        _fotoPendente = recorte;
+        _removerFotoPendente = false;
+        _erroFoto = null;
+      });
     } catch (erro) {
-      if (mounted) setState(() => _erroFoto = 'Foto não salva: $erro');
-    } finally {
-      if (mounted) setState(() => _salvando = false);
+      if (mounted) {
+        setState(() => _erroFoto = 'Não foi possível ajustar a foto: $erro');
+      }
     }
   }
 
@@ -195,6 +241,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
+    _sessao.mudancas.removeListener(_participacaoMudou);
     _nomeController.dispose();
     _cursoController.dispose();
     _periodoController.dispose();
@@ -216,7 +263,12 @@ class _ProfilePageState extends State<ProfilePage> {
     setState(() => _editando = true);
   }
 
-  void _cancelarEdicao() => setState(() => _editando = false);
+  void _cancelarEdicao() => setState(() {
+    _editando = false;
+    _fotoPendente = null;
+    _removerFotoPendente = false;
+    _erroFoto = null;
+  });
 
   Future<void> _confirmarEdicao() async {
     if (_salvando || _sessao.dados == null) return;
@@ -243,15 +295,44 @@ class _ProfilePageState extends State<ProfilePage> {
           limparSobre: _sobreController.text.trim().isEmpty,
         ),
       );
+    } catch (erro) {
+      // Falha nos dados do perfil: o erro é do formulário, não da foto.
+      if (mounted) {
+        setState(() {
+          _erro = '$erro';
+          _salvando = false;
+        });
+      }
+      return;
+    }
+    try {
+      if (_removerFotoPendente) {
+        await _sessao.participacoesApi.removerFoto();
+        _sessao.fotoUrl = null;
+      } else if (_fotoPendente != null) {
+        _sessao.fotoUrl = await _sessao.participacoesApi.enviarFoto(
+          _fotoPendente!,
+        );
+      }
       if (mounted) {
         setState(() {
           _dados = _dadosDaSessao();
           _editando = false;
           _erro = null;
+          _erroFoto = null;
+          _fotoPendente = null;
+          _removerFotoPendente = false;
         });
       }
     } catch (erro) {
-      if (mounted) setState(() => _erro = '$erro');
+      if (mounted) {
+        setState(() {
+          // Os dados já foram salvos; só a foto ficou pendente.
+          _dados = _dadosDaSessao();
+          _erro = null;
+          _erroFoto = 'Dados salvos. Não foi possível salvar a foto: $erro';
+        });
+      }
     } finally {
       if (mounted) setState(() => _salvando = false);
     }
@@ -325,68 +406,53 @@ class _ProfilePageState extends State<ProfilePage> {
               if (_erro != null)
                 Text(_erro!, style: const TextStyle(color: Colors.red)),
               if (_erro != null)
-                TextButton(
-                  onPressed: _sincronizar,
-                  child: const Text('Tentar novamente'),
-                ),
-              if (_sessao.programas.isNotEmpty)
-                DropdownButton<String>(
-                  value:
-                      _sessao.programas.any(
-                        (p) => p['codigo'] == _sessao.programaAtual,
-                      )
-                      ? _sessao.programaAtual
-                      : null,
-                  hint: const Text('Selecione o ciclo'),
-                  items: _sessao.programas
-                      .map(
-                        (p) => DropdownMenuItem(
-                          value: p['codigo'] as String,
-                          child: Text('${p['titulo']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (codigo) async {
-                    if (codigo == null) return;
-                    try {
-                      await _sessao.selecionarPrograma(codigo);
-                      if (mounted) setState(() => _erro = null);
-                    } catch (erro) {
-                      if (mounted) setState(() => _erro = '$erro');
-                    }
-                  },
-                ),
-              if (_sessao.fotoUrl != null)
-                Image.network(
-                  _sessao.fotoUrl!,
-                  width: 72,
-                  height: 72,
-                  errorBuilder: (_, erro, stack) =>
-                      const Text('Foto indisponível'),
-                ),
-              if (_erroFoto != null) Text(_erroFoto!),
-              TextButton(
-                onPressed: _salvando ? null : _escolherFoto,
-                child: const Text('Selecionar ou substituir foto'),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text(
-                  'PNG, JPG ou WEBP · até 2 MB',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    color: AppColors.muted,
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 12),
+                  child: OutlinedButton.icon(
+                    onPressed: _sincronizar,
+                    style: estiloBotaoPerfil(),
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Tentar novamente'),
                   ),
                 ),
-              ),
+              if (_sessao.programas.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: SeletorPrograma(
+                    programas: _sessao.programas,
+                    atual: _sessao.programaAtual,
+                    onSelecionar: (codigo) async {
+                      try {
+                        await _sessao.selecionarPrograma(codigo);
+                        if (mounted) setState(() => _erro = null);
+                      } catch (erro) {
+                        if (mounted) setState(() => _erro = '$erro');
+                      }
+                    },
+                  ),
+                ),
+              if (_erroFoto != null)
+                Text(_erroFoto!, style: const TextStyle(color: Colors.red)),
               _Identidade(
                 dados: _dados,
                 editando: _editando,
                 nomeController: _nomeController,
                 onEditar: _editando ? null : _iniciarEdicao,
                 interesses: _sessao.dados?.interesses ?? const [],
+                fotoUrl: _removerFotoPendente ? null : _sessao.fotoUrl,
+                fotoPendente: _fotoPendente,
+                onSelecionarFoto: _editando && !_salvando
+                    ? _escolherFoto
+                    : null,
+                fotoRemovida: _removerFotoPendente,
+                onRemoverFoto: _editando && !_salvando
+                    ? () => setState(() {
+                        _fotoPendente = null;
+                        _removerFotoPendente = !_removerFotoPendente;
+                      })
+                    : null,
               ),
+              if (!_editando) const _XpGlobal(),
               if (_editando) ...[
                 const SizedBox(height: 20),
                 const _Titulo('Informações acadêmicas'),
@@ -515,13 +581,24 @@ class _ProfilePageState extends State<ProfilePage> {
                 const SizedBox(height: 24),
                 const _Titulo('Acessos rápidos'),
                 const SizedBox(height: 10),
-                AcessosRapidos(itens: _acessosRapidos(status)),
+                // O atalho do painel de QA depende da resposta da API.
+                ValueListenableBuilder<bool>(
+                  valueListenable: _sessao.qaGamificacao,
+                  builder: (context, _, _) =>
+                      AcessosRapidos(itens: _acessosRapidos(status)),
+                ),
                 if (status == StatusParticipacao.apadrinhadoAguardandoMatch ||
                     status == StatusParticipacao.apadrinhadoPendente ||
                     status == StatusParticipacao.padrinhoEmAnalise ||
                     status == StatusParticipacao.explorar) ...[
                   const SizedBox(height: 14),
-                  CardEnquantoIsso(onTap: () => mostrarAvisoMapa(context)),
+                  CardEnquantoIsso(
+                    onTap: () => navegarDestino(
+                      context,
+                      AppDestination.mapa,
+                      atual: AppDestination.perfil,
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 28),
                 SizedBox(
@@ -568,15 +645,27 @@ class _ProfilePageState extends State<ProfilePage> {
         'Status da candidatura',
         () => _abrir(const StatusCandidaturaPage()),
       ),
+    // O feed é dos participantes do ciclo (DP-01); o servidor também recusa.
+    if (status.participante)
+      ItemAcessoRapido(
+        Icons.chat_bubble_outline,
+        'Feed do campus',
+        () => _abrir(const FeedPage()),
+      ),
+    // Coleção de conquistas (F32): obtidas e o que falta, com o critério.
     ItemAcessoRapido(
-      Icons.chat_bubble_outline,
-      'Feed do campus',
-      () => _abrir(const FeedPage()),
+      Icons.emoji_events_outlined,
+      'Minhas conquistas',
+      () => _abrir(const TelaConquistas()),
     ),
     ItemAcessoRapido(
       Icons.map_outlined,
       'Explorar mapa',
-      () => mostrarAvisoMapa(context),
+      () => navegarDestino(
+        context,
+        AppDestination.mapa,
+        atual: AppDestination.perfil,
+      ),
     ),
     ItemAcessoRapido(
       Icons.bar_chart_rounded,
@@ -593,6 +682,13 @@ class _ProfilePageState extends State<ProfilePage> {
       'Ajuda e suporte',
       () => _abrir(const SuporteConfigPage()),
     ),
+    // Só para contas liberadas pela API (GAMIFICACAO_QA_EMAILS).
+    if (_sessao.qaGamificacao.value)
+      ItemAcessoRapido(
+        Icons.science_outlined,
+        'Testes de gamificação',
+        () => _abrir(const TelaQaGamificacao()),
+      ),
   ];
 
   void _candidatarPadrinho(BuildContext context) {
@@ -652,6 +748,11 @@ class _Identidade extends StatelessWidget {
     required this.nomeController,
     required this.onEditar,
     this.interesses = const [],
+    this.fotoUrl,
+    this.fotoPendente,
+    this.onSelecionarFoto,
+    this.fotoRemovida = false,
+    this.onRemoverFoto,
   });
 
   final _DadosPerfil dados;
@@ -659,32 +760,53 @@ class _Identidade extends StatelessWidget {
   final TextEditingController nomeController;
   final VoidCallback? onEditar;
   final List<String> interesses;
+  final String? fotoUrl;
+  final Uint8List? fotoPendente;
+  final VoidCallback? onSelecionarFoto;
+  final bool fotoRemovida;
+  final VoidCallback? onRemoverFoto;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final linha = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 72,
-          height: 72,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: const Color(0xFFEDE6FA),
-            border: Border.all(
-              color: AppColors.primary.withValues(alpha: 0.35),
-              width: 1.5,
+        Column(
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFFEDE6FA),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.35),
+                  width: 1.5,
+                ),
+              ),
+              child: fotoPendente != null
+                  ? Image.memory(
+                      fotoPendente!,
+                      width: 72,
+                      height: 72,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          _iniciaisAvatar(dados.iniciais),
+                    )
+                  : fotoUrl != null
+                  ? Image.network(
+                      fotoUrl!,
+                      width: 72,
+                      height: 72,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          _iniciaisAvatar(dados.iniciais),
+                    )
+                  : _iniciaisAvatar(dados.iniciais),
             ),
-          ),
-          child: Text(
-            dados.iniciais,
-            style: const TextStyle(
-              color: AppColors.primary,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+          ],
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -726,23 +848,13 @@ class _Identidade extends StatelessWidget {
                         fontSize: 13,
                       ),
                     ),
-                    const _XpGlobal(),
                     if (onEditar != null) ...[
-                      const SizedBox(height: 8),
-                      TextButton(
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
                         onPressed: onEditar,
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.primary,
-                          padding: EdgeInsets.zero,
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: const TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        child: const Text('Editar perfil'),
+                        style: estiloBotaoPerfil(),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('Editar perfil'),
                       ),
                     ],
                     if (interesses.isNotEmpty) ...[
@@ -754,8 +866,91 @@ class _Identidade extends StatelessWidget {
         ),
       ],
     );
+    if (!editando || onSelecionarFoto == null) return linha;
+    final temFoto = fotoUrl != null || fotoPendente != null;
+    // Ações da foto ficam abaixo da linha, para não estreitar o campo de nome.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        linha,
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onSelecionarFoto,
+              style: estiloBotaoPerfil(),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: Text(temFoto ? 'Trocar foto' : 'Adicionar foto'),
+            ),
+            if (temFoto || fotoRemovida)
+              TextButton.icon(
+                onPressed: onRemoverFoto,
+                style: estiloBotaoPerfil(
+                  cor: fotoRemovida
+                      ? AppColors.primary
+                      : const Color(0xFFB42318),
+                  contorno: false,
+                ),
+                icon: Icon(
+                  fotoRemovida ? Icons.undo : Icons.delete_outline,
+                  size: 18,
+                ),
+                label: Text(fotoRemovida ? 'Desfazer remoção' : 'Remover foto'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'PNG, JPG ou WEBP · escolha uma foto da galeria',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 11,
+            color: AppColors.muted,
+          ),
+        ),
+      ],
+    );
   }
 }
+
+/// Botão compacto em pílula, no tom roxo do app, para ações secundárias do
+/// perfil (editar, trocar foto, tentar novamente).
+ButtonStyle estiloBotaoPerfil({
+  Color cor = AppColors.primary,
+  bool contorno = true,
+}) {
+  return OutlinedButton.styleFrom(
+    foregroundColor: cor,
+    backgroundColor: contorno ? AppColors.lavender : Colors.transparent,
+    side: contorno
+        ? BorderSide(color: cor.withValues(alpha: 0.28))
+        : BorderSide.none,
+    shape: const StadiumBorder(),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    minimumSize: const Size(0, 36),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.compact,
+    textStyle: const TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+    ),
+  );
+}
+
+Widget _iniciaisAvatar(String iniciais) => Center(
+  child: Text(
+    iniciais,
+    style: const TextStyle(
+      color: AppColors.primary,
+      fontSize: 22,
+      fontWeight: FontWeight.w800,
+    ),
+  ),
+);
 
 class _DetalhesCandidatura extends StatelessWidget {
   const _DetalhesCandidatura({required this.dados});
@@ -775,6 +970,8 @@ class _DetalhesCandidatura extends StatelessWidget {
       if (cadastro.disponibilidade?.isNotEmpty == true)
         ('Disponibilidade', cadastro.disponibilidade!),
       if (cadastro.genero?.isNotEmpty == true) ('Gênero', cadastro.genero!),
+      if (cadastro.preferenciaGenero != null)
+        ('Preferência de gênero', cadastro.preferenciaGenero!.descricao),
       if (cadastro.bolsistaProuni != null)
         ('Bolsista ProUni', cadastro.bolsistaProuni! ? 'Sim' : 'Não'),
       if (cadastro.deOutraCidade != null)
@@ -950,8 +1147,8 @@ class _CampoTexto extends StatelessWidget {
   }
 }
 
-/// XP global do aluno (`GET /me/xp`), igual para qualquer ciclo. Some sem
-/// sessão ou sem resposta (ex.: coordenação, que não acumula XP).
+/// Progresso do aluno (`GET /me/xp`): nível, barra e moedas, iguais em
+/// qualquer ciclo. Some sem sessão ou sem resposta (ex.: coordenação).
 class _XpGlobal extends StatefulWidget {
   const _XpGlobal();
 
@@ -964,39 +1161,10 @@ class _XpGlobalState extends State<_XpGlobal> {
   void initState() {
     super.initState();
     SessaoUsuario.atual.atualizarXp();
+    // Atalho do painel de QA: a API decide (uma consulta por conta).
+    SessaoUsuario.atual.verificarQaGamificacao();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<int?>(
-      valueListenable: SessaoUsuario.atual.xp,
-      builder: (context, saldo, _) {
-        if (saldo == null) return const SizedBox.shrink();
-        return Padding(
-          key: const Key('perfil-xp'),
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.star_rounded,
-                size: 18,
-                color: Color(0xFFF59E0B),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '${formatarXp(saldo)} XP',
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  color: AppColors.ink,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => const ResumoProgressoCompacto();
 }

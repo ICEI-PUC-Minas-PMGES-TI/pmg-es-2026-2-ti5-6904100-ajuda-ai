@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/api_config.dart';
 import '../services/coordenacao_api.dart';
 import '../theme/colors.dart';
+import '../widgets/avatar_usuario.dart';
 
 const corFundoCoord = Color(0xFFF6F5FB);
 const corTextoSecundarioCoord = Color(0xFF5C5678);
@@ -11,7 +12,8 @@ const corErroCoord = Color(0xFFB91C1C);
 String mensagemDeErro(Object erro) => switch (erro) {
   ApiException(:final mensagem) => mensagem,
   ApiIndisponivelException() =>
-    'Não foi possível conectar à API. Verifique se o backend está rodando.',
+    'Não foi possível conectar ao Ajuda-aí. '
+        'Verifique sua conexão com a internet e tente novamente.',
   _ => erro.toString().replaceFirst('Exception: ', ''),
 };
 
@@ -246,7 +248,7 @@ class SeloStatusCoord extends StatelessWidget {
         AppAccents.success,
         AppAccents.successBg,
       ),
-      'em_analise' => (AppAccents.iconeLaranja, AppAccents.tileLaranja),
+      'em_analise' => (AppAccents.textoAlerta, AppAccents.tileLaranja),
       _ => (AppColors.primary, AppColors.lavender),
     };
     final rotulo = papel == 'apadrinhado' && item['grupo'] == null
@@ -262,7 +264,7 @@ class SeloStatusCoord extends StatelessWidget {
         rotulo,
         style: TextStyle(
           fontFamily: 'Inter',
-          fontSize: 11,
+          fontSize: 12,
           fontWeight: FontWeight.w700,
           color: cor,
         ),
@@ -279,14 +281,10 @@ class AvatarCoord extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CircleAvatar(
-      radius: raio,
-      backgroundColor: const Color(0xFFEBE4FF),
-      foregroundColor: AppColors.primary,
-      child: Text(
-        '${item['iniciais'] ?? '?'}',
-        style: TextStyle(fontWeight: FontWeight.w700, fontSize: raio * 0.6),
-      ),
+    return AvatarUsuario(
+      iniciais: '${item['iniciais'] ?? '?'}',
+      fotoUrl: item['fotoUrl'] as String?,
+      tamanho: raio * 2,
     );
   }
 }

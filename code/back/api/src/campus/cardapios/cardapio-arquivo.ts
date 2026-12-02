@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { detectarTipoImagem } from '../../common/arquivo-imagem.js';
 import { CARDAPIO_TAMANHO_MAX, type TipoCardapio } from '../campus.js';
 
 const EXTENSAO: Record<TipoCardapio, string> = {
@@ -13,17 +14,8 @@ const EXTENSAO: Record<TipoCardapio, string> = {
  * Content-Type nem pelo nome enviados: PNG, JPEG, WebP ou PDF.
  */
 export function detectarTipoCardapio(dados: Buffer): TipoCardapio | null {
-  if (
-    dados.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-  )
-    return 'image/png';
-  if (dados[0] === 0xff && dados[1] === 0xd8 && dados[2] === 0xff)
-    return 'image/jpeg';
-  if (
-    dados.toString('ascii', 0, 4) === 'RIFF' &&
-    dados.toString('ascii', 8, 12) === 'WEBP'
-  )
-    return 'image/webp';
+  const imagem = detectarTipoImagem(dados);
+  if (imagem) return imagem;
   if (dados.toString('ascii', 0, 5) === '%PDF-') return 'application/pdf';
   return null;
 }

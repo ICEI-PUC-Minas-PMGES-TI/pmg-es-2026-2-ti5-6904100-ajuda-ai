@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 
+import 'widgets/abrir_conversas.dart';
+import 'widgets/vinculos_participante.dart';
+import 'widgets/revalidar_participacao.dart';
+
 import 'models/situacao_participacao.dart';
 import 'sessao_usuario.dart';
 import 'theme/colors.dart';
 import 'widgets/cabecalho_logos.dart';
 import 'widgets/campos_cadastro.dart';
+import 'widgets/avatar_usuario.dart';
 
 class Padrinho {
   const Padrinho({
@@ -16,6 +21,7 @@ class Padrinho {
     this.email = '',
     this.periodo,
     this.grupo,
+    this.fotoUrl,
   });
 
   factory Padrinho.daPessoa(PessoaVinculo pessoa) => Padrinho(
@@ -24,6 +30,7 @@ class Padrinho {
     email: pessoa.email,
     periodo: pessoa.periodo,
     grupo: pessoa.grupo,
+    fotoUrl: pessoa.fotoUrl,
     interesses: pessoa.interesses,
     sobre: pessoa.interesses.isEmpty
         ? 'Padrinho do programa Ajuda-aí.'
@@ -38,6 +45,7 @@ class Padrinho {
   final String email;
   final int? periodo;
   final String? grupo;
+  final String? fotoUrl;
 
   String get iniciais => nome
       .split(' ')
@@ -67,8 +75,11 @@ class _PadrinhoDefinidoPageState extends State<PadrinhoDefinidoPage> {
     super.initState();
     if (widget.padrinho == null) {
       _carregando = SessaoUsuario.atual.padrinho == null;
-      SessaoUsuario.atual.sincronizarSituacao().then((_) {
-        if (mounted) setState(() => _carregando = false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        SessaoUsuario.atual.sincronizarSituacao().then((_) {
+          if (mounted) setState(() => _carregando = false);
+        });
       });
     }
   }
@@ -77,12 +88,6 @@ class _PadrinhoDefinidoPageState extends State<PadrinhoDefinidoPage> {
     if (widget.padrinho != null) return widget.padrinho;
     final pessoa = SessaoUsuario.atual.padrinho;
     return pessoa == null ? null : Padrinho.daPessoa(pessoa);
-  }
-
-  void _emBreve(String funcionalidade) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('$funcionalidade: em breve!')));
   }
 
   void _verPerfil(Padrinho padrinho) {
@@ -97,6 +102,38 @@ class _PadrinhoDefinidoPageState extends State<PadrinhoDefinidoPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.padrinho == null) {
+      return RevalidarParticipacao(
+        atualizar: () => SessaoUsuario.atual.sincronizarSituacao(),
+        child: ListenableBuilder(
+          listenable: SessaoUsuario.atual.mudancas,
+          builder: (context, _) {
+            final sessao = SessaoUsuario.atual;
+            return Scaffold(
+              appBar: AppBar(title: const Text('Meus vínculos')),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: VinculosParticipante(
+                  dados: sessao.situacao,
+                  carregando: _carregando && sessao.situacao == null,
+                  erro: sessao.estadoSituacao == EstadoSituacao.erro
+                      ? sessao.erroSituacao ?? 'Não foi possível atualizar os vínculos. Tente novamente.'
+                      : null,
+                  onAtualizar: () => sessao.sincronizarSituacao(forcar: true),
+                  onPrivado: (p) => abrirConversas(
+                    context,
+                    focoEmail: p.email,
+                    focoVinculo: p.vinculoId,
+                  ),
+                  onGrupo: (p) => abrirConversas(context, focoGrupo: p.grupoId),
+                  onHistorico: () => abrirConversas(context),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
     final padrinho = _padrinho;
     return Scaffold(
       backgroundColor: Colors.white,
@@ -123,7 +160,8 @@ class _PadrinhoDefinidoPageState extends State<PadrinhoDefinidoPage> {
                 _CardPadrinho(padrinho: padrinho),
                 const SizedBox(height: 14),
                 _ProximosPassos(
-                  onMensagem: () => _emBreve('Chat'),
+                  onMensagem: () =>
+                      abrirConversas(context, focoEmail: padrinho.email),
                   onPerfil: () => _verPerfil(padrinho),
                 ),
                 const SizedBox(height: 14),
@@ -217,17 +255,10 @@ class _PerfilPadrinhoSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: AppAccents.tileLilas,
-                  child: Text(
-                    padrinho.iniciais,
-                    style: const TextStyle(
-                      color: AppColors.primary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+                AvatarUsuario(
+                  iniciais: padrinho.iniciais,
+                  fotoUrl: padrinho.fotoUrl,
+                  tamanho: 56,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -387,17 +418,10 @@ class _CardPadrinho extends StatelessWidget {
         children: [
           Stack(
             children: [
-              CircleAvatar(
-                radius: 34,
-                backgroundColor: AppAccents.tileLilas,
-                child: Text(
-                  padrinho.iniciais,
-                  style: const TextStyle(
-                    color: AppColors.primary,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+              AvatarUsuario(
+                iniciais: padrinho.iniciais,
+                fotoUrl: padrinho.fotoUrl,
+                tamanho: 68,
               ),
               if (padrinho.online)
                 Positioned(

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import Icon from '../../components/Icon';
 import Modal from '../../components/Modal';
 import { useToast } from '../../components/Toast';
+import CandidaturaDetalhe from './CandidaturaDetalhe';
 import { Avatar, DefinirPadrinho, ROTULO_SITUACAO_COORD, situacaoTom } from './comum';
+import './usuarios.css';
 
 const PAPEIS = [
   { valor: '', rotulo: 'Todos os papéis' },
@@ -29,18 +31,25 @@ export default function UsuariosPage() {
   const [erro, setErro] = useState('');
   const [busca, setBusca] = useState('');
   const [vincular, setVincular] = useState(null);
+  const requisicao = useRef(0);
+  /** Participante cujo perfil (papel, respostas, situação, grupo) está aberto. */
+  const [perfil, setPerfil] = useState(null);
 
   const carregar = useCallback(async () => {
+    const atual = ++requisicao.current;
     setErro('');
+    setUsuarios(null);
     try {
-      setUsuarios(await api.usuarios(programa || undefined));
+      const lista = await api.usuarios(programa || undefined);
+      if (atual === requisicao.current) setUsuarios(lista);
     } catch (error) {
-      setErro(error.message || 'Não foi possível carregar os usuários.');
+      if (atual === requisicao.current) setErro(error.message || 'Não foi possível carregar os usuários.');
     }
   }, [programa]);
 
   useEffect(() => {
     carregar();
+    return () => { requisicao.current += 1; };
   }, [carregar]);
 
   function filtrar(chave, valor) {
@@ -48,6 +57,29 @@ export default function UsuariosPage() {
     if (valor) novos.set(chave, valor);
     else novos.delete(chave);
     setParams(novos, { replace: true });
+  }
+
+  function limparFiltros() {
+    const novos = new URLSearchParams(params);
+    novos.delete('papel');
+    novos.delete('situacao');
+    setParams(novos, { replace: true });
+    setBusca('');
+  }
+
+  function atalho(valor) {
+    if (valor === 'todos') {
+      limparFiltros();
+      return;
+    }
+    const novos = new URLSearchParams(params);
+    novos.delete('papel');
+    novos.delete('situacao');
+    if (valor === 'aguardando') {
+      if (situacao !== 'apadrinhado_aguardando') novos.set('situacao', 'apadrinhado_aguardando');
+    } else if (papel !== valor) novos.set('papel', valor);
+    setParams(novos, { replace: true });
+    setBusca('');
   }
 
   const padrinhos = useMemo(() => (usuarios || []).filter((u) => u.situacao === 'candidatura_aprovada_aguardando_matching' || u.situacao === 'padrinho_ativo'), [usuarios]);
@@ -61,7 +93,7 @@ export default function UsuariosPage() {
   }, [usuarios, papel, situacao, busca]);
 
   const contagem = useMemo(() => {
-    const base = { candidato: 0, padrinho: 0, apadrinhado: 0, aguardando: 0 };
+    const base = { todos: usuarios?.length || 0, candidato: 0, padrinho: 0, apadrinhado: 0, aguardando: 0 };
     (usuarios || []).forEach((u) => {
       base[u.papel] = (base[u.papel] || 0) + 1;
       if (u.situacao === 'apadrinhado_aguardando') base.aguardando += 1;
@@ -70,21 +102,30 @@ export default function UsuariosPage() {
   }, [usuarios]);
 
   return (
-    <section className="users-page">
+    <section className="users-page users-directory">
       <header className="dash-header">
         <div>
           <h1>Usuários</h1>
-          <p>Participantes do programa {usuarios?.[0]?.programa || programa || 'vigente'}: candidatos, padrinhos e apadrinhados.</p>
+          <p>Encontre participantes, acompanhe a situação de cada um e gerencie seus vínculos.</p>
         </div>
       </header>
 
       <div className="users-summary">
-        <button type="button" className={`summary-tile${papel === 'candidato' ? ' active' : ''}`} onClick={() => filtrar('papel', papel === 'candidato' ? '' : 'candidato')}><strong>{contagem.candidato}</strong><span>Candidatos</span></button>
-        <button type="button" className={`summary-tile${papel === 'padrinho' ? ' active' : ''}`} onClick={() => filtrar('papel', papel === 'padrinho' ? '' : 'padrinho')}><strong>{contagem.padrinho}</strong><span>Padrinhos</span></button>
-        <button type="button" className={`summary-tile${papel === 'apadrinhado' ? ' active' : ''}`} onClick={() => filtrar('papel', papel === 'apadrinhado' ? '' : 'apadrinhado')}><strong>{contagem.apadrinhado}</strong><span>Apadrinhados</span></button>
-        <button type="button" className={`summary-tile warn${situacao === 'apadrinhado_aguardando' ? ' active' : ''}`} onClick={() => filtrar('situacao', situacao === 'apadrinhado_aguardando' ? '' : 'apadrinhado_aguardando')}><strong>{contagem.aguardando}</strong><span>Aguardando matching</span></button>
+        {[
+          ['todos', 'Todos os participantes', 'Candidatos, padrinhos e apadrinhados', 'groups', !papel && !situacao && !busca],
+          ['padrinho', 'Padrinhos', 'Alunos que oferecem apoio', 'person', papel === 'padrinho'],
+          ['apadrinhado', 'Apadrinhados', 'Alunos que recebem apoio', 'users', papel === 'apadrinhado'],
+          ['aguardando', 'Aguardando padrinho', 'Apadrinhados aprovados sem vínculo', 'link', situacao === 'apadrinhado_aguardando'],
+        ].map(([valor, titulo, detalhe, icone, ativo]) => (
+          <button key={valor} type="button" className={`summary-tile${ativo ? ' active' : ''}${valor === 'aguardando' ? ' warn' : ''}`} aria-pressed={ativo} onClick={() => atalho(valor)}>
+            <span className="directory-metric-label">{titulo}<Icon name={icone} size={18} /></span>
+            <strong>{usuarios ? contagem[valor] : '—'}</strong><small>{detalhe}</small>
+          </button>
+        ))}
       </div>
 
+      <section className="directory-panel" aria-labelledby="directory-title">
+      <header className="directory-heading"><div><h2 id="directory-title">Participantes <span>{usuarios ? usuarios.length : '—'}</span></h2><p>Todos os perfis do ciclo, em um só lugar.</p></div>{(busca || papel || situacao) && <button type="button" className="directory-reset" onClick={limparFiltros}><Icon name="close" size={14} /> Limpar filtros</button>}</header>
       <div className="cand-tools users-tools">
         <label className="search-field">
           <Icon name="search" size={17} />
@@ -110,9 +151,11 @@ export default function UsuariosPage() {
         </label>
       </div>
 
+      {usuarios && <div className="directory-results" role="status">{lista.length} {lista.length === 1 ? 'participante encontrado' : 'participantes encontrados'}{usuarios.length !== lista.length ? ` de ${usuarios.length}` : ''}</div>}
+
       {erro && <div className="dash-inline-error" role="alert">{erro}<button type="button" onClick={carregar}>Tentar novamente</button></div>}
       {!usuarios && !erro && <div className="coord-state" role="status"><div className="coord-spinner" aria-hidden="true" /><p>Carregando usuários…</p></div>}
-      {usuarios && lista.length === 0 && <p className="empty-copy">Nenhum usuário encontrado com estes filtros.</p>}
+      {usuarios && lista.length === 0 && <div className="directory-empty"><Icon name="userSearch" size={30} /><h3>Nenhum participante encontrado</h3><p>{usuarios.length ? 'Tente outro nome ou ajuste os filtros da busca.' : 'Os participantes aparecerão aqui quando entrarem neste ciclo.'}</p>{(busca || papel || situacao) && <button type="button" className="mini-btn" onClick={limparFiltros}>Limpar filtros</button>}</div>}
 
       {usuarios && lista.length > 0 && (
         <div className="users-table-wrap">
@@ -137,17 +180,20 @@ export default function UsuariosPage() {
                       <span><strong>{u.nome}</strong><small>{u.email}</small></span>
                     </span>
                   </td>
-                  <td data-label="Curso">{u.curso}{u.periodo ? ` · ${u.periodo}º` : ''}</td>
-                  <td data-label="Papel">{ROTULO_PAPEL[u.papel] || u.papel}{u.papel === 'padrinho' ? ` (${u.apadrinhados})` : ''}</td>
+                  <td data-label="Curso"><span className="directory-course">{u.curso || 'Curso não informado'}{u.periodo && <small>{u.periodo}º período</small>}</span></td>
+                  <td data-label="Papel"><span className={`directory-role ${u.papel}`}>{ROTULO_PAPEL[u.papel] || u.papel}</span>{u.papel === 'padrinho' && <small className="directory-capacity">{u.apadrinhados || 0} {u.apadrinhados === 1 ? 'apadrinhado' : 'apadrinhados'}</small>}</td>
                   <td data-label="Situação"><span className={`status-pill ${situacaoTom(u.situacao)}`}>{ROTULO_SITUACAO_COORD[u.situacao] || u.situacao}</span></td>
-                  <td data-label="Grupo">{u.grupo || '—'}</td>
+                  <td data-label="Grupo">{u.grupo ? <span className="directory-group"><Icon name="groups" size={14} />{u.grupo}</span> : <span className="directory-no-group">Sem grupo</span>}</td>
                   <td className="user-actions">
+                    <button type="button" className="mini-btn" onClick={() => setPerfil(u)} aria-label={`Ver perfil de ${u.nome}`}>
+                      <Icon name="eye" size={14} /> Ver perfil
+                    </button>
                     {u.situacao === 'apadrinhado_aguardando' && (
                       <button type="button" className="mini-btn primary" onClick={() => setVincular(u)}><Icon name="link" size={14} /> Definir padrinho</button>
                     )}
                     {u.papel !== 'apadrinhado' && (
                       <Link className="mini-btn" to={`/coordenacao/candidaturas?${new URLSearchParams({ ...(programa ? { programa } : {}), ...(u.papel === 'padrinho' ? { status: 'aprovadas' } : {}), id: String(u.id) })}`}>
-                        Ver candidatura
+                        Ver candidatura <Icon name="arrow" size={14} />
                       </Link>
                     )}
                   </td>
@@ -156,6 +202,27 @@ export default function UsuariosPage() {
             </tbody>
           </table>
         </div>
+      )}
+      </section>
+
+      {perfil && (
+        <Modal
+          titulo="Perfil do participante"
+          descricao={`${perfil.nome} · ${ROTULO_PAPEL[perfil.papel] || perfil.papel} · ${ROTULO_SITUACAO_COORD[perfil.situacao] || perfil.situacao}${perfil.grupo ? ` · ${perfil.grupo}` : ''}`}
+          tamanho="lg"
+          onFechar={() => setPerfil(null)}
+        >
+          <CandidaturaDetalhe
+            id={perfil.id}
+            programa={perfil.programa}
+            modoApadrinhado={perfil.papel === 'apadrinhado'}
+            onFechar={() => setPerfil(null)}
+            onAtualizado={(_atualizado, mensagem) => {
+              if (mensagem) mostrarToast(mensagem, 'sucesso');
+              carregar();
+            }}
+          />
+        </Modal>
       )}
 
       {vincular && (
