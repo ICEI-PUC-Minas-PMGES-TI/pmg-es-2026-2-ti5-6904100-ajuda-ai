@@ -1,7 +1,8 @@
 # Assets 3D e publicação
 
-GLBs ficam no container público `map-assets`; footprints e manifesto ficam
-no pacote Flutter. O app lê HTTPS público e não usa SDK Azure.
+O app carrega os GLBs do container público `map-assets` por HTTPS, sem SDK Azure.
+Os footprints e o manifesto ficam no pacote Flutter. Há uma
+[cópia dos GLBs](../../../assets/map-assets/) no repositório para republicação.
 Decisão: [ADR-0006](../decisoes/ADR-0006-assets-3d.md).
 Origem e créditos: [origem-pucmaps.md](../origem-pucmaps.md).
 

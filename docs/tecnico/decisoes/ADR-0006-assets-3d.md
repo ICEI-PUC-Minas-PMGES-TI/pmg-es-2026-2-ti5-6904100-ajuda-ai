@@ -14,7 +14,8 @@ Os fontes de modelagem são externos aos repositórios.
   `campus/versions/<versão>/models/...`.
 - Footprints e manifesto pequenos no pacote Flutter; caminhos relativos
   resolvidos a partir de `MAP_ASSETS_BASE_URL`.
-- Sem SDK Azure no cliente e sem GLBs duplicados no APK/Git.
+- Sem SDK Azure no cliente e sem GLBs no APK. O repositório mantém uma
+  [cópia dos modelos](../../../assets/map-assets/) para reprodução da publicação.
 - Versão publicada é imutável e autocontida. Mudanças de bytes ou manifesto
   exigem outra versão; não há alias `current`.
 - O publicador valida hashes/tamanhos antes do envio, impede sobrescrita e
